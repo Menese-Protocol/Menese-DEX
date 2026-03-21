@@ -6,6 +6,16 @@ module {
 
   public type Bitmap = Map.Map<Int, Nat>;
 
+  func floorDiv(a : Int, b : Int) : Int {
+    let d = a / b;
+    if (a < 0 and a % b != 0) { d - 1 } else { d }
+  };
+
+  func floorMod(a : Int, b : Int) : Int {
+    let m = a % b;
+    if (m < 0) { m + b } else { m }
+  };
+
   func position(compressedTick : Int) : (Int, Nat) {
     let wordPos : Int = if (compressedTick >= 0) {
       compressedTick / 256
@@ -17,8 +27,8 @@ module {
   };
 
   public func flipTick(bitmap : Bitmap, tick : Int, tickSpacing : Int) {
-    assert(tick % tickSpacing == 0);
-    let compressed = tick / tickSpacing;
+    assert(floorMod(tick, tickSpacing) == 0);
+    let compressed = floorDiv(tick, tickSpacing);
     let (wordPos, bitPos) = position(compressed);
 
     let mask : Nat = 2 ** bitPos;
@@ -112,8 +122,8 @@ module {
   };
 
   public func isInitialized(bitmap : Bitmap, tick : Int, tickSpacing : Int) : Bool {
-    assert(tick % tickSpacing == 0);
-    let compressed = tick / tickSpacing;
+    assert(floorMod(tick, tickSpacing) == 0);
+    let compressed = floorDiv(tick, tickSpacing);
     let (wordPos, bitPos) = position(compressed);
     let word = switch (Map.get(bitmap, Int.compare, wordPos)) {
       case (?v) v;
