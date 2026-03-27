@@ -1,6 +1,17 @@
+/// TickMath.mo — Tick ↔ √Price conversion using Q64.96 fixed-point
+///
+/// Ported from Uniswap V3 core (getSqrtRatioAtTick / getTickAtSqrtRatio).
+/// Magic constants are sqrt(1.0001)^(2^i) in Q128 format — bit-exact with Uniswap V3.
+///
+/// Fixes applied (vs original):
+///   - C3: tickToSqrtPriceX96 inversion uses (2^256-1)/ratio (Uniswap V3 exact)
+///   - H3: getTickSpacing traps on unknown fee tier instead of silent fallback
+///   - Added 100bp (1bps) fee tier
+///   - Removed unused Debug import
+
 import Int "mo:core/Int";
 import Nat "mo:core/Nat";
-import Debug "mo:core/Debug";
+import Runtime "mo:core/Runtime";
 
 module {
 
@@ -8,12 +19,13 @@ module {
 
   let Q128 : Nat = 340_282_366_920_938_463_463_374_607_431_768_211_456;
 
-  public let MIN_TICK : Int = -887272;
+  /// 2^256 - 1 (for bit-exact inversion matching Uniswap V3)
+  let MAX_UINT256 : Nat = 115_792_089_237_316_195_423_570_985_008_687_907_853_269_984_665_640_564_039_457_584_007_913_129_639_935;
 
+  public let MIN_TICK : Int = -887272;
   public let MAX_TICK : Int = 887272;
 
   public let MIN_SQRT_RATIO : Nat = 4_295_128_739;
-
   public let MAX_SQRT_RATIO : Nat = 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_342;
 
   let MAG_0  : Nat = 0xfffcb933bd6fad37aa2d162d1a594001;
@@ -37,6 +49,8 @@ module {
   let MAG_18 : Nat = 0x2216e584f5fa1ea926041bedfe98;
   let MAG_19 : Nat = 0x48a170391f7dc42444e8fa2;
 
+  /// Convert tick → √price in Q64.96 format.
+  /// FIX C3: Positive tick inversion uses (2^256 - 1) / ratio for Uniswap V3 bit-exactness.
   public func tickToSqrtPriceX96(tick : Int) : Nat {
     let absTick : Nat = Int.abs(tick);
     assert(absTick <= 887272);
@@ -65,12 +79,13 @@ module {
     if ((absTick / 524288) % 2 != 0)    { ratio := (ratio * MAG_19) / Q128 };
 
     if (tick > 0) {
-      ratio := (Q128 * Q128) / ratio;
+      ratio := MAX_UINT256 / ratio;
     };
 
     ratio / 4_294_967_296
   };
 
+  /// Convert √price → tick. Binary search — O(log n) but correct.
   public func sqrtPriceX96ToTick(sqrtPriceX96 : Nat) : Int {
     assert(sqrtPriceX96 >= MIN_SQRT_RATIO and sqrtPriceX96 < MAX_SQRT_RATIO);
 
@@ -102,10 +117,12 @@ module {
     tick >= MIN_TICK and tick <= MAX_TICK and (tick % tickSpacing == 0)
   };
 
+  /// FIX H3: Trap on unknown fee tier. Added 100bp tier.
   public func getTickSpacing(feePips : Nat) : Int {
-    if (feePips == 500) { 10 }
+    if (feePips == 100) { 1 }
+    else if (feePips == 500) { 10 }
     else if (feePips == 3000) { 60 }
     else if (feePips == 10000) { 200 }
-    else { Debug.print("Unknown fee tier"); 60 }
+    else { Runtime.trap("TickMath: unsupported fee tier " # Nat.toText(feePips)) }
   };
 };

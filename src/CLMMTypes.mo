@@ -1,6 +1,13 @@
-import Principal "mo:core/Principal";
+/// CLMMTypes.mo — Pool, tick, position, and result types for CLMM
+///
+/// Fixes applied:
+///   - L1: Removed unused Principal import
+///   - C2: Added feeGrowthSub() for safe wrapping subtraction on fee growth accumulators
+///   - Added Q96 re-export for convenience
 
 module {
+
+  public let Q96 : Nat = 79_228_162_514_264_337_593_543_950_336;
 
   public let Q128 : Nat = 340_282_366_920_938_463_463_374_607_431_768_211_456;
 
@@ -10,12 +17,27 @@ module {
 
   public let FEE_DENOMINATOR : Nat = 1_000_000;
 
+  /// Wrapping addition mod 2^256 (matches Solidity uint256 overflow behavior)
   public func wrapAdd(a : Nat, b : Nat) : Nat {
     (a + b) % MOD256
   };
 
+  /// Wrapping subtraction mod 2^256 (matches Solidity uint256 underflow behavior)
   public func wrapSub(a : Nat, b : Nat) : Nat {
     if (a >= b) { a - b } else { MOD256 - (b - a) }
+  };
+
+  /// FIX C2: Fee growth subtraction with wrapping semantics.
+  /// Uniswap V3 fee accumulators intentionally wrap around uint256.
+  /// In Motoko (unbounded Nat), we must explicitly simulate this wrapping.
+  /// Use this for ALL fee growth calculations (feeGrowthGlobal - feeGrowthOutside).
+  public func feeGrowthSub(a : Nat, b : Nat) : Nat {
+    wrapSub(a % MOD256, b % MOD256)
+  };
+
+  /// Fee growth addition with wrapping semantics.
+  public func feeGrowthAdd(a : Nat, b : Nat) : Nat {
+    wrapAdd(a % MOD256, b % MOD256)
   };
 
   public type CLMMPool = {
