@@ -82,7 +82,9 @@ module {
       ratio := MAX_UINT256 / ratio;
     };
 
-    ratio / 4_294_967_296
+    // Q128 → Q96 shift: round UP if remainder != 0 (matches Uniswap V3 Solidity exactly)
+    let shifted = ratio / 4_294_967_296;
+    if (ratio % 4_294_967_296 != 0) { shifted + 1 } else { shifted }
   };
 
   /// Convert √price → tick. Binary search — O(log n) but correct.
