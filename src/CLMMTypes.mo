@@ -13,7 +13,12 @@ module {
 
   public let MOD256 : Nat = 115_792_089_237_316_195_423_570_985_008_687_907_853_269_984_665_640_564_039_457_584_007_913_129_639_936;
 
-  public let MAX_TICK_CROSSINGS : Nat = 20;
+  /// Instruction budget for swap loop: 30B of 40B limit, leaving 10B headroom
+  /// for token transfers, fee lookups, and other post-swap work.
+  public let SWAP_INSTR_BUDGET : Nat64 = 30_000_000_000;
+
+  /// Pending swap expiry: 5 minutes in nanoseconds
+  public let PENDING_SWAP_EXPIRY_NS : Int = 300_000_000_000;
 
   public let FEE_DENOMINATOR : Nat = 1_000_000;
 
@@ -151,6 +156,30 @@ module {
     tickAfter : Int;
     liquidityAfter : Nat;
     ticksCrossed : Nat;
+  };
+
+  /// Chunked swap: tracks in-progress swaps that span multiple IC messages.
+  /// Tokens are pulled upfront; output sent when remaining == 0.
+  public type PendingSwap = {
+    caller : Principal;
+    poolKey : Text;
+    zeroForOne : Bool;
+    exactInput : Bool;
+    amountPulled : Nat;        // Total tokens pulled from user upfront
+    var remaining : Nat;       // Input still to consume
+    var totalIn : Nat;         // Accumulated amount consumed (excl fee in final calc)
+    var totalOut : Nat;        // Accumulated output
+    var totalFee : Nat;        // Accumulated fees
+    minOut : Nat;              // Slippage protection — checked at END
+    payToken : Text;
+    receiveToken : Text;
+    createdAt : Int;
+  };
+
+  /// Result for swaps that may complete across multiple chunks
+  public type SwapResponse = {
+    #complete : { amountIn : Nat; amountOut : Nat; fee : Nat };
+    #pending : { swapId : Nat; chunksCompleted : Nat; currentOut : Nat; remaining : Nat };
   };
 
   public type LiquidityOffer = {

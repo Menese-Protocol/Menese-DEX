@@ -87,23 +87,102 @@ module {
     if (ratio % 4_294_967_296 != 0) { shifted + 1 } else { shifted }
   };
 
-  /// Convert √price → tick. Binary search — O(log n) but correct.
+  /// Convert √price → tick. O(1) reverse bit-decomposition.
+  /// FIX H1: Replaces O(log n) binary search (~400 ops) with O(1) (~20 divisions).
+  /// Matches Uniswap V3 getTickAtSqrtRatio semantics: returns largest tick t
+  /// such that tickToSqrtPriceX96(t) <= sqrtPriceX96.
   public func sqrtPriceX96ToTick(sqrtPriceX96 : Nat) : Int {
     assert(sqrtPriceX96 >= MIN_SQRT_RATIO and sqrtPriceX96 < MAX_SQRT_RATIO);
 
-    var lo : Int = MIN_TICK;
-    var hi : Int = MAX_TICK;
+    // Q96 → Q128: undo the final shift from tickToSqrtPriceX96
+    let ratio : Nat = sqrtPriceX96 * 4_294_967_296; // * 2^32
 
-    while (lo < hi) {
-      let mid : Int = lo + (hi - lo + 1) / 2;
-      let sqrtAtMid = tickToSqrtPriceX96(mid);
-      if (sqrtAtMid <= sqrtPriceX96) {
-        lo := mid;
-      } else {
-        hi := mid - 1;
-      };
+    // Determine sign and get inner ratio (before inversion in forward function).
+    // Forward: for positive ticks, ratio = MAX_UINT256 / (product of MAGs).
+    // So ratio > Q128 means positive tick — undo inversion to get product of MAGs.
+    // For negative ticks, no inversion was applied, ratio < Q128.
+    let negative : Bool = ratio < Q128;
+    let innerRatio : Nat = if (negative) { ratio } else { MAX_UINT256 / ratio };
+
+    // Reverse bit-decomposition: extract each bit from MSB (19) down to LSB (0).
+    // innerRatio = Q128 * product(MAG_i/Q128 for set bits in |tick|)
+    // Dividing out MAG_i: r = r * Q128 / MAG_i (makes r larger, closer to Q128)
+    // Include bit if result <= Q128 (doesn't overshoot)
+    var r : Nat = innerRatio;
+    var absTick : Nat = 0;
+
+    // Bit 19 (524288)
+    var c : Nat = (r * Q128 + MAG_19 - 1) / MAG_19;
+    if (c <= Q128) { absTick += 524288; r := c };
+    // Bit 18 (262144)
+    c := (r * Q128 + MAG_18 - 1) / MAG_18;
+    if (c <= Q128) { absTick += 262144; r := c };
+    // Bit 17 (131072)
+    c := (r * Q128 + MAG_17 - 1) / MAG_17;
+    if (c <= Q128) { absTick += 131072; r := c };
+    // Bit 16 (65536)
+    c := (r * Q128 + MAG_16 - 1) / MAG_16;
+    if (c <= Q128) { absTick += 65536; r := c };
+    // Bit 15 (32768)
+    c := (r * Q128 + MAG_15 - 1) / MAG_15;
+    if (c <= Q128) { absTick += 32768; r := c };
+    // Bit 14 (16384)
+    c := (r * Q128 + MAG_14 - 1) / MAG_14;
+    if (c <= Q128) { absTick += 16384; r := c };
+    // Bit 13 (8192)
+    c := (r * Q128 + MAG_13 - 1) / MAG_13;
+    if (c <= Q128) { absTick += 8192; r := c };
+    // Bit 12 (4096)
+    c := (r * Q128 + MAG_12 - 1) / MAG_12;
+    if (c <= Q128) { absTick += 4096; r := c };
+    // Bit 11 (2048)
+    c := (r * Q128 + MAG_11 - 1) / MAG_11;
+    if (c <= Q128) { absTick += 2048; r := c };
+    // Bit 10 (1024)
+    c := (r * Q128 + MAG_10 - 1) / MAG_10;
+    if (c <= Q128) { absTick += 1024; r := c };
+    // Bit 9 (512)
+    c := (r * Q128 + MAG_9 - 1) / MAG_9;
+    if (c <= Q128) { absTick += 512; r := c };
+    // Bit 8 (256)
+    c := (r * Q128 + MAG_8 - 1) / MAG_8;
+    if (c <= Q128) { absTick += 256; r := c };
+    // Bit 7 (128)
+    c := (r * Q128 + MAG_7 - 1) / MAG_7;
+    if (c <= Q128) { absTick += 128; r := c };
+    // Bit 6 (64)
+    c := (r * Q128 + MAG_6 - 1) / MAG_6;
+    if (c <= Q128) { absTick += 64; r := c };
+    // Bit 5 (32)
+    c := (r * Q128 + MAG_5 - 1) / MAG_5;
+    if (c <= Q128) { absTick += 32; r := c };
+    // Bit 4 (16)
+    c := (r * Q128 + MAG_4 - 1) / MAG_4;
+    if (c <= Q128) { absTick += 16; r := c };
+    // Bit 3 (8)
+    c := (r * Q128 + MAG_3 - 1) / MAG_3;
+    if (c <= Q128) { absTick += 8; r := c };
+    // Bit 2 (4)
+    c := (r * Q128 + MAG_2 - 1) / MAG_2;
+    if (c <= Q128) { absTick += 4; r := c };
+    // Bit 1 (2)
+    c := (r * Q128 + MAG_1 - 1) / MAG_1;
+    if (c <= Q128) { absTick += 2; r := c };
+    // Bit 0 (1)
+    c := (r * Q128 + MAG_0 - 1) / MAG_0;
+    if (c <= Q128) { absTick += 1; r := c };
+
+    // Clamp to valid range
+    let clampedAbs : Nat = Nat.min(absTick, 887272);
+
+    var tick : Int = if (negative) { -clampedAbs } else { clampedAbs };
+
+    // Final adjustment: we want largest tick t with tickToSqrtPriceX96(t) <= sqrtPriceX96
+    if (tickToSqrtPriceX96(tick) > sqrtPriceX96) {
+      tick -= 1;
     };
-    lo
+
+    tick
   };
 
   public func snapToSpacing(tick : Int, tickSpacing : Int) : Int {
