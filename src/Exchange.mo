@@ -27,6 +27,7 @@ import Principal "mo:core/Principal";
 import Error "mo:core/Error";
 import Timer "mo:core/Timer";
 import Array "mo:core/Array";
+import Blob "mo:core/Blob";
 import Iter "mo:core/Iter";
 import Runtime "mo:core/Runtime";
 import Prim "mo:⛔";
@@ -41,7 +42,7 @@ import R "engine/Round";
 import C "engine/Curve";
 import Sha256 "mo:sha2/Sha256";
 
-persistent actor class Exchange(init : { governance : Principal }) = self {
+persistent actor class Exchange(init : { governance : Principal; paused : ?Bool }) = self {
 
   // ── Types ──────────────────────────────────────────────────────────────────────────
 
@@ -68,7 +69,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     var doubt : Bool; // an attempt timed out: the ledger may still apply it
   };
 
-  public type LegState = { #queued; #sending; #unknown; #paid : Nat; #claim : Text; #merged : Nat };
+  public type LegState = { #queued; #sending; #unknown; #paid : Nat; #claim : Text; #merged : Nat; #returned };
   public type Leg = {
     id : Nat; row : Nat; token : Principal; owner : Principal; amount : Nat;
     var to : Account; var created : Nat64; var fee : Nat; var state : LegState; var attempts : Nat;
@@ -105,7 +106,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   // ── State ──────────────────────────────────────────────────────────────────────────
 
   var settings : S.Settings = S.defaults();
-  var paused = false;
+  var paused = switch (init.paused) { case (?p) p; case null false };
   var nextId : Nat = 1;
   let tokens = Map.empty<Principal, TokenInfo>();
   let pools = Map.empty<Nat, PoolRec>();
@@ -141,6 +142,9 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   var meterCommit : Nat64 = 0;
   var meterClear : Nat64 = 0;
   var meterClearMax : Nat64 = 0;
+  var meterEntryMax : Nat64 = 0;
+  var meterCommitMax : Nat64 = 0;
+  var meterLastClear : Nat64 = 0;
 
   func self_() : Principal { Principal.fromActor(self) };
   func main() : Account { { owner = self_(); subaccount = null } };
@@ -162,6 +166,10 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   /// Lists a token by its ledger canister id (never by ticker). Reads fee, decimals, symbol from the ledger.
   public shared ({ caller }) func listToken(ledger : Principal, minPosition : Nat) : async { #ok; #err : Text } {
     if (not isGov(caller)) return #err("governance only");
+    await* listTokenDo(ledger, minPosition)
+  };
+
+  func listTokenDo(ledger : Principal, minPosition : Nat) : async* { #ok; #err : Text } {
     let l = L.actorOf(ledger);
     let (fee, dec, sym) = try {
       let f = await (with timeout = timeoutSec()) l.icrc1_fee();
@@ -209,24 +217,14 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
 
   /// The validator a DAO proposal calls before it can be submitted (same check as the setter).
   public query func validateSettings(s : S.Settings) : async { #Ok : Text; #Err : Text } {
-    switch (S.check(s)) { case (?e) #Err(e); case null #Ok(debug_show s) }
+    switch (settingsRefusal(s)) { case (?e) #Err(e); case null #Ok(debug_show s) }
   };
 
   /// Schedules new settings. They take effect `settingsDelaySec` (the current value) from now.
   public shared ({ caller }) func proposeSettings(s : S.Settings) : async { #ok : Nat64; #err : Text } {
     if (not isGov(caller)) return #err("governance only");
-    switch (S.check(s)) { case (?e) return #err(e); case null {} };
-    if (s.launchQuote != settings.launchQuote) {
-      // a new launch quote token must be listed (launch() also refuses while it is not listed and open)
-      switch (Map.get(tokens, Principal.compare, s.launchQuote)) {
-        case (?t) { if (t.delisted) return #err("launch quote token is delisted") };
-        case null return #err("launch quote token is not listed");
-      };
-      if (Map.get(launchByLedger, Principal.compare, s.launchQuote) != null) return #err("a launch token cannot be the launch quote token");
-    };
-    let at = now() + Nat64.fromNat(settings.settingsDelaySec * 1_000_000_000);
-    pendingSettings := ?{ settings = s; at };
-    #ok(at)
+    switch (settingsRefusal(s)) { case (?e) return #err(e); case null {} };
+    #ok(schedule(s))
   };
 
   func activateDue() : Bool {
@@ -487,7 +485,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
           switch (Map.get(legs, Nat.compare, lid)) { case (?g) { if (g.state == #queued or g.state == #unknown) await* payOnce(g) }; case null {} };
         };
         var open = false;
-        for (lid in r.legs.values()) { switch (Map.get(legs, Nat.compare, lid)) { case (?g) { switch (g.state) { case (#paid _ or #claim _) {}; case _ open := true } }; case null {} } };
+        for (lid in r.legs.values()) { switch (Map.get(legs, Nat.compare, lid)) { case (?g) { switch (g.state) { case (#paid _ or #claim _ or #returned) {}; case _ open := true } }; case null {} } };
         if (not open and r.stage == #committed) r.stage := #done;
       };
     } catch (e) { r.result := "advance: " # Error.message(e) };
@@ -580,7 +578,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         // a large order, or an instant swap past the open round's band, joins its first pool's round
         if (isLarge(hops)) {
           switch (joinRound(r, hops[0].rec.pool)) { case (?e) return refundAll(e); case null {} };
-          meterCommit := Prim.performanceCounter(0);
+          meterCommit := Prim.performanceCounter(0); if (meterCommit > meterCommitMax) meterCommitMax := meterCommit;
           return;
         };
         if (out < q.minOut) return refundAll("output below your minimum");
@@ -600,7 +598,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         };
         r.result := "out " # Nat.toText(out);
         r.stage := #committed;
-        meterCommit := Prim.performanceCounter(0);
+        meterCommit := Prim.performanceCounter(0); if (meterCommit > meterCommitMax) meterCommitMax := meterCommit;
       };
     };
   };
@@ -669,7 +667,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         if (out < a.minOut and not isLarge(hops)) return #err("output below your minimum (quote " # Nat.toText(out) # ")");
       };
     };
-    meterEntry := Prim.performanceCounter(0);
+    meterEntry := Prim.performanceCounter(0); if (meterEntry > meterEntryMax) meterEntryMax := meterEntry;
     let ?t = Map.get(tokens, Principal.compare, a.tokenIn) else return #err("token not listed");
     if (t.inFlight >= settings.maxInFlightPerToken) return #err("token busy, try again");
     let deadline = now() + Nat64.fromNat(Nat.min(switch (a.deadlineSec) { case (?d) d; case null settings.defaultDeadlineSec }, 86_400) * 1_000_000_000);
@@ -967,7 +965,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     for (pid in List.values(due)) clearRound(pid);
   };
 
-  func roundTimer() : async () { clearDue(); clearOpenings() };
+  func roundTimer() : async () { clearDue(); clearOpenings(); meterClearPeak() };
+  func meterClearPeak() { let c = Prim.performanceCounter(0); meterLastClear := c; if (c > meterClearMax) meterClearMax := c };
   public func clearRounds() : async () { clearDue() };
 
   public type RoundView = { pool : Nat; openSqrt : Nat; dueAt : Nat64; orders : [Nat] };
@@ -1193,6 +1192,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     if (paused) return #err("trading paused");
     if (Principal.isAnonymous(caller)) return #err("sign in first");
     if (launchWasm == null) return #err("launch ledger not set");
+    if (wasmReady != null) return #err("the launch ledger module is being updated; try again in a minute");
     if (not validName(a.name)) return #err("name: 1 to 32 letters, digits, spaces, '-' or '.'");
     if (not validSymbol(a.symbol)) return #err("symbol: 2 to 8 capital letters or digits");
     if (a.tokenFee == 0 or a.tokenFee > 100_000_000) return #err("ledger fee: 1 to 100000000 units");
@@ -1443,7 +1443,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     if (now() > q.deadline) return refundAll("deadline passed");
     let ?l = Map.get(launches, Nat.compare, q.launch) else return refundAll("no launch");
     switch (tokenOpen(l.quote)) { case (?e) return refundAll(e); case null {} };
-    if (l.stage == #opening and now() >= l.openingEnds) clearOpening(l);
+    if (l.stage == #opening and now() >= l.openingEnds) { clearOpening(l); meterClearPeak() };
     let ?led = l.ledger else return refundAll("launch not open");
     switch (l.stage) {
       case (#opening) {
@@ -1486,7 +1486,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   func commitLaunchSell(r : Row, q : LaunchSellReq, refundAll : Text -> ()) {
     if (now() > q.deadline) return refundAll("deadline passed");
     let ?l = Map.get(launches, Nat.compare, q.launch) else return refundAll("no launch");
-    if (l.stage == #opening and now() >= l.openingEnds and not paused) clearOpening(l);
+    if (l.stage == #opening and now() >= l.openingEnds and not paused) { clearOpening(l); meterClearPeak() };
     let ?led = l.ledger else return refundAll("launch not open");
     if (l.stage != #live) return refundAll(if (l.stage == #graduated) "graduated: it trades in its pool" else "launch not open");
     let ?s = C.planSell(l.curve, q.amount) else return refundAll("more than the curve has sold");
@@ -1690,6 +1690,325 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   public query func daoBookView() : async [(Principal, Nat)] { Iter.toArray(Map.entries(daoBook)) };
   public query func getLaunchWasmHash() : async ?Blob { launchWasmHash };
 
+  // ── DAO functions: each SNS generic function is a target that traps when it refuses and a validator ──
+  // that returns #Ok with the change in plain words, or #Err. Both run the same check.
+
+  public type Validation = { #Ok : Text; #Err : Text };
+  func val(r : { #ok : Text; #err : Text }) : Validation { switch r { case (#ok t) #Ok(t); case (#err e) #Err(e) } };
+  func requireGov(caller : Principal) { if (not isGov(caller)) Runtime.trap("governance only") };
+
+  /// Every rule a full settings record must meet: the hard bounds and the launch quote token rule.
+  func settingsRefusal(s : S.Settings) : ?Text {
+    switch (S.check(s)) { case (?e) return ?e; case null {} };
+    if (s.launchQuote != settings.launchQuote) {
+      // a new launch quote token must be listed (launch() also refuses while it is not listed and open)
+      switch (Map.get(tokens, Principal.compare, s.launchQuote)) {
+        case (?t) { if (t.delisted) return ?"launch quote token is delisted" };
+        case null return ?"launch quote token is not listed";
+      };
+      if (Map.get(launchByLedger, Principal.compare, s.launchQuote) != null) return ?"a launch token cannot be the launch quote token";
+    };
+    null
+  };
+
+  func schedule(s : S.Settings) : Nat64 {
+    let at = now() + Nat64.fromNat(settings.settingsDelaySec * 1_000_000_000);
+    pendingSettings := ?{ settings = s; at };
+    at
+  };
+
+  /// A change is applied over the pending settings when there are some, otherwise over the current ones.
+  func changePlan(c : S.Change, money : Bool) : { #ok : (S.Settings, Text); #err : Text } {
+    if (S.isEmpty(c)) return #err("nothing to change");
+    if (money and S.hasTrading(c)) return #err("this change has trading settings: they go through dao_settings");
+    if (not money and S.hasMoney(c)) return #err("this change moves money or charges: it goes through dao_fee_settings");
+    let base = switch (pendingSettings) { case (?ps) ps.settings; case null settings };
+    let s = S.merge(base, c);
+    switch (settingsRefusal(s)) { case (?e) return #err(e); case null {} };
+    let note = switch (pendingSettings) { case (?_) " (applied over the settings already waiting; their delay starts again)"; case null "" };
+    #ok((s, S.describe(base, c) # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note))
+  };
+
+  public shared func validate_dao_settings(c : S.Change) : async Validation {
+    val(switch (changePlan(c, false)) { case (#ok((_, t))) #ok("Exchange trading settings: " # t); case (#err e) #err(e) })
+  };
+  public shared ({ caller }) func dao_settings(c : S.Change) : async () {
+    requireGov(caller);
+    switch (changePlan(c, false)) { case (#ok((s, _))) ignore schedule(s); case (#err e) Runtime.trap(e) };
+  };
+  public shared func validate_dao_fee_settings(c : S.Change) : async Validation {
+    val(switch (changePlan(c, true)) { case (#ok((_, t))) #ok("Exchange fees and money settings: " # t); case (#err e) #err(e) })
+  };
+  public shared ({ caller }) func dao_fee_settings(c : S.Change) : async () {
+    requireGov(caller);
+    switch (changePlan(c, true)) { case (#ok((s, _))) ignore schedule(s); case (#err e) Runtime.trap(e) };
+  };
+
+  // listing
+
+  public type ListArg = { ledger : Principal; minPosition : Nat; delist : Bool };
+  func listPlain(a : ListArg) : ?Text {
+    if (Principal.isAnonymous(a.ledger) or a.ledger == self_()) return ?"not a ledger canister id";
+    if (a.delist) {
+      let ?t = Map.get(tokens, Principal.compare, a.ledger) else return ?"not listed";
+      if (t.delisted) return ?"already delisted";
+      if (a.ledger == settings.launchQuote) return ?"the launch quote token cannot be delisted";
+    } else {
+      if (a.minPosition > 1_000_000_000_000_000_000) return ?"smallest position above 10^18 units";
+    };
+    null
+  };
+  public shared func validate_dao_list_token(a : ListArg) : async Validation {
+    switch (listPlain(a)) { case (?e) return #Err(e); case null {} };
+    if (a.delist) {
+      let sym = switch (Map.get(tokens, Principal.compare, a.ledger)) { case (?t) t.symbol; case null "" };
+      return #Ok("Delist " # sym # " (" # Principal.toText(a.ledger) # "): no new pools, swaps or positions in it; every exit stays open");
+    };
+    let l = L.actorOf(a.ledger);
+    try {
+      let f = await (with timeout = timeoutSec()) l.icrc1_fee();
+      let d = await (with timeout = timeoutSec()) l.icrc1_decimals();
+      let s = await (with timeout = timeoutSec()) l.icrc1_symbol();
+      let was = switch (Map.get(tokens, Principal.compare, a.ledger)) { case (?t) " (now: smallest position " # Nat.toText(t.minPosition) # (if (t.delisted) ", delisted)" else ")"); case null "" };
+      #Ok("List " # s # " by its ledger " # Principal.toText(a.ledger) # ": ledger fee " # Nat.toText(f) # ", " # Nat.toText(Nat8.toNat(d)) #
+        " decimals, smallest position " # Nat.toText(a.minPosition) # " units" # was)
+    } catch (e) { #Err("the ledger did not answer: " # Error.message(e)) }
+  };
+  public shared ({ caller }) func dao_list_token(a : ListArg) : async () {
+    requireGov(caller);
+    switch (listPlain(a)) { case (?e) Runtime.trap(e); case null {} };
+    if (a.delist) {
+      let ?t = Map.get(tokens, Principal.compare, a.ledger) else Runtime.trap("not listed");
+      t.delisted := true;
+      return;
+    };
+    switch (await* listTokenDo(a.ledger, a.minPosition)) { case (#ok) {}; case (#err e) Runtime.trap(e) };
+  };
+
+  // pause, breaker
+
+  public shared func validate_dao_pause(p : Bool) : async Validation {
+    if (p == paused) return #Err(if (p) "already paused" else "not paused");
+    #Ok(if (p) "Pause new swaps, positions and launches on the exchange; every exit, claim and sale on a curve stays open" else "Resume trading on the exchange")
+  };
+  public shared ({ caller }) func dao_pause(p : Bool) : async () {
+    requireGov(caller);
+    if (p == paused) Runtime.trap(if (p) "already paused" else "not paused");
+    paused := p;
+  };
+
+  public type BreakerArg = { ledger : Principal; on : Bool; reason : Text };
+  func breakerPlain(a : BreakerArg) : { #ok : Text; #err : Text } {
+    let ?t = Map.get(tokens, Principal.compare, a.ledger) else return #err("not listed");
+    if (a.on and (a.reason.size() == 0 or a.reason.size() > 200)) return #err("a reason of 1 to 200 characters");
+    if (t.breaker == a.on) return #err(if (a.on) "the breaker is already on" else "the breaker is already off");
+    #ok(if (a.on) "Stop new swaps in " # t.symbol # " (" # Principal.toText(a.ledger) # "): " # a.reason else "Clear the breaker on " # t.symbol # " (" # Principal.toText(a.ledger) # "), set for: " # t.breakerReason)
+  };
+  public shared func validate_dao_breaker(a : BreakerArg) : async Validation { val(breakerPlain(a)) };
+  public shared ({ caller }) func dao_breaker(a : BreakerArg) : async () {
+    requireGov(caller);
+    switch (breakerPlain(a)) { case (#err e) Runtime.trap(e); case (#ok _) {} };
+    let ?t = Map.get(tokens, Principal.compare, a.ledger) else Runtime.trap("not listed");
+    t.breaker := a.on; t.breakerReason := if (a.on) a.reason else "";
+  };
+
+  // the launch ledger module: the DAO approves a hash and a size; anyone uploads the bytes
+
+  public type WasmArg = { sha256 : Blob; size : Nat };
+  let WASM_MAX = 3_000_000;
+  let PIECE_MAX = 1_000_000;
+  var wasmApproved : ?WasmArg = null;
+  let wasmPieces = List.empty<Blob>();
+  var wasmReceived : Nat = 0;
+  var wasmReady : ?(Blob, Blob) = null; // complete and checked, waiting until no launch is being built
+
+  func wasmPlain(a : WasmArg) : { #ok : Text; #err : Text } {
+    if (a.sha256.size() != 32) return #err("sha256: 32 bytes");
+    if (a.size < 1_000 or a.size > WASM_MAX) return #err("size: 1000 to 3000000 bytes");
+    if (?a.sha256 == launchWasmHash) return #err("this module is already the launch ledger");
+    #ok("Approve the launch ledger module with SHA-256 " # hex(a.sha256) # " and " # Nat.toText(a.size) #
+      " bytes. Anyone may upload it; the exchange keeps it only if the bytes match. Launches already being built keep the module they started with." #
+      (switch (launchWasmHash) { case (?h) " Now in use: " # hex(h) # "."; case null " No module is in use now." }))
+  };
+  public shared func validate_dao_launch_wasm(a : WasmArg) : async Validation { val(wasmPlain(a)) };
+  public shared ({ caller }) func dao_launch_wasm(a : WasmArg) : async () {
+    requireGov(caller);
+    switch (wasmPlain(a)) { case (#err e) Runtime.trap(e); case (#ok _) {} };
+    wasmApproved := ?a;
+    List.clear(wasmPieces);
+    wasmReceived := 0;
+    wasmReady := null;
+  };
+
+  /// Anyone: the next piece of the approved module, at the byte offset it starts at.
+  public shared func uploadLaunchWasm(offset : Nat, bytes : Blob) : async { #ok : Text; #err : Text } {
+    let ?a = wasmApproved else return #err("no module is approved");
+    if (wasmReady != null) return #err("the upload is complete");
+    if (offset != wasmReceived) return #err("the next piece starts at byte " # Nat.toText(wasmReceived));
+    if (bytes.size() == 0 or bytes.size() > PIECE_MAX) return #err("a piece is 1 to 1000000 bytes");
+    if (wasmReceived + bytes.size() > a.size) return #err("more bytes than the approved size");
+    List.add(wasmPieces, bytes);
+    wasmReceived += bytes.size();
+    if (wasmReceived < a.size) return #ok("received " # Nat.toText(wasmReceived) # " of " # Nat.toText(a.size));
+    let all = Blob.fromArray(Array.flatten<Nat8>(Array.map<Blob, [Nat8]>(List.toArray(wasmPieces), Blob.toArray)));
+    if (Sha256.fromBlob(#sha256, all) != a.sha256) {
+      List.clear(wasmPieces);
+      wasmReceived := 0;
+      return #err("the bytes do not match the approved hash; the upload starts again");
+    };
+    List.clear(wasmPieces);
+    wasmReady := ?(all, a.sha256);
+    wasmApproved := null;
+    ignore switchWasm();
+    #ok("complete and matching")
+  };
+
+  /// Anyone: drops an incomplete upload so it can start again.
+  public shared func resetLaunchWasmUpload() : async { #ok; #err : Text } {
+    if (wasmApproved == null) return #err("no upload in progress");
+    List.clear(wasmPieces);
+    wasmReceived := 0;
+    #ok
+  };
+
+  func building() : Bool {
+    for (l in Map.values(launches)) {
+      switch (l.stage) { case (#paying or #creating or #installing _ or #verifying _ or #handing _) return true; case _ {} };
+    };
+    false
+  };
+  /// Puts a checked module in use once no launch is being built (the sweeper calls it too).
+  func switchWasm() : Bool {
+    let ?(w, h) = wasmReady else return false;
+    if (building()) return false;
+    launchWasm := ?w;
+    launchWasmHash := ?h;
+    wasmReady := null;
+    true
+  };
+
+  public query func launchWasmUpload() : async { approved : ?WasmArg; received : Nat; ready : Bool; inUse : ?Blob } {
+    { approved = wasmApproved; received = wasmReceived; ready = wasmReady != null; inUse = launchWasmHash }
+  };
+
+  // paying from the DAO book
+
+  public type PayArg = { token : Principal; amount : Nat; to : Account };
+  func payPlain(a : PayArg) : { #ok : Text; #err : Text } {
+    let ?t = Map.get(tokens, Principal.compare, a.token) else return #err("not listed");
+    let have = get(daoBook, a.token) + poolDao(a.token);
+    if (a.amount <= t.fee or a.amount > have) return #err("the DAO holds " # Nat.toText(have) # " of " # t.symbol # "; the amount must be above the ledger fee and at most that");
+    switch (a.to.subaccount) { case (?s) { if (s.size() != 32) return #err("a subaccount is 32 bytes") }; case null {} };
+    #ok("Pay " # Nat.toText(a.amount) # " units of " # t.symbol # " (ledger " # Principal.toText(a.token) # "), less the ledger fee of " # Nat.toText(t.fee) # ", from the DAO's exchange fees to " #
+      Principal.toText(a.to.owner) # (switch (a.to.subaccount) { case (?s) " subaccount " # hex(s); case null "" }) # "; the DAO holds " # Nat.toText(have))
+  };
+  public shared func validate_dao_pay(a : PayArg) : async Validation { val(payPlain(a)) };
+  public shared ({ caller }) func dao_pay(a : PayArg) : async () {
+    requireGov(caller);
+    switch (payPlain(a)) { case (#err e) Runtime.trap(e); case (#ok _) {} };
+    collectPoolDao(a.token);
+    let r = newRow(caller, #exit({ position = 0; what = "DAO payout" }));
+    subFrom(daoBook, a.token, a.amount);
+    addLeg(r, a.token, caller, a.to, a.amount, "DAO payout");
+    r.stage := #committed;
+    await* advance(r);
+  };
+
+  // DAO fees: the pools' DAO parts are collected into the DAO book, and the tokens the fee splitter shares are
+  // sent to it
+
+  /// The DAO part still inside the pools, for one token.
+  func poolDao(tk : Principal) : Nat {
+    var n = 0;
+    for (x in Map.values(pools)) { if (x.token0 == tk) n += x.pool.dao0; if (x.token1 == tk) n += x.pool.dao1 };
+    n
+  };
+  /// Moves the pools' DAO part of one token into the DAO book. The books' total is unchanged.
+  func collectPoolDao(tk : Principal) {
+    for (x in Map.values(pools)) {
+      let p = x.pool;
+      if (x.token0 == tk and p.dao0 > 0) { p.reserve0 -= p.dao0; addTo(daoBook, tk, p.dao0); p.dao0 := 0 };
+      if (x.token1 == tk and p.dao1 > 0) { p.reserve1 -= p.dao1; addTo(daoBook, tk, p.dao1); p.dao1 := 0 };
+    };
+  };
+
+  type Splitter = actor { books : shared query () -> async [{ token : Principal }] };
+  let FORWARD_WHY = "DAO fees to the fee splitter";
+  var lastForward : Nat64 = 0;
+  var forwardingUntil : Nat64 = 0;
+  var forwardNote : Text = "";
+
+  /// Runs at most once per forwardSec; the sweeper calls it, and anyone may call forwardDaoFees().
+  func forward() : async* Text {
+    let ?sp = settings.feeSplitter else return "no fee splitter is set";
+    if (now() < lastForward + Nat64.fromNat(settings.forwardSec * 1_000_000_000)) return "not due";
+    if (forwardingUntil > now()) return "already running";
+    forwardingUntil := now() + 900_000_000_000;
+    let splitter : Splitter = actor (Principal.toText(sp));
+    let shared_ = try { #ok(await (with timeout = timeoutSec()) splitter.books()) } catch (e) { #err(Error.message(e)) };
+    var sent = 0;
+    switch shared_ {
+      case (#err e) { forwardingUntil := 0; forwardNote := "the fee splitter did not answer: " # e; return forwardNote };
+      case (#ok list) {
+        // after the await: settings may have changed while the splitter answered
+        if (settings.feeSplitter != ?sp) { forwardingUntil := 0; return "the fee splitter changed" };
+        lastForward := now();
+        for (b in list.values()) {
+          switch (Map.get(tokens, Principal.compare, b.token)) {
+            case (?t) {
+              collectPoolDao(b.token);
+              let amt = get(daoBook, b.token);
+              if (amt > t.fee and amt >= settings.forwardMinFees * t.fee) {
+                let r = newRow(sp, #exit({ position = 0; what = FORWARD_WHY }));
+                subFrom(daoBook, b.token, amt);
+                addLeg(r, b.token, sp, { owner = sp; subaccount = null }, amt, FORWARD_WHY);
+                r.result := "forwarded " # Nat.toText(amt) # " " # t.symbol;
+                r.stage := #committed;
+                sent += 1;
+              };
+            };
+            case null {};
+          };
+        };
+      };
+    };
+    forwardingUntil := 0;
+    forwardNote := Nat.toText(sent) # " tokens forwarded";
+    forwardNote
+  };
+
+  /// Anyone: forwards now if it is due (same rules as the sweeper).
+  public shared func forwardDaoFees() : async Text { await* forward() };
+
+  /// A forward refused for good goes back to the DAO book (the splitter cannot take a claim).
+  func returnForward(g : Leg) {
+    subFrom(owed, g.token, g.amount);
+    addTo(daoBook, g.token, g.amount);
+    Map.remove(openLegs, Nat.compare, g.id);
+    g.state := #returned;
+  };
+
+  public query func daoFees() : async { book : [(Principal, Nat)]; inPools : [(Principal, Nat)]; lastForward : Nat64; note : Text } {
+    let inPools = List.empty<(Principal, Nat)>();
+    for (tk in Map.keys(tokens)) { let n = poolDao(tk); if (n > 0) List.add(inPools, (tk, n)) };
+    { book = Iter.toArray(Map.entries(daoBook)); inPools = List.toArray(inPools); lastForward; note = forwardNote }
+  };
+
+  public type TokenView = { ledger : Principal; symbol : Text; fee : Nat; decimals : Nat8; minPosition : Nat; breaker : Bool; reason : Text; delisted : Bool };
+  /// Every token the exchange knows, listed or delisted, with its smallest position and breaker.
+  public query func listTokens() : async [TokenView] {
+    Iter.toArray(Iter.map<TokenInfo, TokenView>(Map.values(tokens), func(t) {
+      { ledger = t.ledger; symbol = t.symbol; fee = t.fee; decimals = t.decimals; minPosition = t.minPosition; breaker = t.breaker; reason = t.breakerReason; delisted = t.delisted }
+    }))
+  };
+
+  func hex(b : Blob) : Text {
+    let d = "0123456789abcdef".chars() |> Iter.toArray(_);
+    var s = "";
+    for (x in Blob.toArray(b).values()) { let n = Nat8.toNat(x); s #= Text.fromChar(d[n / 16]) # Text.fromChar(d[n % 16]) };
+    s
+  };
+
   // ── Exits: no pause check, no breaker check ────────────────────────────────────────
 
   /// Remove liquidity (all of it when `liquidity` is null) and collect everything owed.
@@ -1761,6 +2080,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
       case (#queued) { switch to { case (?x) g.to := x; case null {} } };
       case (#paid _) return #ok(legView(g));
       case (#merged l) return #err("merged into claim " # Nat.toText(l));
+      case (#returned) return #err("returned to the DAO book");
       case (#sending or #unknown) {};
     };
     await* payOnce(g);
@@ -1796,6 +2116,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     if (sweepingUntil > now()) return;
     sweepingUntil := now() + 900_000_000_000;
     ignore activateDue();
+    ignore switchWasm();
+    try { ignore await* forward() } catch (_) { forwardingUntil := 0 };
     try {
       for (l in buildingLaunches().values()) await* buildLaunch(l);
       var n = 0;
@@ -1813,7 +2135,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
               switch (g.state) {
                 case (#queued or #unknown) { await* payOnce(g); n += 1; settle(g.row) };
                 case (#claim why) {
-                  if (why != "below the ledger fee" and g.attempts < settings.claimAutoRetries) { g.created := now(); g.definitive := null; g.state := #queued; await* payOnce(g); n += 1; settle(g.row) };
+                  if (g.why == FORWARD_WHY and (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries)) { returnForward(g); settle(g.row) }
+                  else if (why != "below the ledger fee" and g.attempts < settings.claimAutoRetries) { g.created := now(); g.definitive := null; g.state := #queued; await* payOnce(g); n += 1; settle(g.row) };
                 };
                 case _ {};
               };
@@ -1831,7 +2154,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
       case (?r) {
         if (r.stage == #committed) {
           var open = false;
-          for (lid in r.legs.values()) { switch (Map.get(legs, Nat.compare, lid)) { case (?g) { switch (g.state) { case (#paid _ or #claim _) {}; case _ open := true } }; case null {} } };
+          for (lid in r.legs.values()) { switch (Map.get(legs, Nat.compare, lid)) { case (?g) { switch (g.state) { case (#paid _ or #claim _ or #returned) {}; case _ open := true } }; case null {} } };
           if (not open) r.stage := #done;
         };
       };
@@ -1848,7 +2171,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   // ── Views ──────────────────────────────────────────────────────────────────────────
 
   func stageText(s : Stage) : Text { switch s { case (#pulling) "pulling"; case (#inRound p) "in round " # Nat.toText(p); case (#inOpening l) "in the opening round of launch " # Nat.toText(l); case (#committed) "committed"; case (#refused w) "refused: " # w; case (#done) "done" } };
-  func legState(s : LegState) : Text { switch s { case (#queued) "queued"; case (#sending) "sending"; case (#unknown) "unknown"; case (#paid b) "paid " # Nat.toText(b); case (#claim w) "claim: " # w; case (#merged l) "merged into " # Nat.toText(l) } };
+  func legState(s : LegState) : Text { switch s { case (#queued) "queued"; case (#sending) "sending"; case (#unknown) "unknown"; case (#paid b) "paid " # Nat.toText(b); case (#claim w) "claim: " # w; case (#merged l) "merged into " # Nat.toText(l); case (#returned) "returned to the DAO book" } };
   func legView(g : Leg) : LegView { { id = g.id; token = g.token; amount = g.amount; to = g.to; state = legState(g.state); why = g.why } };
   func receipt(r : Row) : Receipt {
     let ls = Array.filterMap<Nat, LegView>(r.legs, func(id) { switch (Map.get(legs, Nat.compare, id)) { case (?g) ?legView(g); case null null } });
@@ -1952,8 +2275,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     s
   };
 
-  public query func meters() : async { entry : Nat64; commit : Nat64; clear : Nat64; clearMax : Nat64 } {
-    { entry = meterEntry; commit = meterCommit; clear = meterClear; clearMax = meterClearMax }
+  public query func meters() : async { entry : Nat64; commit : Nat64; clear : Nat64; clearMax : Nat64; entryMax : Nat64; commitMax : Nat64; lastClear : Nat64 } {
+    { entry = meterEntry; commit = meterCommit; clear = meterClear; clearMax = meterClearMax; entryMax = meterEntryMax; commitMax = meterCommitMax; lastClear = meterLastClear }
   };
 
   /// Initialized ticks of a pool with their net liquidity (the second implementations replay swaps from these).
