@@ -1,9 +1,0 @@
-[package]
-name = "motoko-clmm"
-version = "0.1.0"
-description = "Concentrated Liquidity Market Maker (CLMM) math library for Motoko — Q64.96 tick math, liquidity calculations, swap step computation, and tick bitmap. Port of Uniswap V3 core math."
-repository = "https://github.com/Aboodtt404/openclaw-Menese"
-keywords = ["clmm", "amm", "dex", "uniswap", "defi", "liquidity"]
-
-[dependencies]
-core = "1.0.0"
