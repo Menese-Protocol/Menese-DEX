@@ -1,0 +1,18 @@
+# Oracle: runs Uniswap v3-core's own Solidity libraries (pinned commit, see oracle/V3_CORE_COMMIT)
+# on vector files and writes raw results for byte comparison with the Motoko engine.
+[profile.default]
+src = "src"
+test = "test"
+out = "../.tmp/forge-out"
+cache_path = "../.tmp/forge-cache"
+libs = []
+solc = "foundry/bin/solc-0.7.6"
+offline = true
+optimizer = true
+optimizer_runs = 800
+evm_version = "istanbul"
+gas_limit = "18446744073709551615"
+memory_limit = 17179869184
+remappings = ["v3/=v3-core/contracts/libraries/"]
+fs_permissions = [{ access = "read-write", path = "../.tmp/oracle-io" }]
+disable_code_size_limit = true
