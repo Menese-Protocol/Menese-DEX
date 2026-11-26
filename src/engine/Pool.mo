@@ -143,6 +143,17 @@ module {
     (U.wrap256(g0 - b0 - a0), U.wrap256(g1 - b1 - a1))
   };
 
+  /// What a position could collect now: tokens owed plus the fees earned since its last update,
+  /// computed as burn(0) would credit them, without writing.
+  public func earned(p : Pool, posId : Nat) : (Nat, Nat) {
+    let ?q = Map.get(p.positions, Nat.compare, posId) else return (0, 0);
+    if (q.liquidity == 0) return (q.owed0, q.owed1);
+    let (in0, in1) = feeGrowthInside(p, q.lower, q.upper, p.tick, p.fg0, p.fg1);
+    let f0 = switch (U.mulDiv(U.wrap256(in0 - q.in0), q.liquidity, U.Q128)) { case (?x) x; case null 0 };
+    let f1 = switch (U.mulDiv(U.wrap256(in1 - q.in1), q.liquidity, U.Q128)) { case (?x) x; case null 0 };
+    (q.owed0 + f0, q.owed1 + f1)
+  };
+
   // ── Position changes (mint / burn / poke) ────────────────────────────────────────────
 
   public type Modify = { amount0 : Int; amount1 : Int };

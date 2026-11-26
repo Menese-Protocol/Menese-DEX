@@ -57,7 +57,7 @@ module {
 
   public func feeOf(gross : Nat, feePips : Nat) : Nat { (gross * feePips + MILLION - 1) / MILLION };
 
-  func extreme(z : Bool) : Nat { if (z) TM.MIN_SQRT_RATIO + 1 else TM.MAX_SQRT_RATIO - 1 };
+  public func extreme(z : Bool) : Nat { if (z) TM.MIN_SQRT_RATIO + 1 else TM.MAX_SQRT_RATIO - 1 };
 
   /// Pool leg output for input x of token A, or null when the pool cannot take all of x (tick cap,
   /// price range, reserve cap, output above the reserve). Read from the ladder.

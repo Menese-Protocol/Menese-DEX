@@ -63,6 +63,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   public type Pull = {
     id : Nat; row : Nat; token : Principal; from : Account; amount : Nat; created : Nat64;
     var state : PullState; var attempts : Nat; var definitive : ?Text;
+    var doubt : Bool; // an attempt timed out: the ledger may still apply it
   };
 
   public type LegState = { #queued; #sending; #unknown; #paid : Nat; #claim : Text; #merged : Nat };
@@ -70,6 +71,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     id : Nat; row : Nat; token : Principal; owner : Principal; amount : Nat;
     var to : Account; var created : Nat64; var fee : Nat; var state : LegState; var attempts : Nat;
     var definitive : ?Text; why : Text;
+    var doubt : Bool; // an attempt with the current arguments timed out: the ledger may still apply it
   };
 
   public type SwapReq = {
@@ -180,6 +182,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   };
 
   func trip(t : TokenInfo, why : Text) { t.breaker := true; t.breakerReason := why };
+  func feeOf(t : Principal) : Nat { switch (Map.get(tokens, Principal.compare, t)) { case (?i) i.fee; case null 0 } };
 
   // ── Settings: set by governance, checked against the hard bounds, effective after the delay ──
 
@@ -295,7 +298,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     let reply = try { #r(await (with timeout = timeoutSec()) l.icrc2_transfer_from(args)) } catch (e) { #x(Error.message(e)) };
     t.inFlight -= 1;
     switch reply {
-      case (#x _) { p.state := #unknown };
+      case (#x _) { p.doubt := true; p.state := #unknown };
       case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
         switch (await* verifyBlock(p.token, b, pullExpect(p))) {
           case (#match) creditPull(p, b);
@@ -306,10 +309,21 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
       case (#r(#Err(#TemporarilyUnavailable or #CreatedInFuture _))) { p.state := #unknown };
       case (#r(#Err(#TooOld))) { p.state := #unknown; p.definitive := ?"too old" };
       case (#r(#Err(e))) {
-        // looks definitive; confirm once with the identical request before believing it
+        // looks definitive: believed when it repeats for the identical request and the ledger's blocks
+        // show no transfer with our memo, while no earlier attempt can still be applied
         let why = debug_show e;
         switch (p.definitive) {
-          case (?prev) { if (prev == why) failPull(p, why) else { p.definitive := ?why; p.state := #unknown } };
+          case (?prev) {
+            if (prev != why) { p.definitive := ?why; p.state := #unknown }
+            else if (p.doubt) { p.state := #unknown } // the dedupe-window path decides
+            else {
+              switch (await* findByMemo(p.token, pullExpect(p), p.created)) {
+                case (#found b) creditPull(p, b);
+                case (#absent) failPull(p, why);
+                case (#unknown) { p.state := #unknown };
+              };
+            };
+          };
           case null { p.definitive := ?why; p.state := #unknown };
         };
       };
@@ -329,7 +343,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     let fee = switch (Map.get(tokens, Principal.compare, token)) { case (?t) t.fee; case null 0 };
     let g : Leg = {
       id; row; token; owner; amount; var to = to; var created = now(); var fee = fee; var state = #queued;
-      var attempts = 0; var definitive = null; why;
+      var attempts = 0; var definitive = null; why; var doubt = false;
     };
     Map.add(legs, Nat.compare, id, g);
     Map.add(openLegs, Nat.compare, id, ());
@@ -348,7 +362,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     if (now() > g.created + WINDOW - MARGIN) {
       switch (await* findByMemo(g.token, legExpect(g), g.created)) {
         case (#found b) paidLeg(g, b);
-        case (#absent) { g.created := now(); g.fee := t.fee; g.definitive := null; g.state := #queued };
+        case (#absent) { g.created := now(); g.fee := t.fee; g.definitive := null; g.doubt := false; g.state := #queued };
         case (#unknown) {};
       };
       return;
@@ -363,7 +377,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     let reply = try { #r(await (with timeout = timeoutSec()) l.icrc1_transfer(args)) } catch (e) { #x(Error.message(e)) };
     t.inFlight -= 1;
     switch reply {
-      case (#x _) { g.state := #unknown };
+      case (#x _) { g.doubt := true; g.state := #unknown };
       case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
         switch (await* verifyBlock(g.token, b, legExpect(g))) {
           case (#match) paidLeg(g, b);
@@ -375,13 +389,22 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         let why = debug_show e;
         switch (g.definitive) {
           case (?prev) {
-            if (prev != why) { g.definitive := ?why; g.state := #unknown } else {
-              // confirmed: these exact arguments were not applied
-              switch e {
-                case (#BadFee({ expected_fee })) { t.fee := expected_fee; g.fee := expected_fee; g.created := now(); g.definitive := null; g.state := #queued };
-                case (#TooOld) { g.created := now(); g.definitive := null; g.state := #queued };
-                case (#InsufficientFunds _) { trip(t, "ledger says the exchange lacks funds the books hold"); g.state := #claim(why) };
-                case _ { g.state := #claim(why) };
+            if (prev != why) { g.definitive := ?why; g.state := #unknown }
+            else if (g.doubt) { g.state := #unknown } // the dedupe-window path decides
+            else {
+              // the same refusal twice: believed only if the ledger's blocks show no transfer with our memo
+              switch (await* findByMemo(g.token, legExpect(g), g.created)) {
+                case (#found b) paidLeg(g, b);
+                case (#unknown) { g.state := #unknown };
+                case (#absent) {
+                  // proven: these exact arguments were not applied, and no attempt can still apply them
+                  switch e {
+                    case (#BadFee({ expected_fee })) { t.fee := expected_fee; g.fee := expected_fee; g.created := now(); g.definitive := null; g.state := #queued };
+                    case (#TooOld) { g.created := now(); g.definitive := null; g.state := #queued };
+                    case (#InsufficientFunds _) { trip(t, "ledger says the exchange lacks funds the books hold"); g.state := #claim(why) };
+                    case _ { g.state := #claim(why) };
+                  };
+                };
               };
             }
           };
@@ -400,7 +423,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   };
 
   func newPull(r : Row, token : Principal, from : Account, amount : Nat) : Pull {
-    let p : Pull = { id = newId(); row = r.id; token; from; amount; created = now(); var state = #queued; var attempts = 0; var definitive = null };
+    let p : Pull = { id = newId(); row = r.id; token; from; amount; created = now(); var state = #queued; var attempts = 0; var definitive = null; var doubt = false };
     Map.add(pulls, Nat.compare, p.id, p);
     Map.add(openPulls, Nat.compare, p.id, ());
     r.pulls := Array.concat(r.pulls, [p.id]);
@@ -776,7 +799,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     };
     // solve; while some order misses its minimum, the newest such order leaves and the round is solved
     // again (Tachyon's rule). Past the instruction budget, all such orders leave at once.
-    var result : ?(R.Result, [(Nat, [(Principal, Nat)])]) = null;
+    var result : ?(R.Result, [(Nat, [(Principal, Nat)])], RoundLeg) = null;
     label fix while (List.size(live) > 0) {
       let arr = List.toArray(live);
       let res = R.solve(p, Array.map<Live, R.Order>(arr, func(o) { { id = o.r.id; zeroForOne = o.z; gross = o.q.amountIn } }), settings.tickCap);
@@ -807,13 +830,16 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         List.add(finals, (fin, left));
         k += 1;
       };
-      if (not res.consistent) {
+      // the leg as it applies: planned on the pool after the round's fees are credited, since crediting moves
+      // the fee growth that the leg carries and records at each tick it crosses
+      let leg = roundLeg(p, res);
+      if (not res.consistent or (switch leg { case (#bad) true; case _ false })) {
         // the engine's plan disagrees with the quotes it was solved on: apply nothing, return every order
         for (o in arr.values()) List.add(refunds, (o.r, o.q, "the round could not be priced"));
         live := List.empty<Live>();
         break fix;
       };
-      if (List.size(failing) == 0) { result := ?(res, List.toArray(finals)); break fix };
+      if (List.size(failing) == 0) { result := ?(res, List.toArray(finals), leg); break fix };
       let all = Prim.performanceCounter(0) > 20_000_000_000;
       var victim = 0;
       for (id in List.values(failing)) { if (id > victim) victim := id };
@@ -832,12 +858,12 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     };
     switch result {
       case null {};
-      case (?(res, finals)) {
+      case (?(res, finals, leg)) {
         let arr = List.toArray(live);
         for (o in arr.values()) subFrom(escrow, o.q.tokenIn, o.q.amountIn);
         P.addFees(p, res.zeroIn, res.feeA);
         P.addFees(p, not res.zeroIn, res.feeB);
-        switch (res.plan) { case (?pl) { if (not P.applySwap(p, pl)) Runtime.trap("round leg after check") }; case null {} };
+        switch (leg) { case (#leg pl) { if (not P.applySwap(p, pl)) Runtime.trap("round leg after check") }; case (#none or #bad) {} };
         P.addFees(p, res.zeroIn, res.dustA);
         P.addFees(p, not res.zeroIn, res.dustB);
         var k = 0;
@@ -866,6 +892,20 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     };
     meterClear := Prim.performanceCounter(0);
     if (meterClear > meterClearMax) meterClearMax := meterClear;
+  };
+
+  type RoundLeg = { #none; #leg : P.Plan; #bad };
+  /// The round's pool leg planned on a copy of the pool with the round's fees already credited (the fees go
+  /// to the liquidity in range at the opening price). #bad when it differs from what the round was solved on.
+  func roundLeg(p : P.Pool, res : R.Result) : RoundLeg {
+    if (res.x == 0) return #none;
+    let s = P.scratch(p);
+    P.addFees(s, res.zeroIn, res.feeA);
+    P.addFees(s, not res.zeroIn, res.feeB);
+    switch (P.planSwapFee(s, res.zeroIn, res.x, R.extreme(res.zeroIn), settings.tickCap, 0)) {
+      case (#ok pl) { if (pl.capped or P.planIn(pl) != res.x or P.planOut(pl) != res.f) #bad else #leg(pl) };
+      case (#err _) #bad;
+    }
   };
 
   /// Clears every due round, in pool id order, in this one message.
@@ -1057,10 +1097,15 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     if (pr.owner != caller) return #err("not your position");
     let ?rec = Map.get(pools, Nat.compare, pr.pool) else return #err("no pool");
     let ?q = Map.get(rec.pool.positions, Nat.compare, position) else return #err("no position");
+    // a token's fees are sent only when they are above its ledger fee; the rest stays in the position
+    let (e0, e1) = P.earned(rec.pool, position);
+    let take0 = e0 > feeOf(rec.token0);
+    let take1 = e1 > feeOf(rec.token1);
+    if (not take0 and not take1) return #err("the fees earned are below the ledger fee; they stay in the position and keep adding up");
     let r = newRow(caller, #exit({ position; what = "collect" }));
     let dest = switch to { case (?x) x; case null { { owner = caller; subaccount = null } } };
     if (q.liquidity > 0) { switch (P.burn(rec.pool, position, 0)) { case (#err e) return #err("update: " # e); case (#ok _) {} } };
-    switch (P.collect(rec.pool, position, U.MAX_U128, U.MAX_U128)) {
+    switch (P.collect(rec.pool, position, if take0 U.MAX_U128 else 0, if take1 U.MAX_U128 else 0)) {
       case (#err e) return #err("collect: " # e);
       case (#ok((c0, c1))) { addLeg(r, rec.token0, caller, dest, c0, "fees"); addLeg(r, rec.token1, caller, dest, c1, "fees") };
     };
@@ -1213,12 +1258,14 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     Map.get(pairs, Text.compare, pairKey(x, y, fee))
   };
 
-  public type PositionView = { id : Nat; owner : Principal; pool : Nat; lower : Int; upper : Int; liquidity : Nat; owed0 : Nat; owed1 : Nat; locked : Bool };
+  /// owed: credited to the position; earned: what a collection could take now (owed plus fees since its last update)
+  public type PositionView = { id : Nat; owner : Principal; pool : Nat; lower : Int; upper : Int; liquidity : Nat; owed0 : Nat; owed1 : Nat; earned0 : Nat; earned1 : Nat; locked : Bool };
   public query func getPosition(id : Nat) : async ?PositionView {
     let ?pr = Map.get(positions, Nat.compare, id) else return null;
     let ?rec = Map.get(pools, Nat.compare, pr.pool) else return null;
     let ?q = Map.get(rec.pool.positions, Nat.compare, id) else return null;
-    ?{ id; owner = pr.owner; pool = pr.pool; lower = q.lower; upper = q.upper; liquidity = q.liquidity; owed0 = q.owed0; owed1 = q.owed1; locked = pr.locked }
+    let (earned0, earned1) = P.earned(rec.pool, id);
+    ?{ id; owner = pr.owner; pool = pr.pool; lower = q.lower; upper = q.upper; liquidity = q.liquidity; owed0 = q.owed0; owed1 = q.owed1; earned0; earned1; locked = pr.locked }
   };
 
   public type Quote = { out : Nat; hops : [{ pool : Nat; amountIn : Nat; amountOut : Nat; sqrtPriceAfter : Nat; ticksCrossed : Nat; capped : Bool }]; unfilled : [(Principal, Nat)] };
