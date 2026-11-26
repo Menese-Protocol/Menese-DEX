@@ -38,6 +38,8 @@ import U "math/U256";
 import L "Ledger";
 import S "Settings";
 import R "engine/Round";
+import C "engine/Curve";
+import Sha256 "mo:sha2/Sha256";
 
 persistent actor class Exchange(init : { governance : Principal }) = self {
 
@@ -82,8 +84,13 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     pool : ?Nat; open : ?{ token0 : Principal; token1 : Principal; fee : Nat; sqrtPriceX96 : Nat };
     lower : Int; upper : Int; amount0 : Nat; amount1 : Nat; minLiquidity : Nat; deadline : Nat64;
   };
-  public type RowKind = { #swap : SwapReq; #add : AddReq; #exit : { position : Nat; what : Text } };
-  public type Stage = { #pulling; #inRound : Nat; #committed; #refused : Text; #done };
+  public type LaunchBuyReq = { launch : Nat; amountIn : Nat; minOut : Nat; deadline : Nat64; to : Account };
+  public type LaunchSellReq = { launch : Nat; amount : Nat; minOut : Nat; deadline : Nat64; to : Account };
+  public type RowKind = {
+    #swap : SwapReq; #add : AddReq; #exit : { position : Nat; what : Text };
+    #launchFee : Nat; #launchBuy : LaunchBuyReq; #launchSell : LaunchSellReq;
+  };
+  public type Stage = { #pulling; #inRound : Nat; #inOpening : Nat; #committed; #refused : Text; #done };
   public type Row = {
     id : Nat; caller : Principal; created : Nat64; kind : RowKind;
     var stage : Stage; var pulls : [Nat]; var legs : [Nat]; var busyUntil : Nat64; var result : Text;
@@ -114,6 +121,20 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   let openLegs = Map.empty<Nat, ()>(); // leg ids not yet paid
   let legsByOwner = Map.empty<Principal, List.List<Nat>>();
   let rounds = Map.empty<Nat, RoundRec>();
+
+  // launches
+  public type LaunchStage = { #paying; #creating; #installing : Principal; #verifying : Principal; #handing : Principal; #opening; #live; #graduated; #failed : Text };
+  public type LaunchRec = {
+    id : Nat; creator : Principal; name : Text; symbol : Text; tokenFee : Nat; quote : Principal; curve : C.Curve;
+    var stage : LaunchStage; var ledger : ?Principal; var openingEnds : Nat64; opening : List.List<Nat>; var openingNet : Nat;
+    var creatorNet : Nat; var pool : ?Nat; var position : ?Nat; created : Nat64; var busyUntil : Nat64; var attempts : Nat;
+    openingCapNet : Nat; creatorCapNet : Nat; feeRow : Nat; feePaid : Nat;
+  };
+  let launches = Map.empty<Nat, LaunchRec>();
+  let launchByLedger = Map.empty<Principal, Nat>();
+  let daoBook = Map.empty<Principal, Nat>(); // the DAO's funds outside pools: launch fees, curve fees, its share of launch-pool fees
+  var launchWasm : ?Blob = null;
+  var launchWasmHash : ?Blob = null;
   var pendingSettings : ?{ settings : S.Settings; at : Nat64 } = null;
   // instructions of the last message of each kind (gate 5 and gate 11 read these)
   var meterEntry : Nat64 = 0;
@@ -195,6 +216,14 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   public shared ({ caller }) func proposeSettings(s : S.Settings) : async { #ok : Nat64; #err : Text } {
     if (not isGov(caller)) return #err("governance only");
     switch (S.check(s)) { case (?e) return #err(e); case null {} };
+    if (s.launchQuote != settings.launchQuote) {
+      // a new launch quote token must be listed (launch() also refuses while it is not listed and open)
+      switch (Map.get(tokens, Principal.compare, s.launchQuote)) {
+        case (?t) { if (t.delisted) return #err("launch quote token is delisted") };
+        case null return #err("launch quote token is not listed");
+      };
+      if (Map.get(launchByLedger, Principal.compare, s.launchQuote) != null) return #err("a launch token cannot be the launch quote token");
+    };
     let at = now() + Nat64.fromNat(settings.settingsDelaySec * 1_000_000_000);
     pendingSettings := ?{ settings = s; at };
     #ok(at)
@@ -226,7 +255,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     try {
       let r = await (with timeout = timeoutSec()) l.icrc3_get_blocks([{ start = index; length = 1 }]);
       for (b in r.blocks.values()) { if (b.id == index) return if (L.blockMatches(b.block, e)) #match else #mismatch };
-      for (a in r.archived_blocks.values()) {
+      for (a in L.archived(r).values()) {
         let r2 = await (with timeout = timeoutSec()) a.callback(a.args);
         for (b in r2.blocks.values()) { if (b.id == index) return if (L.blockMatches(b.block, e)) #match else #mismatch };
       };
@@ -246,15 +275,19 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         let lo = if (hi > 100) hi - 100 : Nat else 0;
         let r = await (with timeout = timeoutSec()) l.icrc3_get_blocks([{ start = lo; length = hi - lo : Nat }]);
         let all = List.fromArray<{ id : Nat; block : L.Value }>(r.blocks);
-        for (a in r.archived_blocks.values()) {
+        for (a in L.archived(r).values()) {
           let r2 = await (with timeout = timeoutSec()) a.callback(a.args);
           for (b in r2.blocks.values()) List.add(all, b);
         };
         var oldest : Nat = 2 ** 64;
+        let seen = Map.empty<Nat, ()>();
         for (b in List.values(all)) {
           if (L.blockMatches(b.block, e)) return #found(b.id);
           switch (L.blockTs(b.block)) { case (?t) { if (t < oldest) oldest := t }; case null {} };
+          if (b.id >= lo and b.id < hi) Map.add(seen, Nat.compare, b.id, ());
         };
+        // absence is proven only over a range the ledger returned in full (archived blocks included)
+        if (Map.size(seen) < (hi - lo : Nat)) return #unknown;
         if (oldest + 120_000_000_000 < Nat64.toNat(since)) return #absent;
         scanned += hi - lo;
         hi := lo;
@@ -475,11 +508,14 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
       for ((tok, amt) in credited.values()) { subFrom(escrow, tok, amt); addLeg(r, tok, r.caller, { owner = r.caller; subaccount = null }, amt, "refund") };
       r.stage := #refused(why);
     };
-    if (not allOk) { refundAll("payment did not arrive"); return };
+    if (not allOk) { refundAll("payment did not arrive"); launchFeeRefused(r); return };
     switch (r.kind) {
       case (#swap(q)) commitSwap(r, q, refundAll);
       case (#add(q)) commitAdd(r, q, refundAll);
       case (#exit _) { r.stage := #committed };
+      case (#launchFee id) commitLaunchFee(r, id, refundAll);
+      case (#launchBuy q) commitLaunchBuy(r, q, refundAll);
+      case (#launchSell q) commitLaunchSell(r, q, refundAll);
     };
   };
 
@@ -709,6 +745,22 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   public shared ({ caller }) func cancelOrder(row : Nat) : async { #ok : Receipt; #err : Text } {
     let ?r = Map.get(rows, Nat.compare, row) else return #err("no order");
     if (r.caller != caller) return #err("not your order");
+    switch (r.stage) {
+      case (#inOpening lid) {
+        switch (Map.get(launches, Nat.compare, lid)) {
+          case (?l) {
+            let rest = List.filter<Nat>(l.opening, func(id) { id != row });
+            List.clear(l.opening);
+            for (id in List.values(rest)) List.add(l.opening, id);
+          };
+          case null {};
+        };
+        refundRow(r, "cancelled");
+        await* advance(r);
+        return #ok(receipt(r));
+      };
+      case _ {};
+    };
     let pid = switch (r.stage) { case (#inRound p) p; case _ return #err("not waiting in a round") };
     let #swap(q) = r.kind else return #err("not a swap");
     switch (Map.get(rounds, Nat.compare, pid)) {
@@ -915,7 +967,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     for (pid in List.values(due)) clearRound(pid);
   };
 
-  func roundTimer() : async () { clearDue() };
+  func roundTimer() : async () { clearDue(); clearOpenings() };
   public func clearRounds() : async () { clearDue() };
 
   public type RoundView = { pool : Nat; openSqrt : Nat; dueAt : Nat64; orders : [Nat] };
@@ -974,6 +1026,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
           case (?pid) { switch (Map.get(pools, Nat.compare, pid)) { case (?x) x; case null return refundAll("no pool") } };
           case null {
             if (not S.hasTier(settings, o.fee)) return refundAll("fee level not open");
+            if (onCurve(o.token0) or onCurve(o.token1)) return refundAll("a launch token trades on its curve until it graduates");
             let ?pool = P.create(newId(), o.fee, o.sqrtPriceX96, settings.daoFeeDen) else return refundAll("bad price");
             fresh := true;
             { pool; token0 = o.token0; token1 = o.token1 }
@@ -1030,6 +1083,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
         if (o.tokenA == o.tokenB) return #err("same token");
         let (x, y) = if (Principal.compare(o.tokenA, o.tokenB) == #less) (o.tokenA, o.tokenB) else (o.tokenB, o.tokenA);
         if (not S.hasTier(settings, o.fee)) return #err("fee level not open");
+        if (onCurve(o.tokenA) or onCurve(o.tokenB)) return #err("a launch token trades on its curve until it graduates");
         if (TM.getTickAtSqrtRatio(o.sqrtPriceX96) == null) return #err("bad price");
         (x, y, ?{ token0 = x; token1 = y; fee = o.fee; sqrtPriceX96 = o.sqrtPriceX96 })
       };
@@ -1058,6 +1112,583 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     await* advance(r);
     #ok(receipt(r))
   };
+
+  // ── Launches: bonding curve, ICRC-ME ledger factory, graduation ──
+
+  type Mgmt = actor {
+    create_canister : shared { settings : ?{ controllers : ?[Principal] } } -> async { canister_id : Principal };
+    install_code : shared { mode : { #install }; canister_id : Principal; wasm_module : Blob; arg : Blob } -> async ();
+    update_settings : shared { canister_id : Principal; settings : { controllers : ?[Principal] } } -> async ();
+    canister_status : shared { canister_id : Principal } -> async { module_hash : ?Blob; settings : { controllers : [Principal] } };
+  };
+  type MeLedger = actor {
+    transferAdmin : shared Principal -> async ();
+    getAdmin : shared query () -> async Principal;
+    icrc1_total_supply : shared query () -> async Nat;
+    icrc1_balance_of : shared query L.Account -> async Nat;
+    icrc1_fee : shared query () -> async Nat;
+    icrc1_decimals : shared query () -> async Nat8;
+    icrc1_minting_account : shared query () -> async ?L.Account;
+  };
+  type MeInit = {
+    name : Text; symbol : Text; decimals : Nat8; fee : Nat; minting_account : L.Account;
+    initial_balances : [(L.Account, Nat)]; max_memo_length : ?Nat; max_supply : ?Nat;
+  };
+
+  let MAX_BUILDING = 10; // launches being built at once
+  let BUILD_ATTEMPTS = 8; // failed management or ledger calls before a launch is given up
+
+  /// The minter of every launch ledger: the management canister id, which nobody can send as.
+  func minter() : L.Account { { owner = Principal.fromText("aaaaa-aa"); subaccount = null } };
+
+  func launchController() : Principal { switch (settings.launchController) { case (?p) p; case null init.governance } };
+
+  func onCurve(t : Principal) : Bool {
+    switch (Map.get(launchByLedger, Principal.compare, t)) {
+      case (?id) { switch (Map.get(launches, Nat.compare, id)) { case (?l) l.stage != #graduated; case null false } };
+      case null false;
+    }
+  };
+
+  /// What a launch holds in token `tk` outside escrow and owed: the curve's real quote reserve and the
+  /// tokens not yet sold. Nothing once graduated (both moved into the pool).
+  func curveHolds(l : LaunchRec, tk : Principal) : Nat {
+    switch (l.stage) {
+      case (#opening or #live) {
+        if (tk == l.quote) C.realQuote(l.curve) else if (?tk == l.ledger) (C.supply(l.curve) - l.curve.sold : Nat) else 0
+      };
+      case _ 0;
+    }
+  };
+
+  func validName(t : Text) : Bool {
+    if (t.size() == 0 or t.size() > 32) return false;
+    for (c in t.chars()) {
+      if (not ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == ' ' or c == '-' or c == '.')) return false;
+    };
+    true
+  };
+  func validSymbol(t : Text) : Bool {
+    if (t.size() < 2 or t.size() > 8) return false;
+    for (c in t.chars()) { if (not ((c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9'))) return false };
+    true
+  };
+
+  /// Governance uploads the launch ledger wasm once; it is kept only if its sha256 is the given hash.
+  public shared ({ caller }) func setLaunchWasm(wasm : Blob, sha256 : Blob) : async { #ok; #err : Text } {
+    if (not isGov(caller)) return #err("governance only");
+    if (Sha256.fromBlob(#sha256, wasm) != sha256) return #err("sha256 does not match");
+    for (l in Map.values(launches)) {
+      switch (l.stage) { case (#paying or #creating or #installing _ or #verifying _) return #err("a launch is being built"); case _ {} };
+    };
+    launchWasm := ?wasm;
+    launchWasmHash := ?sha256;
+    #ok
+  };
+
+  public type LaunchArgs = { name : Text; symbol : Text; tokenFee : Nat; fromSubaccount : ?Blob };
+
+  /// Starts a launch: pulls the launch fee, then creates, installs, checks and hands over its ledger.
+  public shared ({ caller }) func launch(a : LaunchArgs) : async { #ok : LaunchView; #err : Text } {
+    if (paused) return #err("trading paused");
+    if (Principal.isAnonymous(caller)) return #err("sign in first");
+    if (launchWasm == null) return #err("launch ledger not set");
+    if (not validName(a.name)) return #err("name: 1 to 32 letters, digits, spaces, '-' or '.'");
+    if (not validSymbol(a.symbol)) return #err("symbol: 2 to 8 capital letters or digits");
+    if (a.tokenFee == 0 or a.tokenFee > 100_000_000) return #err("ledger fee: 1 to 100000000 units");
+    let quote = settings.launchQuote;
+    switch (tokenOpen(quote)) { case (?e) return #err(e); case null {} };
+    var building = 0;
+    for (l in Map.values(launches)) { switch (l.stage) { case (#paying or #creating or #installing _ or #verifying _ or #handing _) building += 1; case _ {} } };
+    if (building >= MAX_BUILDING) return #err("too many launches being built, try again");
+    let (q0, t0, s) = C.params(settings.graduationTarget, settings.launchSupply);
+    let curve = C.new(q0, t0, s, settings.curveFeeBps);
+    let x = (s * settings.openingMaxBps) / 10_000;
+    let xc = (s * settings.creatorMaxBuyBps) / 10_000;
+    let id = newId();
+    let r = newRow(caller, #launchFee(id));
+    let l : LaunchRec = {
+      id; creator = caller; name = a.name; symbol = a.symbol; tokenFee = a.tokenFee; quote; curve;
+      var stage = #paying; var ledger = null; var openingEnds = 0; opening = List.empty<Nat>(); var openingNet = 0;
+      var creatorNet = 0; var pool = null; var position = null; created = now(); var busyUntil = 0; var attempts = 0;
+      openingCapNet = (q0 * x) / (t0 - x : Nat); creatorCapNet = (xc * q0) / t0; feeRow = r.id; feePaid = settings.launchFee;
+    };
+    Map.add(launches, Nat.compare, id, l);
+    ignore newPull(r, quote, { owner = caller; subaccount = a.fromSubaccount }, settings.launchFee);
+    await* advance(r);
+    await* buildLaunch(l);
+    #ok(launchView(l))
+  };
+
+  /// A launch whose fee did not arrive fails (nothing was credited, so nothing goes back).
+  func launchFeeRefused(r : Row) {
+    switch (r.kind) {
+      case (#launchFee id) {
+        switch (Map.get(launches, Nat.compare, id)) { case (?l) { if (l.stage == #paying) l.stage := #failed("launch fee not paid") }; case null {} };
+      };
+      case _ {};
+    };
+  };
+
+  func commitLaunchFee(r : Row, id : Nat, refundAll : Text -> ()) {
+    let ?l = Map.get(launches, Nat.compare, id) else return refundAll("no launch");
+    // the fee stays in escrow until the launch opens (then it is the DAO's) or fails (then it goes back)
+    l.stage := #creating;
+    r.result := "launch " # Nat.toText(id) # " fee held";
+    r.stage := #committed;
+  };
+
+  /// Gives a launch up: the held launch fee goes back to the creator. A ledger already created stays
+  /// with the exchange as its only controller (recorded in the launch).
+  func failLaunch(l : LaunchRec, why : Text) {
+    l.stage := #failed(why);
+    subFrom(escrow, l.quote, l.feePaid);
+    let r = newRow(l.creator, #exit({ position = 0; what = "launch fee refund" }));
+    r.stage := #committed;
+    addLeg(r, l.quote, l.creator, { owner = l.creator; subaccount = null }, l.feePaid, "launch fee refund");
+  };
+
+  func retryOrFail(l : LaunchRec, why : Text) { l.attempts += 1; if (l.attempts >= BUILD_ATTEMPTS) failLaunch(l, why) };
+
+  func meInitArg(l : LaunchRec) : Blob {
+    let supply = C.supply(l.curve);
+    let a : MeInit = {
+      name = l.name; symbol = l.symbol; decimals = 8; fee = l.tokenFee; minting_account = minter();
+      initial_balances = [(main(), supply)]; max_memo_length = null; max_supply = ?supply;
+    };
+    to_candid (a)
+  };
+
+  /// Moves a launch through its build stages as far as it can. Safe to call again at any time.
+  func buildLaunch(l : LaunchRec) : async* () {
+    if (l.busyUntil > now()) return;
+    l.busyUntil := now() + 900_000_000_000;
+    let mgmt : Mgmt = actor ("aaaaa-aa");
+    label steps loop {
+      switch (l.stage) {
+        case (#creating) {
+          let r = try {
+            #ok(await (with cycles = settings.launchCycles) mgmt.create_canister({ settings = ?{ controllers = ?[self_()] } }))
+          } catch (e) { #err(Error.message(e)) };
+          switch r {
+            case (#ok c) { l.ledger := ?c.canister_id; l.stage := #installing(c.canister_id) };
+            case (#err e) { retryOrFail(l, "ledger not created: " # e); break steps };
+          };
+        };
+        case (#installing c) {
+          let ?w = launchWasm else { failLaunch(l, "launch ledger not set"); break steps };
+          let r = try { await mgmt.install_code({ mode = #install; canister_id = c; wasm_module = w; arg = meInitArg(l) }); #ok } catch (e) { #err(Error.message(e)) };
+          switch r {
+            case (#ok) l.stage := #verifying(c);
+            case (#err e) {
+              // was it installed after all? canister_status decides before any second attempt
+              let st = try { ?(await mgmt.canister_status({ canister_id = c })) } catch (_) { null };
+              switch st {
+                case (?s) { if (s.module_hash != null) l.stage := #verifying(c) else { retryOrFail(l, "install: " # e); break steps } };
+                case null { retryOrFail(l, "install: " # e); break steps };
+              };
+            };
+          };
+        };
+        case (#verifying c) {
+          let led : MeLedger = actor (Principal.toText(c));
+          let supply = C.supply(l.curve);
+          let r = try {
+            let s = await mgmt.canister_status({ canister_id = c });
+            let total = await led.icrc1_total_supply();
+            let bal = await led.icrc1_balance_of(main());
+            let fee = await led.icrc1_fee();
+            let dec = await led.icrc1_decimals();
+            let admin = await led.getAdmin();
+            let mint = await led.icrc1_minting_account();
+            #ok((s, total, bal, fee, dec, admin, mint))
+          } catch (e) { #err(Error.message(e)) };
+          switch r {
+            case (#err e) { retryOrFail(l, "verify: " # e); break steps };
+            case (#ok((s, total, bal, fee, dec, admin, mint))) {
+              if (s.module_hash == null) { l.stage := #installing(c) } else {
+                var bad = "";
+                if (s.module_hash != launchWasmHash) bad #= " module hash;";
+                if (s.settings.controllers != [self_()]) bad #= " controllers;";
+                if (total != supply or bal != supply) bad #= " supply;";
+                if (fee != l.tokenFee or dec != 8) bad #= " fee or decimals;";
+                if (admin != self_()) bad #= " admin;";
+                switch mint { case (?m) { if (not L.sameAccount(m, minter())) bad #= " minter;" }; case null bad #= " minter;" };
+                if (bad != "") { failLaunch(l, "ledger check failed:" # bad); break steps };
+                l.stage := #handing(c);
+              };
+            };
+          };
+        };
+        case (#handing c) {
+          let led : MeLedger = actor (Principal.toText(c));
+          let to = launchController();
+          let r = try {
+            let admin = await led.getAdmin();
+            if (admin == self_()) await led.transferAdmin(to) else if (admin != to) throw Error.reject("admin is someone else");
+            await mgmt.update_settings({ canister_id = c; settings = { controllers = ?[to] } });
+            #ok
+          } catch (e) { #err(Error.message(e)) };
+          switch r {
+            case (#err e) { retryOrFail(l, "hand over: " # e); break steps };
+            case (#ok) { openLaunch(l, c); break steps };
+          };
+        };
+        case _ break steps;
+      };
+    };
+    l.busyUntil := 0;
+  };
+
+  /// The ledger is handed over: list the token, give the held fee to the DAO, open the opening round.
+  func openLaunch(l : LaunchRec, c : Principal) {
+    let qmin = switch (Map.get(tokens, Principal.compare, l.quote)) { case (?t) t.minPosition; case null 0 };
+    Map.add(tokens, Principal.compare, c, {
+      ledger = c; var fee = l.tokenFee; var decimals = 8 : Nat8; var symbol = l.symbol;
+      var minPosition = (qmin * C.poolTokens(l.curve)) / settings.graduationTarget;
+      var breaker = false; var breakerReason = ""; var delisted = false; var inFlight = 0;
+    });
+    Map.add(launchByLedger, Principal.compare, c, l.id);
+    subFrom(escrow, l.quote, l.feePaid);
+    addTo(daoBook, l.quote, l.feePaid);
+    l.openingEnds := now() + Nat64.fromNat(settings.openingSec * 1_000_000_000);
+    l.stage := #opening;
+  };
+
+  func buildingLaunches() : [LaunchRec] {
+    Iter.toArray(Iter.filter<LaunchRec>(Map.values(launches), func(l) {
+      switch (l.stage) { case (#creating or #installing _ or #verifying _ or #handing _) true; case _ false }
+    }))
+  };
+
+  // ── Buying and selling on the curve ──
+
+  public type LaunchBuyArgs = { launch : Nat; amountIn : Nat; minOut : Nat; deadlineSec : ?Nat; to : ?Account; fromSubaccount : ?Blob };
+  public type LaunchSellArgs = { launch : Nat; amount : Nat; minOut : Nat; deadlineSec : ?Nat; to : ?Account; fromSubaccount : ?Blob };
+
+  func deadlineOf(d : ?Nat) : Nat64 {
+    now() + Nat64.fromNat(Nat.min(switch d { case (?x) x; case null settings.defaultDeadlineSec }, 86_400) * 1_000_000_000)
+  };
+
+  /// Pure entry check of a buy against the current state (commit checks again).
+  func buyCheck(l : LaunchRec, caller : Principal, gross : Nat, minOut : Nat) : ?Text {
+    let net = gross - Nat.min(C.fee(l.curve, gross), gross) : Nat;
+    switch (l.stage) {
+      case (#opening) {
+        if (now() < l.openingEnds) {
+          if (l.openingNet + net > l.openingCapNet) return ?"opening round full";
+          if (caller == l.creator and l.creatorNet + net > l.creatorCapNet) return ?"above the creator's cap";
+          if (List.size(l.opening) >= settings.maxOrdersPerRound) return ?"opening round full";
+          return null;
+        };
+        null // the round ends before this buy commits; the curve decides then
+      };
+      case (#live) {
+        if (caller == l.creator) return ?"the creator buys only in the opening round";
+        let b = C.planBuy(l.curve, gross);
+        if (b.out == 0) return ?"nothing to fill";
+        if (b.out < minOut) return ?("output below your minimum (quote " # Nat.toText(b.out) # ")");
+        null
+      };
+      case (#graduated) ?"graduated: it trades in its pool";
+      case _ ?"launch not open";
+    }
+  };
+
+  public shared ({ caller }) func launchBuy(a : LaunchBuyArgs) : async { #ok : Receipt; #err : Text } {
+    if (paused) return #err("trading paused");
+    if (a.amountIn == 0) return #err("amount is zero");
+    let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
+    switch (tokenOpen(l.quote)) { case (?e) return #err(e); case null {} };
+    switch (buyCheck(l, caller, a.amountIn, a.minOut)) { case (?e) return #err(e); case null {} };
+    let ?t = Map.get(tokens, Principal.compare, l.quote) else return #err("token not listed");
+    if (t.inFlight >= settings.maxInFlightPerToken) return #err("token busy, try again");
+    let r = newRow(caller, #launchBuy({
+      launch = a.launch; amountIn = a.amountIn; minOut = a.minOut; deadline = deadlineOf(a.deadlineSec);
+      to = switch (a.to) { case (?x) x; case null { { owner = caller; subaccount = null } } };
+    }));
+    ignore newPull(r, l.quote, { owner = caller; subaccount = a.fromSubaccount }, a.amountIn);
+    await* advance(r);
+    #ok(receipt(r))
+  };
+
+  /// Selling back to the curve is an exit: no pause check, no breaker check.
+  public shared ({ caller }) func launchSell(a : LaunchSellArgs) : async { #ok : Receipt; #err : Text } {
+    if (a.amount == 0) return #err("amount is zero");
+    let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
+    let ?led = l.ledger else return #err("launch not open");
+    switch (l.stage) {
+      case (#live) {
+        let ?s = C.planSell(l.curve, a.amount) else return #err("more than the curve has sold");
+        if (s.out == 0) return #err("nothing to fill");
+        if (s.out < a.minOut) return #err("output below your minimum (quote " # Nat.toText(s.out) # ")");
+      };
+      case (#opening) { if (now() < l.openingEnds) return #err("the opening round has not cleared") };
+      case (#graduated) return #err("graduated: it trades in its pool");
+      case _ return #err("launch not open");
+    };
+    let r = newRow(caller, #launchSell({
+      launch = a.launch; amount = a.amount; minOut = a.minOut; deadline = deadlineOf(a.deadlineSec);
+      to = switch (a.to) { case (?x) x; case null { { owner = caller; subaccount = null } } };
+    }));
+    ignore newPull(r, led, { owner = caller; subaccount = a.fromSubaccount }, a.amount);
+    await* advance(r);
+    #ok(receipt(r))
+  };
+
+  func buyReq(r : Row) : ?LaunchBuyReq { switch (r.kind) { case (#launchBuy q) ?q; case _ null } };
+
+  func commitLaunchBuy(r : Row, q : LaunchBuyReq, refundAll : Text -> ()) {
+    if (paused) return refundAll("trading paused");
+    if (now() > q.deadline) return refundAll("deadline passed");
+    let ?l = Map.get(launches, Nat.compare, q.launch) else return refundAll("no launch");
+    switch (tokenOpen(l.quote)) { case (?e) return refundAll(e); case null {} };
+    if (l.stage == #opening and now() >= l.openingEnds) clearOpening(l);
+    let ?led = l.ledger else return refundAll("launch not open");
+    switch (l.stage) {
+      case (#opening) {
+        let net = q.amountIn - Nat.min(C.fee(l.curve, q.amountIn), q.amountIn) : Nat;
+        if (net == 0) return refundAll("nothing to fill");
+        if (l.openingNet + net > l.openingCapNet) return refundAll("opening round full");
+        if (List.size(l.opening) >= settings.maxOrdersPerRound) return refundAll("opening round full");
+        if (r.caller == l.creator) {
+          if (l.creatorNet + net > l.creatorCapNet) return refundAll("above the creator's cap");
+          l.creatorNet += net;
+        };
+        l.openingNet += net;
+        List.add(l.opening, r.id);
+        r.stage := #inOpening(l.id);
+        r.result := "in the opening round of launch " # Nat.toText(l.id);
+      };
+      case (#live) {
+        if (r.caller == l.creator) return refundAll("the creator buys only in the opening round");
+        let b = C.planBuy(l.curve, q.amountIn);
+        if (b.out == 0) return refundAll("nothing to fill");
+        if (b.out < q.minOut) return refundAll("output below your minimum");
+        // a buy that sells the last of S graduates the launch in this same step; build that first
+        let grad = if (b.graduates) {
+          switch (planGraduation(l, led, C.realQuote(l.curve) + b.used - b.fee)) { case (#ok g) ?g; case (#err e) return refundAll("graduation: " # e) }
+        } else null;
+        subFrom(escrow, l.quote, q.amountIn);
+        C.applyBuy(l.curve, b);
+        addTo(daoBook, l.quote, b.fee);
+        addLeg(r, led, r.caller, q.to, b.out, "tokens bought");
+        addLeg(r, l.quote, r.caller, { owner = r.caller; subaccount = null }, b.back, "unused input");
+        switch grad { case (?g) graduate(l, g); case null {} };
+        r.result := "bought " # Nat.toText(b.out) # " for " # Nat.toText(b.used) # (if (b.graduates) ", graduated" else "");
+        r.stage := #committed;
+      };
+      case (#graduated) refundAll("graduated: it trades in its pool");
+      case _ refundAll("launch not open");
+    };
+  };
+
+  func commitLaunchSell(r : Row, q : LaunchSellReq, refundAll : Text -> ()) {
+    if (now() > q.deadline) return refundAll("deadline passed");
+    let ?l = Map.get(launches, Nat.compare, q.launch) else return refundAll("no launch");
+    if (l.stage == #opening and now() >= l.openingEnds and not paused) clearOpening(l);
+    let ?led = l.ledger else return refundAll("launch not open");
+    if (l.stage != #live) return refundAll(if (l.stage == #graduated) "graduated: it trades in its pool" else "launch not open");
+    let ?s = C.planSell(l.curve, q.amount) else return refundAll("more than the curve has sold");
+    if (s.out == 0) return refundAll("nothing to fill");
+    if (s.out < q.minOut) return refundAll("output below your minimum");
+    subFrom(escrow, led, q.amount);
+    C.applySell(l.curve, q.amount, s);
+    addTo(daoBook, l.quote, s.fee);
+    addLeg(r, l.quote, r.caller, q.to, s.out, "sale proceeds");
+    r.result := "sold " # Nat.toText(q.amount) # " for " # Nat.toText(s.out);
+    r.stage := #committed;
+  };
+
+  // ── Opening round ──
+
+  /// Clears a launch's opening round at one rate (synchronous). Orders past their deadline leave first;
+  /// then an order whose fill is 0 or below its minimum leaves, newest first, and the round is solved again.
+  func clearOpening(l : LaunchRec) {
+    if (l.stage != #opening) return;
+    let live = List.empty<(Row, LaunchBuyReq)>();
+    for (rid in List.values(l.opening)) {
+      switch (Map.get(rows, Nat.compare, rid)) {
+        case (?r) {
+          switch (r.stage, buyReq(r)) {
+            case (#inOpening _, ?q) {
+              if (now() > q.deadline) refundRow(r, "deadline passed") else List.add(live, (r, q));
+            };
+            case _ {};
+          };
+        };
+        case null {};
+      };
+    };
+    var orders = List.toArray(live);
+    var plan = C.planOpening(l.curve, Array.map<(Row, LaunchBuyReq), (Nat, Nat)>(orders, func((r, q)) { (r.id, q.amountIn) }));
+    label fix loop {
+      var failing : ?Nat = null;
+      var k = 0;
+      for ((_, got, _) in plan.fills.values()) { if (got == 0 or got < orders[k].1.minOut) failing := ?k; k += 1 };
+      switch failing {
+        case null break fix;
+        case (?j) {
+          refundRow(orders[j].0, "opening round fill below your minimum");
+          orders := Array.tabulate<(Row, LaunchBuyReq)>(orders.size() - 1 : Nat, func(i) { if (i < j) orders[i] else orders[i + 1] });
+          plan := C.planOpening(l.curve, Array.map<(Row, LaunchBuyReq), (Nat, Nat)>(orders, func((r, q)) { (r.id, q.amountIn) }));
+        };
+      };
+    };
+    let ?led = l.ledger else return;
+    var k = 0;
+    for ((_, got, fee) in plan.fills.values()) {
+      let (r, q) = orders[k];
+      subFrom(escrow, l.quote, q.amountIn);
+      addTo(daoBook, l.quote, fee);
+      addLeg(r, led, r.caller, q.to, got, "tokens bought");
+      r.result := "opening round: " # Nat.toText(got) # " tokens at " # Nat.toText(plan.net) # "/" # Nat.toText(plan.tokens);
+      r.stage := #committed;
+      k += 1;
+    };
+    C.applyOpening(l.curve, plan);
+    List.clear(l.opening);
+    l.stage := #live;
+  };
+
+  /// A row in an opening round leaves: its whole input comes back.
+  func refundRow(r : Row, why : Text) {
+    let ?q = buyReq(r) else return;
+    switch (Map.get(launches, Nat.compare, q.launch)) {
+      case (?l) {
+        let net = q.amountIn - Nat.min(C.fee(l.curve, q.amountIn), q.amountIn) : Nat;
+        l.openingNet -= net;
+        if (r.caller == l.creator) l.creatorNet -= net;
+        subFrom(escrow, l.quote, q.amountIn);
+        addLeg(r, l.quote, r.caller, { owner = r.caller; subaccount = null }, q.amountIn, "refund");
+      };
+      case null {};
+    };
+    r.stage := #refused(why);
+  };
+
+  func clearOpenings() {
+    if (paused) return;
+    for (l in Iter.toArray(Map.values(launches)).values()) { if (l.stage == #opening and now() >= l.openingEnds) clearOpening(l) };
+  };
+
+  // ── Graduation ──
+
+  type Graduation = { pool : P.Pool; token0 : Principal; token1 : Principal; position : Nat; lower : Int; upper : Int; left0 : Nat; left1 : Nat };
+
+  /// Builds the graduation pool on a fresh pool object (registers nothing). r = real quote after the buy.
+  func planGraduation(l : LaunchRec, led : Principal, r : Nat) : { #ok : Graduation; #err : Text } {
+    let lt = C.poolTokens(l.curve);
+    if (r == 0 or lt == 0) return #err("nothing raised");
+    let (t0, t1) = if (Principal.compare(led, l.quote) == #less) (led, l.quote) else (l.quote, led);
+    let (a0, a1) = if (t0 == led) (lt, r) else (r, lt);
+    if (a0 >= P.RESERVE_CAP or a1 >= P.RESERVE_CAP) return #err("above the reserve cap");
+    let sp = C.sqrtPriceX96(a0, a1);
+    let ?pool = P.create(newId(), settings.launchPoolFee, sp, settings.daoFeeDen) else return #err("price out of range");
+    let lower = (TM.MIN_TICK / pool.spacing) * pool.spacing;
+    let upper = (TM.MAX_TICK / pool.spacing) * pool.spacing;
+    let ?sl = TM.getSqrtRatioAtTick(lower) else return #err("tick");
+    let ?su = TM.getSqrtRatioAtTick(upper) else return #err("tick");
+    var liq = liquidityForAmounts(sp, sl, su, a0, a1);
+    if (liq >= 2 ** 127) liq := 2 ** 127 - 1;
+    var tries = 0;
+    label fit while (liq > 0 and tries < 8) {
+      let (n0, n1) = amountsFor(pool, lower, upper, sl, su, liq);
+      if (n0 <= a0 and n1 <= a1) break fit;
+      liq -= 1; tries += 1;
+    };
+    if (liq == 0) return #err("no liquidity");
+    let posId = newId();
+    switch (P.mint(pool, posId, lower, upper, liq)) {
+      case (#err e) #err("mint: " # e);
+      case (#ok((u0, u1))) {
+        if (u0 > a0 or u1 > a1) return #err("amounts do not fit");
+        #ok({ pool; token0 = t0; token1 = t1; position = posId; lower; upper; left0 = a0 - u0 : Nat; left1 = a1 - u1 : Nat })
+      };
+    }
+  };
+
+  /// Registers the graduation pool and its locked position (synchronous, after the buy is applied).
+  func graduate(l : LaunchRec, g : Graduation) {
+    // units the full-range position could not use go into the pool as fees
+    P.addFees(g.pool, true, g.left0);
+    P.addFees(g.pool, false, g.left1);
+    let rec : PoolRec = { pool = g.pool; token0 = g.token0; token1 = g.token1 };
+    Map.add(pools, Nat.compare, g.pool.id, rec);
+    Map.add(pairs, Text.compare, pairKey(g.token0, g.token1, g.pool.fee), g.pool.id);
+    Map.add(positions, Nat.compare, g.position, { owner = self_(); pool = g.pool.id; locked = true });
+    l.pool := ?g.pool.id;
+    l.position := ?g.position;
+    l.stage := #graduated;
+  };
+
+  /// Collects the locked position's fees: the creator's share as payouts, the rest to the DAO. Anyone may call.
+  public shared func collectLaunchFees(id : Nat) : async { #ok : Receipt; #err : Text } {
+    let ?l = Map.get(launches, Nat.compare, id) else return #err("no launch");
+    let (?pid, ?posId) = (l.pool, l.position) else return #err("not graduated");
+    let ?rec = Map.get(pools, Nat.compare, pid) else return #err("no pool");
+    switch (P.burn(rec.pool, posId, 0)) { case (#err e) return #err("update: " # e); case (#ok _) {} };
+    let (c0, c1) = switch (P.collect(rec.pool, posId, U.MAX_U128, U.MAX_U128)) { case (#ok c) c; case (#err e) return #err("collect: " # e) };
+    if (c0 == 0 and c1 == 0) return #err("no fees to collect"); // nothing is written for an empty call
+    let r = newRow(l.creator, #exit({ position = posId; what = "launch fees" }));
+    let s0 = (c0 * settings.creatorFeeBps) / 10_000;
+    let s1 = (c1 * settings.creatorFeeBps) / 10_000;
+    addTo(daoBook, rec.token0, c0 - s0 : Nat);
+    addTo(daoBook, rec.token1, c1 - s1 : Nat);
+    addLeg(r, rec.token0, l.creator, { owner = l.creator; subaccount = null }, s0, "creator fees");
+    addLeg(r, rec.token1, l.creator, { owner = l.creator; subaccount = null }, s1, "creator fees");
+    r.result := "fees " # Nat.toText(c0) # " and " # Nat.toText(c1) # ", creator share " # Nat.toText(s0) # " and " # Nat.toText(s1);
+    r.stage := #committed;
+    await* advance(r);
+    #ok(receipt(r))
+  };
+
+  /// Pays out of the DAO's book (governance only): launch fees, curve fees, its share of launch-pool fees.
+  public shared ({ caller }) func payDao(token : Principal, amount : Nat, to : Account) : async { #ok : Receipt; #err : Text } {
+    if (not isGov(caller)) return #err("governance only");
+    if (amount == 0 or amount > get(daoBook, token)) return #err("more than the DAO's book holds");
+    let r = newRow(caller, #exit({ position = 0; what = "DAO payout" }));
+    subFrom(daoBook, token, amount);
+    addLeg(r, token, caller, to, amount, "DAO payout");
+    r.stage := #committed;
+    await* advance(r);
+    #ok(receipt(r))
+  };
+
+  // ── Launch views ──
+
+  public type LaunchView = {
+    id : Nat; creator : Principal; name : Text; symbol : Text; ledger : ?Principal; quote : Principal; stage : Text;
+    q0 : Nat; t0 : Nat; s : Nat; supply : Nat; poolTokens : Nat; q : Nat; t : Nat; sold : Nat; realQuote : Nat; feeBps : Nat;
+    openingEnds : Nat64; openingNet : Nat; openingCapNet : Nat; creatorNet : Nat; creatorCapNet : Nat; openingOrders : [Nat];
+    pool : ?Nat; position : ?Nat; attempts : Nat;
+  };
+
+  func launchStage(s : LaunchStage) : Text {
+    switch s {
+      case (#paying) "paying"; case (#creating) "creating"; case (#installing _) "installing"; case (#verifying _) "verifying";
+      case (#handing _) "handing over"; case (#opening) "opening round"; case (#live) "live"; case (#graduated) "graduated";
+      case (#failed w) "failed: " # w;
+    }
+  };
+
+  func launchView(l : LaunchRec) : LaunchView {
+    let c = l.curve;
+    {
+      id = l.id; creator = l.creator; name = l.name; symbol = l.symbol; ledger = l.ledger; quote = l.quote; stage = launchStage(l.stage);
+      q0 = c.q0; t0 = c.t0; s = c.s; supply = C.supply(c); poolTokens = C.poolTokens(c); q = c.q; t = c.t; sold = c.sold;
+      realQuote = C.realQuote(c); feeBps = c.feeBps; openingEnds = l.openingEnds; openingNet = l.openingNet;
+      openingCapNet = l.openingCapNet; creatorNet = l.creatorNet; creatorCapNet = l.creatorCapNet;
+      openingOrders = List.toArray(l.opening); pool = l.pool; position = l.position; attempts = l.attempts;
+    }
+  };
+
+  public query func getLaunch(id : Nat) : async ?LaunchView { switch (Map.get(launches, Nat.compare, id)) { case (?l) ?launchView(l); case null null } };
+  public query func listLaunches() : async [LaunchView] { Iter.toArray(Iter.map<LaunchRec, LaunchView>(Map.values(launches), launchView)) };
+  public query func launchQuoteBuy(id : Nat, gross : Nat) : async ?C.Buy { switch (Map.get(launches, Nat.compare, id)) { case (?l) ?C.planBuy(l.curve, gross); case null null } };
+  public query func launchQuoteSell(id : Nat, n : Nat) : async ?C.Sell { switch (Map.get(launches, Nat.compare, id)) { case (?l) C.planSell(l.curve, n); case null null } };
+  public query func daoBookView() : async [(Principal, Nat)] { Iter.toArray(Map.entries(daoBook)) };
+  public query func getLaunchWasmHash() : async ?Blob { launchWasmHash };
 
   // ── Exits: no pause check, no breaker check ────────────────────────────────────────
 
@@ -1095,6 +1726,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
   public shared ({ caller }) func collectFees(position : Nat, to : ?Account) : async { #ok : Receipt; #err : Text } {
     let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
     if (pr.owner != caller) return #err("not your position");
+    // a launch's locked position is owned by the exchange; its fees are split by collectLaunchFees only
+    if (pr.locked) return #err("locked position: its fees are collected with collectLaunchFees");
     let ?rec = Map.get(pools, Nat.compare, pr.pool) else return #err("no pool");
     let ?q = Map.get(rec.pool.positions, Nat.compare, position) else return #err("no position");
     // a token's fees are sent only when they are above its ledger fee; the rest stays in the position
@@ -1164,6 +1797,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     sweepingUntil := now() + 900_000_000_000;
     ignore activateDue();
     try {
+      for (l in buildingLaunches().values()) await* buildLaunch(l);
       var n = 0;
       let pullIds = Iter.toArray(Map.keys(openPulls));
       let legIds = Iter.toArray(Map.keys(openLegs));
@@ -1213,7 +1847,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
 
   // ── Views ──────────────────────────────────────────────────────────────────────────
 
-  func stageText(s : Stage) : Text { switch s { case (#pulling) "pulling"; case (#inRound p) "in round " # Nat.toText(p); case (#committed) "committed"; case (#refused w) "refused: " # w; case (#done) "done" } };
+  func stageText(s : Stage) : Text { switch s { case (#pulling) "pulling"; case (#inRound p) "in round " # Nat.toText(p); case (#inOpening l) "in the opening round of launch " # Nat.toText(l); case (#committed) "committed"; case (#refused w) "refused: " # w; case (#done) "done" } };
   func legState(s : LegState) : Text { switch s { case (#queued) "queued"; case (#sending) "sending"; case (#unknown) "unknown"; case (#paid b) "paid " # Nat.toText(b); case (#claim w) "claim: " # w; case (#merged l) "merged into " # Nat.toText(l) } };
   func legView(g : Leg) : LegView { { id = g.id; token = g.token; amount = g.amount; to = g.to; state = legState(g.state); why = g.why } };
   func receipt(r : Row) : Receipt {
@@ -1287,6 +1921,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     for ((tk, t) in Map.entries(tokens)) {
       var res = 0;
       for (x in Map.values(pools)) { if (x.token0 == tk) res += x.pool.reserve0; if (x.token1 == tk) res += x.pool.reserve1 };
+      for (l in Map.values(launches)) { res += curveHolds(l, tk) };
+      res += get(daoBook, tk);
       let e = get(escrow, tk); let o = get(owed, tk);
       List.add(out, { token = tk; reserves = res; escrow = e; owed = o; total = res + e + o; inFlight = t.inFlight });
     };
@@ -1311,6 +1947,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     };
     for ((t, v) in Map.entries(escrow)) { if (v > 0) s #= debug_show (("escrow", t, v)) };
     for ((t, v) in Map.entries(owed)) { if (v > 0) s #= debug_show (("owed", t, v)) };
+    for ((t, v) in Map.entries(daoBook)) { if (v > 0) s #= debug_show (("dao", t, v)) };
+    for (l in Map.values(launches)) s #= debug_show (("curve", l.curve.q, l.curve.t, l.curve.sold, l.openingNet, launchStage(l.stage)));
     s
   };
 
@@ -1340,6 +1978,7 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     for (g in Map.values(legs)) { if (g.state == #sending) g.state := #unknown };
     for (t in Map.values(tokens)) t.inFlight := 0;
     for (r in Map.values(rows)) r.busyUntil := 0;
+    for (l in Map.values(launches)) l.busyUntil := 0;
     sweepingUntil := 0;
     true
   };

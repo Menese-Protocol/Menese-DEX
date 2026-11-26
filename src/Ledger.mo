@@ -30,8 +30,11 @@ module {
   public type GetBlocksResult = {
     log_length : Nat;
     blocks : [{ id : Nat; block : Value }];
-    archived_blocks : [{ args : GetBlocksArgs; callback : shared query GetBlocksArgs -> async GetBlocksResult }];
+    archived_blocks : ?[Archived]; // optional: a ledger that leaves it out still decodes (ICRC-ME a38c072)
   };
+
+  public type Archived = { args : GetBlocksArgs; callback : shared query GetBlocksArgs -> async GetBlocksResult };
+  public func archived(r : GetBlocksResult) : [Archived] { switch (r.archived_blocks) { case (?a) a; case null [] } };
 
   public type Icrc = actor {
     icrc1_transfer : shared TransferArgs -> async { #Ok : Nat; #Err : TransferError };
@@ -58,8 +61,16 @@ module {
     null
   };
 
+  /// An ICRC-3 account: [owner] or [owner, subaccount]; also read as a map {owner, subaccount}, the form
+  /// ICRC-ME a38c072 writes. Either way the match against the expected account stays exact.
   func accountOf(v : ?Value) : ?Account {
     switch v {
+      case (?#Map(m)) {
+        let owner = switch (field(m, "owner")) { case (?#Blob(b)) Principal.fromBlob(b); case _ return null };
+        let sub = switch (field(m, "subaccount")) { case (?#Blob(b)) ?b; case null null; case _ return null };
+        for ((k, _) in m.values()) { if (k != "owner" and k != "subaccount") return null };
+        ?{ owner; subaccount = sub }
+      };
       case (?#Array(xs)) {
         if (xs.size() == 0) return null;
         let owner = switch (xs[0]) { case (#Blob(b)) Principal.fromBlob(b); case _ return null };
