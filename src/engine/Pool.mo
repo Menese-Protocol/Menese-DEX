@@ -288,6 +288,12 @@ module {
 
   /// UniswapV3Pool.swap's loop as a pure function. amountSpecified > 0: exact input; < 0: exact output.
   public func planSwap(p : Pool, zeroForOne : Bool, amountSpecified : Int, sqrtPriceLimitX96 : Nat, tickCap : Nat) : { #ok : Plan; #err : Err } {
+    planSwapFee(p, zeroForOne, amountSpecified, sqrtPriceLimitX96, tickCap, p.fee)
+  };
+
+  /// planSwap with the fee given. A round's pool leg runs with fee 0: every order in the round has
+  /// already paid the pool's fee on its whole amount (see Round.mo).
+  public func planSwapFee(p : Pool, zeroForOne : Bool, amountSpecified : Int, sqrtPriceLimitX96 : Nat, tickCap : Nat, feePips : Nat) : { #ok : Plan; #err : Err } {
     if (amountSpecified == 0) return #err("AS");
     if (zeroForOne) {
       if (not (sqrtPriceLimitX96 < p.sqrtPriceX96 and sqrtPriceLimitX96 > TM.MIN_SQRT_RATIO)) return #err("SPL");
@@ -312,7 +318,7 @@ module {
       let tn = if (tn0 < TM.MIN_TICK) TM.MIN_TICK else if (tn0 > TM.MAX_TICK) TM.MAX_TICK else tn0;
       let pNext = TM.sqrtAt(tn);
       let target = if (zeroForOne) { if (pNext < sqrtPriceLimitX96) sqrtPriceLimitX96 else pNext } else { if (pNext > sqrtPriceLimitX96) sqrtPriceLimitX96 else pNext };
-      let ?st = SW.computeSwapStep(sqrtP, target, liq, remaining, p.fee) else return #err("swap step");
+      let ?st = SW.computeSwapStep(sqrtP, target, liq, remaining, feePips) else return #err("swap step");
       steps += 1;
       sqrtP := st.sqrtRatioNextX96;
       if (exactInput) {
@@ -386,6 +392,115 @@ module {
       p.reserve1 += inAmt; p.reserve0 -= outAmt;
     };
     true
+  };
+
+  /// A ladder: one walk of the pool in one direction with fee 0, recording the state at the start of
+  /// every step (the same steps planSwapFee takes: next initialized tick or word edge, the tick cap,
+  /// the price range). With fee 0, a step that reaches its target uses the same amounts whatever input
+  /// remains, so planSwapFee(x, fee 0) is: the full steps up to the last rung at or below x, then one
+  /// partial step. ladderOut gives that output without walking again.
+  public type Rung = { cumIn : Nat; cumOut : Nat; sqrtP : Nat; liq : Nat; target : Nat };
+  public type Ladder = {
+    zeroForOne : Bool;
+    rungs : [Rung];
+    endIn : Nat; // input that takes the walk to its end
+    endOut : Nat;
+    strict : Bool; // the end is the tick cap: an input reaching it exactly is capped (not filled)
+  };
+
+  public func ladder(p : Pool, zeroForOne : Bool, tickCap : Nat, maxIn : Nat) : Ladder {
+    let limit = if (zeroForOne) TM.MIN_SQRT_RATIO + 1 else TM.MAX_SQRT_RATIO - 1;
+    let huge : Int = 2 ** 200;
+    var sqrtP = p.sqrtPriceX96;
+    var tick = p.tick;
+    var liq = p.liquidity;
+    var cumIn = 0;
+    var cumOut = 0;
+    var crosses = 0;
+    var strict = false;
+    let rungs = List.empty<Rung>();
+    label walk while (sqrtP != limit and cumIn <= maxIn) {
+      let (tn0, initialized) = nextInitializedTickWithinOneWord(p, tick, zeroForOne);
+      let tn = if (tn0 < TM.MIN_TICK) TM.MIN_TICK else if (tn0 > TM.MAX_TICK) TM.MAX_TICK else tn0;
+      let pNext = TM.sqrtAt(tn);
+      let target = if (zeroForOne) { if (pNext < limit) limit else pNext } else { if (pNext > limit) limit else pNext };
+      let ?st = SW.computeSwapStep(sqrtP, target, liq, huge, 0) else break walk; // any input needing this step fails
+      List.add(rungs, { cumIn; cumOut; sqrtP; liq; target });
+      cumIn += st.amountIn;
+      cumOut += st.amountOut;
+      sqrtP := st.sqrtRatioNextX96;
+      if (sqrtP == pNext) {
+        if (initialized) {
+          if (crosses >= tickCap) { strict := true; break walk };
+          crosses += 1;
+          var net = tickOf(p, tn).net;
+          if (zeroForOne) net := -net;
+          let ?l = LM.addDelta(liq, net) else { strict := true; break walk }; // planSwap fails at this cross
+          liq := l;
+        };
+        tick := if (zeroForOne) tn - 1 else tn;
+      };
+    };
+    { zeroForOne; rungs = List.toArray(rungs); endIn = cumIn; endOut = cumOut; strict }
+  };
+
+  /// Output of planSwapFee(p, zeroForOne, x, extreme, tickCap, 0) when it fills all of x, else null.
+  public func ladderOut(lad : Ladder, x : Nat) : ?Nat {
+    if (x == 0) return ?0;
+    if (x > lad.endIn or (x == lad.endIn and lad.strict)) return null;
+    if (x == lad.endIn) return ?lad.endOut;
+    let rs = lad.rungs;
+    // largest k with rs[k].cumIn <= x (rs[0].cumIn = 0)
+    var lo = 0;
+    var hi = rs.size();
+    while (hi - lo > 1) { let m = (lo + hi) / 2; if (rs[m].cumIn <= x) lo := m else hi := m };
+    let r = rs[lo];
+    let rem = x - r.cumIn : Nat;
+    if (rem == 0) return ?r.cumOut;
+    let ?st = SW.computeSwapStep(r.sqrtP, r.target, r.liq, rem, 0) else return null;
+    ?(r.cumOut + st.amountOut)
+  };
+
+  /// A view of the pool for planning several swaps in a row without writing the pool: the price,
+  /// tick, liquidity, fee growth and reserves are copied; the tick map is shared and only read.
+  /// planSwap's outputs depend only on these fields and on each tick's net liquidity, which swaps
+  /// never change, so plans made on a scratch view equal plans made on the pool after the same swaps.
+  public func scratch(p : Pool) : Pool {
+    {
+      id = p.id; fee = p.fee; spacing = p.spacing; maxLiquidityPerTick = p.maxLiquidityPerTick;
+      var sqrtPriceX96 = p.sqrtPriceX96; var tick = p.tick; var liquidity = p.liquidity; var fg0 = p.fg0; var fg1 = p.fg1;
+      var daoDen = p.daoDen; var dao0 = p.dao0; var dao1 = p.dao1; var reserve0 = p.reserve0; var reserve1 = p.reserve1;
+      var lpFeesPaid0 = p.lpFeesPaid0; var lpFeesPaid1 = p.lpFeesPaid1; ticks = p.ticks; positions = p.positions;
+    }
+  };
+
+  /// applySwap for a scratch view: the same scalar writes, no tick writes. Returns false if the
+  /// view's reserves cannot pay the output.
+  public func applyScratch(s : Pool, pl : Plan) : Bool {
+    let inAmt = planIn(pl);
+    let outAmt = planOut(pl);
+    if (pl.zeroForOne) { if (outAmt > s.reserve1) return false } else { if (outAmt > s.reserve0) return false };
+    s.sqrtPriceX96 := pl.sqrtPriceX96; s.tick := pl.tick; s.liquidity := pl.liquidity;
+    if (pl.zeroForOne) { s.fg0 := pl.fgIn; s.dao0 += pl.daoFee; s.reserve0 += inAmt; s.reserve1 -= outAmt }
+    else { s.fg1 := pl.fgIn; s.dao1 += pl.daoFee; s.reserve1 += inAmt; s.reserve0 -= outAmt };
+    true
+  };
+
+  /// Pays `amount` of fee into the pool, split as a swap fee is: amount / daoDen to the DAO, the rest
+  /// to the liquidity in range now (fee growth). With no liquidity in range, all of it goes to the DAO.
+  /// The amount is added to the pool's reserves.
+  public func addFees(p : Pool, token0 : Bool, amount : Nat) {
+    if (amount == 0) return;
+    var lp = amount;
+    var d : Nat = if (p.daoDen > 0) amount / p.daoDen else 0;
+    lp -= d;
+    var g : Nat = 0;
+    if (p.liquidity > 0) {
+      g := switch (U.mulDiv(lp, U.Q128, p.liquidity)) { case (?v) v; case null 0 };
+    };
+    if (g == 0) { d += lp; lp := 0 };
+    if (token0) { p.fg0 := U.wrap256(p.fg0 + g); p.lpFeesPaid0 += lp; p.dao0 += d; p.reserve0 += amount }
+    else { p.fg1 := U.wrap256(p.fg1 + g); p.lpFeesPaid1 += lp; p.dao1 += d; p.reserve1 += amount };
   };
 
   // ── Checks ────────────────────────────────────────────────────────────────────────────

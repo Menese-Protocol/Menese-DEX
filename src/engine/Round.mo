@@ -1,0 +1,193 @@
+/// Round.mo: clearing one pool's batch round. Pure: writes nothing.
+///
+/// Every order pays the pool's fee on its whole amount first: fee = ceil(gross * fee / 10^6), and the
+/// rest (net) takes part in the round. Side A is the token that goes into the pool overall (net flow at
+/// the round's opening price), side B the other. Only the difference x goes through the pool, with fee 0
+/// (the fee is already paid), and everyone gets one rate. In integers:
+///
+///   f(x)  = pool output for input x (fee 0, tick cap, never past the price range or the reserve cap)
+///   g(x)  = (f(x) + NB) * (NA - x) - NB * NA
+///   x     = the largest x in [0, min(NA, Xmax)] with g(x) >= 0 (bisection; g is 0 at 0, rises, then falls)
+///   rate  = rNum / rDen with rNum = f(x) + NB and rDen = NA      (side B per unit of side A)
+///   side A order gets floor(net * rNum / rDen) of token B; side B order gets floor(net * rDen / rNum) of A.
+///
+/// At the exact root rNum / rDen = f(x) / x, the pool leg's average rate. g(x) >= 0 is exactly the
+/// condition that both payouts fit: token B paid <= f(x) + NB, token A paid <= NA - x. The few units
+/// left over by flooring (dust) go to the pool as fees.
+///
+/// If the pool cannot take all of side A (tick cap, price range, reserve cap), side A is filled pro
+/// rata: the unfilled part of each order and the same share of its fee come back to it.
+
+import Nat "mo:core/Nat";
+import Array "mo:core/Array";
+import P "Pool";
+import TM "../math/TickMath";
+import U "../math/U256";
+
+module {
+
+  public type Order = { id : Nat; zeroForOne : Bool; gross : Nat };
+
+  public type Fill = {
+    id : Nat;
+    sideA : Bool;
+    fee : Nat; // fee kept by the pool
+    refund : Nat; // input coming back (unfilled part plus its share of the fee)
+    used : Nat; // net input taking part
+    out : Nat; // output, in the other token
+  };
+
+  public type Result = {
+    zeroIn : Bool; // side A is token0
+    x : Nat; // side A amount through the pool
+    f : Nat; // pool output for x, in token B
+    rNum : Nat;
+    rDen : Nat;
+    plan : ?P.Plan; // the pool leg, when x > 0
+    fills : [Fill];
+    feeA : Nat; // fees kept, per side token
+    feeB : Nat;
+    dustA : Nat;
+    dustB : Nat;
+    scaled : Bool; // side A was filled pro rata
+    consistent : Bool; // the engine's plan for x equals the ladder (false: the round must not apply)
+  };
+
+  let MILLION = 1_000_000;
+
+  public func feeOf(gross : Nat, feePips : Nat) : Nat { (gross * feePips + MILLION - 1) / MILLION };
+
+  func extreme(z : Bool) : Nat { if (z) TM.MIN_SQRT_RATIO + 1 else TM.MAX_SQRT_RATIO - 1 };
+
+  /// Pool leg output for input x of token A, or null when the pool cannot take all of x (tick cap,
+  /// price range, reserve cap, output above the reserve). Read from the ladder.
+  func out(p : P.Pool, lad : P.Ladder, zeroIn : Bool, x : Nat, feesIn : Nat) : ?Nat {
+    if (x == 0) return ?0;
+    let resIn = if (zeroIn) p.reserve0 else p.reserve1;
+    if (resIn + x + feesIn >= P.RESERVE_CAP) return null;
+    let ?o = P.ladderOut(lad, x) else return null;
+    let resOut = if (zeroIn) p.reserve1 else p.reserve0;
+    if (o > resOut) null else ?o
+  };
+
+  /// Largest x in [0, hi] the pool can take (feasibility is monotone in x).
+  func maxInput(p : P.Pool, lad : P.Ladder, zeroIn : Bool, hi : Nat, feesIn : Nat) : Nat {
+    if (out(p, lad, zeroIn, hi, feesIn) != null) return hi;
+    var lo = 0;
+    var top = hi; // infeasible
+    while (top - lo > 1) {
+      let m = (lo + top) / 2;
+      if (out(p, lad, zeroIn, m, feesIn) != null) lo := m else top := m;
+    };
+    lo
+  };
+
+  /// Largest x in [0, hi] with the pool able to take it and g(x) >= 0.
+  func root(p : P.Pool, lad : P.Ladder, zeroIn : Bool, na : Nat, nb : Nat, hi : Nat, feesIn : Nat) : Nat {
+    func ok(x : Nat) : Bool {
+      switch (out(p, lad, zeroIn, x, feesIn)) {
+        case null false;
+        case (?f) { (f + nb) * (na - x : Nat) >= nb * na };
+      }
+    };
+    if (ok(hi)) return hi;
+    var lo = 0;
+    var top = hi;
+    while (top - lo > 1) {
+      let m = (lo + top) / 2;
+      if (ok(m)) lo := m else top := m;
+    };
+    lo
+  };
+
+  /// Clears a round. `orders` must be in increasing id order and non-empty.
+  public func solve(p : P.Pool, orders : [Order], tickCap : Nat) : Result {
+    let fees = Array.map<Order, Nat>(orders, func(o) { Nat.min(feeOf(o.gross, p.fee), o.gross) });
+    var n0 = 0;
+    var n1 = 0;
+    var i = 0;
+    for (o in orders.values()) {
+      let net = o.gross - fees[i] : Nat;
+      if (o.zeroForOne) n0 += net else n1 += net;
+      i += 1;
+    };
+    // side A = token whose value exceeds the other side's at the opening price: n0 * P >= n1
+    let sp = p.sqrtPriceX96;
+    let zeroIn = n0 * sp * sp >= n1 * U.Q96 * U.Q96;
+    let na = if (zeroIn) n0 else n1;
+    let nb = if (zeroIn) n1 else n0;
+    var feeIn = 0; // fees in token A, before any pro-rata refund
+    i := 0;
+    for (o in orders.values()) { if (o.zeroForOne == zeroIn) feeIn += fees[i]; i += 1 };
+
+    // one walk of the pool; every quote below reads it
+    let lad = P.ladder(p, zeroIn, tickCap, na);
+    // can the pool take what side A needs to put in?
+    let xmax = maxInput(p, lad, zeroIn, na, feeIn);
+    var naUse = na;
+    var scaled = false;
+    let x0 = root(p, lad, zeroIn, na, nb, Nat.min(na, xmax), feeIn);
+    if (x0 == xmax and xmax < na) {
+      // g(xmax) > 0 means side A is larger than the pool and side B together can absorb
+      let fmax = switch (out(p, lad, zeroIn, xmax, feeIn)) { case (?f) f; case null 0 };
+      if ((fmax + nb) * (na - xmax : Nat) > nb * na) {
+        // side A amount that balances exactly at xmax: xmax + nb * xmax / f(xmax) (pool price when f = 0)
+        let cap = if (fmax > 0) xmax + (nb * xmax) / fmax else {
+          if (zeroIn) (nb * U.Q96 * U.Q96) / (sp * sp) else (nb * sp * sp) / (U.Q96 * U.Q96)
+        };
+        naUse := Nat.min(cap, na);
+        scaled := naUse < na;
+      };
+    };
+
+    // per order: net used, refunds
+    let used = Array.tabulate<Nat>(orders.size(), func(k) {
+      let o = orders[k];
+      let net = o.gross - fees[k] : Nat;
+      if (o.zeroForOne == zeroIn and scaled) (net * naUse) / na else net
+    });
+    var na2 = 0;
+    var k = 0;
+    for (o in orders.values()) { if (o.zeroForOne == zeroIn) na2 += used[k]; k += 1 };
+    let kept = Array.tabulate<Nat>(orders.size(), func(j) {
+      let o = orders[j];
+      let net = o.gross - fees[j] : Nat;
+      if (net == 0 or used[j] == net) fees[j] else {
+        let back = (fees[j] * (net - used[j] : Nat)) / net;
+        fees[j] - back : Nat
+      }
+    });
+    var feeA = 0;
+    var feeB = 0;
+    k := 0;
+    for (o in orders.values()) { if (o.zeroForOne == zeroIn) feeA += kept[k] else feeB += kept[k]; k += 1 };
+
+    let x = if (scaled) root(p, lad, zeroIn, na2, nb, Nat.min(na2, xmax), feeA) else x0;
+    let f = switch (out(p, lad, zeroIn, x, feeA)) { case (?v) v; case null 0 };
+    // the pool leg itself, planned by the engine; it must agree with the ladder
+    var consistent = true;
+    let plan : ?P.Plan = if (x == 0) null else {
+      switch (P.planSwapFee(p, zeroIn, x, extreme(zeroIn), tickCap, 0)) {
+        case (#ok pl) { if (pl.capped or P.planIn(pl) != x or P.planOut(pl) != f) consistent := false; ?pl };
+        case (#err _) { consistent := false; null };
+      }
+    };
+    let rNum = f + nb;
+    let rDen = na2;
+    var paidB = 0; // token B paid to side A
+    var paidA = 0; // token A paid to side B
+    let fills = Array.tabulate<Fill>(orders.size(), func(j) {
+      let o = orders[j];
+      let a = o.zeroForOne == zeroIn;
+      let got = if (a) { if (rDen == 0) 0 else (used[j] * rNum) / rDen } else { if (rNum == 0) 0 else (used[j] * rDen) / rNum };
+      if (a) paidB += got else paidA += got;
+      { id = o.id; sideA = a; fee = kept[j]; refund = o.gross - kept[j] - used[j] : Nat; used = used[j]; out = got }
+    });
+    {
+      zeroIn; x; f; rNum; rDen; plan; fills; feeA; feeB;
+      dustA = (na2 - x : Nat) - paidA : Nat;
+      dustB = rNum - paidB : Nat;
+      scaled; consistent;
+    }
+  };
+};

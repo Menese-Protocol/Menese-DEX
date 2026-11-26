@@ -3,6 +3,7 @@
 
 import Nat "mo:core/Nat";
 import Array "mo:core/Array";
+import Principal "mo:core/Principal";
 
 module {
 
@@ -21,12 +22,18 @@ module {
     defaultDeadlineSec : Nat;
     claimAutoRetries : Nat;
     curveFeeBps : Nat;        // launch curve fee (decision 11)
+    hubs : [Principal];       // hub tokens for routing, by ledger id (at most 6)
   };
 
-  public let DEFAULT : Settings = {
+  public func defaults() : Settings = {
     daoFeeDen = 6; feeTiers = [500, 3000, 10000]; tickCap = 200; largeOrderBps = 100; instantCapBps = 100;
     roundSec = 15; settingsDelaySec = 172_800; callTimeoutSec = 120; maxInFlightPerToken = 100;
     maxPositionsPerOwner = 500; maxOrdersPerRound = 200; defaultDeadlineSec = 600; claimAutoRetries = 8; curveFeeBps = 100;
+    // ICP, ckUSDC, ckBTC, MENES ledgers
+    hubs = [
+      Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai"), Principal.fromText("xevnm-gaaaa-aaaar-qafnq-cai"),
+      Principal.fromText("mxzaz-hqaaa-aaaar-qaada-cai"), Principal.fromText("drgmr-ayaaa-aaaab-aereq-cai"),
+    ];
   };
 
   /// Hard bounds. A value outside them can never be set.
@@ -46,6 +53,9 @@ module {
     if (s.defaultDeadlineSec < 30 or s.defaultDeadlineSec > 86_400) return ?"defaultDeadlineSec 30..86400";
     if (s.claimAutoRetries > 100) return ?"claimAutoRetries 0..100";
     if (s.curveFeeBps < 10 or s.curveFeeBps > 200) return ?"curveFeeBps 10..200";
+    if (s.hubs.size() > 6) return ?"at most 6 hubs";
+    var i = 0;
+    while (i < s.hubs.size()) { var j = i + 1; while (j < s.hubs.size()) { if (s.hubs[i] == s.hubs[j]) return ?"hubs repeat"; j += 1 }; i += 1 };
     null
   };
 
