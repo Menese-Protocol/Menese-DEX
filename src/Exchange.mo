@@ -895,10 +895,38 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     if (sp <= lo) l0(lo, hi, a0) else if (sp < hi) Nat.min(l0(sp, hi, a0), l1(lo, sp, a1)) else l1(lo, hi, a1)
   };
 
+  /// Sizes a new position (pure): the largest liquidity whose rounded-up amounts fit in what is paid,
+  /// and every size check. Used at entry (before any payment) and again at commit.
+  func sizeAdd(p : P.Pool, token0 : Principal, token1 : Principal, lower : Int, upper : Int, amount0 : Nat, amount1 : Nat, minLiquidity : Nat, owner : Principal) : { #ok : Nat; #err : Text } {
+    let sl = switch (TM.getSqrtRatioAtTick(lower)) { case (?v) v; case null return #err("bad lower tick") };
+    let su = switch (TM.getSqrtRatioAtTick(upper)) { case (?v) v; case null return #err("bad upper tick") };
+    if (lower >= upper or lower % p.spacing != 0 or upper % p.spacing != 0) return #err("bad tick range");
+    var liq = liquidityForAmounts(p.sqrtPriceX96, sl, su, amount0, amount1);
+    if (liq >= 2 ** 127) liq := 2 ** 127 - 1;
+    // the rounded-up amounts must fit in what was paid: step down until they do (at most a few steps)
+    var tries = 0;
+    label fit while (liq > 0 and tries < 8) {
+      let (n0, n1) = amountsFor(p, lower, upper, sl, su, liq);
+      if (n0 <= amount0 and n1 <= amount1) break fit;
+      liq -= 1; tries += 1;
+    };
+    if (liq == 0 or liq < minLiquidity) return #err("liquidity below your minimum");
+    let (n0, n1) = amountsFor(p, lower, upper, sl, su, liq);
+    if (n0 > amount0 or n1 > amount1) return #err("amounts do not fit");
+    let ?ti0 = Map.get(tokens, Principal.compare, token0) else return #err("token not listed");
+    let ?ti1 = Map.get(tokens, Principal.compare, token1) else return #err("token not listed");
+    if (n0 < ti0.minPosition and n1 < ti1.minPosition) return #err("position below the minimum size");
+    if (p.reserve0 + n0 >= P.RESERVE_CAP or p.reserve1 + n1 >= P.RESERVE_CAP) return #err("pool at its reserve cap");
+    let count = switch (Map.get(positionCount, Principal.compare, owner)) { case (?c) c; case null 0 };
+    if (count >= settings.maxPositionsPerOwner) return #err("too many positions");
+    #ok liq
+  };
+
   func commitAdd(r : Row, q : AddReq, refundAll : Text -> ()) {
     if (paused) return refundAll("deposits paused");
     if (now() > q.deadline) return refundAll("deadline passed");
     // find or open the pool (opening happens here, after payment, so a failed payment leaves nothing)
+    var fresh = false; // a new pool is registered only once the position fits
     let rec : PoolRec = switch (q.pool, q.open) {
       case (?pid, _) { switch (Map.get(pools, Nat.compare, pid)) { case (?x) x; case null return refundAll("no pool") } };
       case (null, ?o) {
@@ -907,10 +935,8 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
           case null {
             if (not S.hasTier(settings, o.fee)) return refundAll("fee level not open");
             let ?pool = P.create(newId(), o.fee, o.sqrtPriceX96, settings.daoFeeDen) else return refundAll("bad price");
-            let x = { pool; token0 = o.token0; token1 = o.token1 };
-            Map.add(pools, Nat.compare, pool.id, x);
-            Map.add(pairs, Text.compare, pairKey(o.token0, o.token1, o.fee), pool.id);
-            x
+            fresh := true;
+            { pool; token0 = o.token0; token1 = o.token1 }
           };
         }
       };
@@ -918,30 +944,18 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     };
     switch (tokenOpen(rec.token0), tokenOpen(rec.token1)) { case (null, null) {}; case (?e, _) return refundAll(e); case (_, ?e) return refundAll(e) };
     let p = rec.pool;
-    let sl = switch (TM.getSqrtRatioAtTick(q.lower)) { case (?v) v; case null return refundAll("bad lower tick") };
-    let su = switch (TM.getSqrtRatioAtTick(q.upper)) { case (?v) v; case null return refundAll("bad upper tick") };
-    var liq = liquidityForAmounts(p.sqrtPriceX96, sl, su, q.amount0, q.amount1);
-    if (liq >= 2 ** 127) liq := 2 ** 127 - 1;
-    // the rounded-up amounts must fit in what was paid: step down until they do (at most a few steps)
-    var tries = 0;
-    label fit while (liq > 0 and tries < 8) {
-      let (n0, n1) = amountsFor(p, q.lower, q.upper, sl, su, liq);
-      if (n0 <= q.amount0 and n1 <= q.amount1) break fit;
-      liq -= 1; tries += 1;
+    let liq = switch (sizeAdd(p, rec.token0, rec.token1, q.lower, q.upper, q.amount0, q.amount1, q.minLiquidity, r.caller)) {
+      case (#ok l) l; case (#err e) return refundAll(e);
     };
-    if (liq == 0 or liq < q.minLiquidity) return refundAll("liquidity below your minimum");
-    let (n0, n1) = amountsFor(p, q.lower, q.upper, sl, su, liq);
-    if (n0 > q.amount0 or n1 > q.amount1) return refundAll("amounts do not fit");
-    let ti0 = switch (Map.get(tokens, Principal.compare, rec.token0)) { case (?t) t; case null return refundAll("token") };
-    let ti1 = switch (Map.get(tokens, Principal.compare, rec.token1)) { case (?t) t; case null return refundAll("token") };
-    if (n0 < ti0.minPosition and n1 < ti1.minPosition) return refundAll("position below the minimum size");
-    if (p.reserve0 + n0 >= P.RESERVE_CAP or p.reserve1 + n1 >= P.RESERVE_CAP) return refundAll("pool at its reserve cap");
     let count = switch (Map.get(positionCount, Principal.compare, r.caller)) { case (?c) c; case null 0 };
-    if (count >= settings.maxPositionsPerOwner) return refundAll("too many positions");
     let posId = newId();
     switch (P.mint(p, posId, q.lower, q.upper, liq)) {
       case (#err e) return refundAll("mint: " # e);
       case (#ok((a0, a1))) {
+        if (fresh) {
+          Map.add(pools, Nat.compare, p.id, rec);
+          Map.add(pairs, Text.compare, pairKey(rec.token0, rec.token1, p.fee), p.id);
+        };
         Map.add(positions, Nat.compare, posId, { owner = r.caller; pool = p.id; locked = false });
         Map.add(positionCount, Principal.compare, r.caller, count + 1);
         subFrom(escrow, rec.token0, q.amount0);
@@ -983,6 +997,19 @@ persistent actor class Exchange(init : { governance : Principal }) = self {
     };
     switch (tokenOpen(t0), tokenOpen(t1)) { case (null, null) {}; case (?e, _) return #err(e); case (_, ?e) return #err(e) };
     if (a.amount0 == 0 and a.amount1 == 0) return #err("nothing to add");
+    // size it now against the current state, so a request that cannot work never pulls anything
+    let view : ?P.Pool = switch (a.pool, open) {
+      case (?pid, _) { switch (Map.get(pools, Nat.compare, pid)) { case (?x) ?x.pool; case null null } };
+      case (null, ?o) {
+        switch (Map.get(pairs, Text.compare, pairKey(o.token0, o.token1, o.fee))) {
+          case (?pid) { switch (Map.get(pools, Nat.compare, pid)) { case (?x) ?x.pool; case null null } };
+          case null P.create(0, o.fee, o.sqrtPriceX96, settings.daoFeeDen);
+        }
+      };
+      case (null, null) null;
+    };
+    let ?pv = view else return #err("no pool");
+    switch (sizeAdd(pv, t0, t1, a.lower, a.upper, a.amount0, a.amount1, a.minLiquidity, caller)) { case (#err e) return #err(e); case (#ok _) {} };
     let deadline = now() + Nat64.fromNat(Nat.min(switch (a.deadlineSec) { case (?d) d; case null settings.defaultDeadlineSec }, 86_400) * 1_000_000_000);
     let r = newRow(caller, #add({ pool = a.pool; open; lower = a.lower; upper = a.upper; amount0 = a.amount0; amount1 = a.amount1; minLiquidity = a.minLiquidity; deadline }));
     let from = { owner = caller; subaccount = a.fromSubaccount };
