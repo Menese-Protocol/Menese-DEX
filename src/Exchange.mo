@@ -122,6 +122,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   let openLegs = Map.empty<Nat, ()>(); // leg ids not yet paid
   let legsByOwner = Map.empty<Principal, List.List<Nat>>();
   let rounds = Map.empty<Nat, RoundRec>();
+  /// Option B: per pool, the orders waiting for the round after the open one (row ids, in arrival order).
+  let waiting = Map.empty<Nat, List.List<Nat>>();
+  /// Per open round: its orders' net input per side, and each way the round has had since it opened.
+  public type RoundFlow = { var n0 : Nat; var n1 : Nat; var way0 : Bool; var way1 : Bool };
+  let flows = Map.empty<Nat, RoundFlow>();
 
   // launches
   public type LaunchStage = { #paying; #creating; #installing : Principal; #verifying : Principal; #handing : Principal; #opening; #live; #graduated; #failed : Text };
@@ -326,8 +331,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       spender_subaccount = null; from = p.from; to = main(); amount = p.amount; fee = null;
       memo = ?L.memo(0x50, p.id); created_at_time = ?p.created;
     };
-    let reply = try { #r(await (with timeout = timeoutSec()) l.icrc2_transfer_from(args)) } catch (e) { #x(Error.message(e)) };
-    t.inFlight -= 1;
+    // released in `finally`: it runs on every path, and in the cleanup when the continuation traps
+    let reply = try { #r(await (with timeout = timeoutSec()) l.icrc2_transfer_from(args)) } catch (e) { #x(Error.message(e)) } finally { t.inFlight -= 1 };
     switch reply {
       case (#x _) { p.doubt := true; p.state := #unknown };
       case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
@@ -405,8 +410,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       from_subaccount = null; to = g.to; amount = g.amount - g.fee : Nat; fee = ?g.fee;
       memo = ?L.memo(0x4C, g.id); created_at_time = ?g.created;
     };
-    let reply = try { #r(await (with timeout = timeoutSec()) l.icrc1_transfer(args)) } catch (e) { #x(Error.message(e)) };
-    t.inFlight -= 1;
+    let reply = try { #r(await (with timeout = timeoutSec()) l.icrc1_transfer(args)) } catch (e) { #x(Error.message(e)) } finally { t.inFlight -= 1 };
     switch reply {
       case (#x _) { g.doubt := true; g.state := #unknown };
       case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
@@ -531,7 +535,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     var i = 0;
     for (pid in route.values()) {
       for (h in hops.values()) { if (h.rec.pool.id == pid) return #err("route repeats a pool") };
-      let ?rec = Map.get(pools, Nat.compare, pid) else return #err("no pool " # Nat.toText(pid));
+      let ?rec = Map.get(pools, Nat.compare, pid) else return #err(if (pid < nextId) "no pool " # Nat.toText(pid) else "no pool with that id");
       let z = if (tok == rec.token0) true else if (tok == rec.token1) false else return #err("route does not connect");
       let lim = switch (limit) { case (?l) { if (i == 0) l else extreme(z) }; case null extreme(z) };
       switch (P.planSwap(rec.pool, z, amt, lim, settings.tickCap)) {
@@ -575,11 +579,20 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         // nothing to fill: refuse and write nothing (a swap through a price range with no liquidity
         // would otherwise move the price for free and get all its input back)
         if (out == 0) return refundAll("nothing to fill at this price");
-        // a large order, or an instant swap past the open round's band, joins its first pool's round
-        if (isLarge(hops)) {
-          switch (joinRound(r, hops[0].rec.pool)) { case (?e) return refundAll(e); case null {} };
-          meterCommit := Prim.performanceCounter(0); if (meterCommit > meterCommitMax) meterCommitMax := meterCommit;
-          return;
+        // a large order, or an instant swap past the open round's band, joins its first pool's round; a small
+        // swap going an open round's way waits for the round after it
+        switch (lane(hops)) {
+          case (#instant) {};
+          case (#round) {
+            switch (joinRound(r, hops[0].rec.pool, hops[0].plan.zeroForOne, q.amountIn, routeDue(q.route) + 1)) { case (?e) return refundAll(e); case null {} };
+            meterCommit := Prim.performanceCounter(0); if (meterCommit > meterCommitMax) meterCommitMax := meterCommit;
+            return;
+          };
+          case (#wait) {
+            switch (waitRound(r, q, hops[0].rec.pool, hops[0].plan.zeroForOne)) { case (?e) return refundAll(e); case null {} };
+            meterCommit := Prim.performanceCounter(0); if (meterCommit > meterCommitMax) meterCommitMax := meterCommit;
+            return;
+          };
         };
         if (out < q.minOut) return refundAll("output below your minimum");
         for (h in hops.values()) {
@@ -596,7 +609,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
           // unused input of the first hop is still escrow; unused intermediate output came out of a pool
           addLeg(r, tok, r.caller, { owner = r.caller; subaccount = null }, amt, "unfilled part");
         };
-        r.result := "out " # Nat.toText(out);
+        r.result := "out " # Nat.toText(out) # unfilledText(leftovers);
         r.stage := #committed;
         meterCommit := Prim.performanceCounter(0); if (meterCommit > meterCommitMax) meterCommitMax := meterCommit;
       };
@@ -611,35 +624,145 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     ((if (pb > pa) pb - pa else pa - pb : Nat) * 10_000) / pa
   };
 
-  /// Large: the first pool's price moves more than largeOrderBps. Also sent to the round: an instant
-  /// swap that would take any pool on its route further than instantCapBps from that pool's open
-  /// round's opening price.
-  func isLarge(hops : [Hop]) : Bool {
+  type Lane = { #instant; #round; #wait };
+
+  /// Which lane a swap takes. Large (the first pool's price moves more than largeOrderBps): the first
+  /// pool's open round. Otherwise, for every pool on the route with an open round: a swap going a way that
+  /// round has had waits for the round after it; a swap the other way that would take the pool further than
+  /// instantCapBps from the round's opening price joins the first pool's open round. Otherwise instant.
+  /// Pure: reads only.
+  func lane(hops : [Hop]) : Lane {
     let h0 = hops[0];
-    if (moveBps(h0.rec.pool.sqrtPriceX96, h0.plan.sqrtPriceX96) > settings.largeOrderBps) return true;
+    if (moveBps(h0.rec.pool.sqrtPriceX96, h0.plan.sqrtPriceX96) > settings.largeOrderBps) return #round;
+    var past = false;
     for (h in hops.values()) {
       switch (Map.get(rounds, Nat.compare, h.rec.pool.id)) {
-        case (?rd) { if (moveBps(rd.openSqrt, h.plan.sqrtPriceX96) > settings.instantCapBps) return true };
+        case (?rd) {
+          let fl = flowView(rd);
+          if ((h.plan.zeroForOne and fl.way0) or (not h.plan.zeroForOne and fl.way1)) return #wait;
+          if (moveBps(rd.openSqrt, h.plan.sqrtPriceX96) > settings.instantCapBps) past := true;
+        };
         case null {};
       };
     };
-    false
+    if (past) #round else #instant
   };
 
-  func joinRound(r : Row, p : P.Pool) : ?Text {
+  /// An order's net input in its round: the pool fee comes off first, as in Round.solve.
+  func roundNet(fee : Nat, gross : Nat) : Nat { gross - Nat.min(R.feeOf(gross, fee), gross) : Nat };
+
+  /// Marks the round's current way: the side whose net value is the larger at the opening price (Round.solve's
+  /// side test). Marks accumulate until the round clears.
+  func markWay(rd : RoundRec, fl : RoundFlow) {
+    if (fl.n0 + fl.n1 == 0) return;
+    if (fl.n0 * rd.openSqrt * rd.openSqrt >= fl.n1 * U.Q96 * U.Q96) fl.way0 := true else fl.way1 := true;
+  };
+
+  /// The round's flow from its orders (for a round opened by a build that kept no flow), not stored.
+  func flowFromOrders(rd : RoundRec) : RoundFlow {
+    let fl : RoundFlow = { var n0 = 0; var n1 = 0; var way0 = false; var way1 = false };
+    let ?rec = Map.get(pools, Nat.compare, rd.pool) else return fl;
+    for (id in List.values(rd.orders)) {
+      switch (Map.get(rows, Nat.compare, id)) {
+        case (?r) {
+          switch (r.stage, r.kind) {
+            case (#inRound x, #swap q) {
+              if (x == rd.pool) { let n = roundNet(rec.pool.fee, q.amountIn); if (q.tokenIn == rec.token0) fl.n0 += n else fl.n1 += n };
+            };
+            case _ {};
+          };
+        };
+        case null {};
+      };
+    };
+    markWay(rd, fl);
+    fl
+  };
+
+  func flowView(rd : RoundRec) : RoundFlow {
+    switch (Map.get(flows, Nat.compare, rd.pool)) { case (?fl) fl; case null flowFromOrders(rd) }
+  };
+
+  func flowStored(rd : RoundRec) : RoundFlow {
+    switch (Map.get(flows, Nat.compare, rd.pool)) {
+      case (?fl) fl;
+      case null { let fl = flowFromOrders(rd); Map.add(flows, Nat.compare, rd.pool, fl); fl };
+    }
+  };
+
+  /// The latest due time of the open rounds on a route's pools after the first (0 when none).
+  func routeDue(route : [Nat]) : Nat64 {
+    var due : Nat64 = 0;
+    var i = 1;
+    while (i < route.size()) {
+      switch (Map.get(rounds, Nat.compare, route[i])) { case (?rd) { if (rd.dueAt > due) due := rd.dueAt }; case null {} };
+      i += 1;
+    };
+    due
+  };
+
+  /// Joins the open round of pool p, opening it when there is none, due no earlier than dueMin.
+  func joinRound(r : Row, p : P.Pool, z : Bool, gross : Nat, dueMin : Nat64) : ?Text {
     let rd = switch (Map.get(rounds, Nat.compare, p.id)) {
       case (?x) x;
       case null {
-        let x : RoundRec = { pool = p.id; openSqrt = p.sqrtPriceX96; dueAt = now() + Nat64.fromNat(settings.roundSec * 1_000_000_000); orders = List.empty<Nat>() };
+        let x : RoundRec = { pool = p.id; openSqrt = p.sqrtPriceX96; dueAt = Nat64.max(now() + Nat64.fromNat(settings.roundSec * 1_000_000_000), dueMin); orders = List.empty<Nat>() };
         Map.add(rounds, Nat.compare, p.id, x);
+        Map.add(flows, Nat.compare, p.id, { var n0 = 0; var n1 = 0; var way0 = false; var way1 = false });
         x
       };
     };
     if (List.size(rd.orders) >= settings.maxOrdersPerRound) return ?"the next round is full, try again after it clears";
+    let fl = flowStored(rd);
     List.add(rd.orders, r.id);
+    if (z) fl.n0 += roundNet(p.fee, gross) else fl.n1 += roundNet(p.fee, gross);
+    markWay(rd, fl);
     r.stage := #inRound(p.id);
     r.result := "in the round of pool " # Nat.toText(p.id) # ", clears at " # Nat64.toText(rd.dueAt);
     null
+  };
+
+  /// A small swap going an open round's way: it waits for the round after the open one on its first pool.
+  /// When the first pool has no open round (the open round is on a later pool of the route), it opens the
+  /// first pool's round, due after every open round on its route.
+  func waitRound(r : Row, q : SwapReq, p : P.Pool, z : Bool) : ?Text {
+    switch (Map.get(rounds, Nat.compare, p.id)) {
+      case (?_) {
+        let w = switch (Map.get(waiting, Nat.compare, p.id)) {
+          case (?x) x;
+          case null { let x = List.empty<Nat>(); Map.add(waiting, Nat.compare, p.id, x); x };
+        };
+        if (List.size(w) >= settings.maxOrdersPerRound) return ?"the next round is full, try again after it clears";
+        List.add(w, r.id);
+        r.stage := #inRound(p.id);
+        r.result := "a large order is settling on pool " # Nat.toText(p.id) # "; yours settles in the round right after it, at one price for everyone in that round";
+        null
+      };
+      case null joinRound(r, p, z, q.amountIn, routeDue(q.route) + 1);
+    }
+  };
+
+  /// Opens the round after the one that just cleared on pool pid, from the orders waiting for it, at the
+  /// cleared price. Due a full round length from now, and after every open round on its orders' routes.
+  func openWaiting(pid : Nat, rec : PoolRec) {
+    let ?w = Map.take(waiting, Nat.compare, pid) else return;
+    if (List.size(w) == 0) return;
+    var due = now() + Nat64.fromNat(settings.roundSec * 1_000_000_000);
+    for (id in List.values(w)) {
+      switch (Map.get(rows, Nat.compare, id)) {
+        case (?r) { switch (r.kind) { case (#swap q) { let d = routeDue(q.route); if (d >= due) due := d + 1 }; case _ {} } };
+        case null {};
+      };
+    };
+    let rd : RoundRec = { pool = pid; openSqrt = rec.pool.sqrtPriceX96; dueAt = due; orders = w };
+    Map.add(rounds, Nat.compare, pid, rd);
+    Map.add(flows, Nat.compare, pid, flowFromOrders(rd));
+    for (id in List.values(w)) {
+      switch (Map.get(rows, Nat.compare, id)) {
+        case (?r) { switch (r.stage) { case (#inRound x) { if (x == pid) r.result := "in the round of pool " # Nat.toText(pid) # ", clears at " # Nat64.toText(due) }; case _ {} } };
+        case null {};
+      };
+    };
   };
 
   public type SwapArgs = {
@@ -650,6 +773,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   public type LegView = { id : Nat; token : Principal; amount : Nat; to : Account; state : Text; why : Text };
 
   public shared ({ caller }) func swap(a : SwapArgs) : async { #ok : Receipt; #err : Text } {
+    if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (a.amountIn == 0) return #err("amount is zero");
     switch (tokenOpen(a.tokenIn)) { case (?e) return #err(e); case null {} };
@@ -664,7 +788,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       case (#ok((hops, out, _))) {
         if (hops[hops.size() - 1].tokenOut != a.tokenOut) return #err("route ends in another token");
         if (out == 0) return #err("nothing to fill at this price");
-        if (out < a.minOut and not isLarge(hops)) return #err("output below your minimum (quote " # Nat.toText(out) # ")");
+        let instant = switch (lane(hops)) { case (#instant) true; case _ false };
+        if (out < a.minOut and instant) return #err("output below your minimum (quote " # Nat.toText(out) # ")");
       };
     };
     meterEntry := Prim.performanceCounter(0); if (meterEntry > meterEntryMax) meterEntryMax := meterEntry;
@@ -763,9 +888,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     let #swap(q) = r.kind else return #err("not a swap");
     switch (Map.get(rounds, Nat.compare, pid)) {
       case (?rd) {
-        let rest = List.filter<Nat>(rd.orders, func(id) { id != row });
-        List.clear(rd.orders);
-        for (id in List.values(rest)) List.add(rd.orders, id);
+        if (List.find<Nat>(rd.orders, func(id) { id == row }) != null) {
+          let fl = flowStored(rd);
+          let rest = List.filter<Nat>(rd.orders, func(id) { id != row });
+          List.clear(rd.orders);
+          for (id in List.values(rest)) List.add(rd.orders, id);
+          switch (Map.get(pools, Nat.compare, pid)) {
+            case (?rec) {
+              let n = roundNet(rec.pool.fee, q.amountIn);
+              if (q.tokenIn == rec.token0) fl.n0 := fl.n0 - Nat.min(n, fl.n0) else fl.n1 := fl.n1 - Nat.min(n, fl.n1);
+            };
+            case null {};
+          };
+        };
+      };
+      case null {};
+    };
+    switch (Map.get(waiting, Nat.compare, pid)) {
+      case (?w) {
+        let rest = List.filter<Nat>(w, func(id) { id != row });
+        List.clear(w);
+        for (id in List.values(rest)) List.add(w, id);
       };
       case null {};
     };
@@ -823,6 +966,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     let ?rd = Map.get(rounds, Nat.compare, pid) else return;
     if (paused) return; // orders wait; cancelling stays open
     Map.remove(rounds, Nat.compare, pid);
+    Map.remove(flows, Nat.compare, pid);
     let ?rec = Map.get(pools, Nat.compare, pid) else return;
     let p = rec.pool;
     let refunds = List.empty<(Row, SwapReq, Text)>();
@@ -922,24 +1066,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
           let (fin0, _) = finals[k];
           let mid = if (o.z) rec.token1 else rec.token0;
           if (fl.refund > 0) addLeg(o.r, o.q.tokenIn, o.r.caller, { owner = o.r.caller; subaccount = null }, fl.refund, "unfilled part");
+          var unfilled : [(Principal, Nat)] = if (fl.refund > 0) [(o.q.tokenIn, fl.refund)] else [];
           var fin = fl.out;
           if (o.q.route.size() > 1) {
             switch (tail(mid, fl.out, Array.sliceToArray<Nat>(o.q.route, 1, o.q.route.size()), func(id) { switch (Map.get(pools, Nat.compare, id)) { case (?x) ?x.pool; case null null } }, P.applySwap)) {
               case (?(f, left)) {
                 fin := f;
                 for ((t, a) in left.values()) addLeg(o.r, t, o.r.caller, { owner = o.r.caller; subaccount = null }, a, "unfilled part");
+                unfilled := Array.concat(unfilled, left);
               };
               case null Runtime.trap("round route after check");
             };
             if (fin != fin0) Runtime.trap("round route differs from its check");
           };
           addLeg(o.r, o.q.tokenOut, o.r.caller, o.q.to, fin, "swap output");
-          o.r.result := "round rate " # Nat.toText(res.rNum) # "/" # Nat.toText(res.rDen) # ", out " # Nat.toText(fin);
+          o.r.result := "round rate " # Nat.toText(res.rNum) # "/" # Nat.toText(res.rDen) # ", out " # Nat.toText(fin) # unfilledText(unfilled);
           o.r.stage := #committed;
           k += 1;
         };
       };
     };
+    openWaiting(pid, rec);
     meterClear := Prim.performanceCounter(0);
     if (meterClear > meterClearMax) meterClearMax := meterClear;
   };
@@ -958,11 +1105,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     }
   };
 
-  /// Clears every due round, in pool id order, in this one message.
+  /// Clears every due round in this one message, in due-time order, then pool id: a round opened behind
+  /// another (an order whose route crosses it) clears after it.
   func clearDue() {
-    let due = List.empty<Nat>();
-    for ((pid, rd) in Map.entries(rounds)) { if (rd.dueAt <= now()) List.add(due, pid) };
-    for (pid in List.values(due)) clearRound(pid);
+    let due = List.empty<(Nat64, Nat)>();
+    for ((pid, rd) in Map.entries(rounds)) { if (rd.dueAt <= now()) List.add(due, (rd.dueAt, pid)) };
+    let ordered = Array.sort<(Nat64, Nat)>(List.toArray(due), func(a, b) { switch (Nat64.compare(a.0, b.0)) { case (#equal) Nat.compare(a.1, b.1); case o o } });
+    for ((_, pid) in ordered.values()) clearRound(pid);
   };
 
   func roundTimer() : async () { clearDue(); clearOpenings(); meterClearPeak() };
@@ -970,11 +1119,35 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   public func clearRounds() : async () { clearDue() };
 
   public type RoundView = { pool : Nat; openSqrt : Nat; dueAt : Nat64; orders : [Nat] };
+  public type NextRoundView = { waiting : [Nat]; way0 : Bool; way1 : Bool; n0 : Nat; n1 : Nat };
+  /// The orders waiting for the round after the open one on a pool, and the open round's flow and ways.
+  public query func getNextRound(pid : Nat) : async NextRoundView {
+    let w = switch (Map.get(waiting, Nat.compare, pid)) { case (?x) List.toArray(x); case null [] };
+    switch (Map.get(rounds, Nat.compare, pid)) {
+      case (?rd) { let fl = flowView(rd); { waiting = w; way0 = fl.way0; way1 = fl.way1; n0 = fl.n0; n1 = fl.n1 } };
+      case null { { waiting = w; way0 = false; way1 = false; n0 = 0; n1 = 0 } };
+    }
+  };
   public query func getRound(pid : Nat) : async ?RoundView {
     switch (Map.get(rounds, Nat.compare, pid)) { case (?rd) ?{ pool = rd.pool; openSqrt = rd.openSqrt; dueAt = rd.dueAt; orders = List.toArray(rd.orders) }; case null null }
   };
 
   // ── Liquidity ──────────────────────────────────────────────────────────────────────
+
+  // a caller-supplied subaccount is exactly 32 bytes (ICRC-1); anything else is refused before any write
+  func subOk(b : ?Blob) : Bool { switch b { case (?x) x.size() == 32; case null true } };
+  func acctOk(a : ?Account) : Bool { switch a { case (?x) subOk(x.subaccount); case null true } };
+  let SUB_MSG = "a subaccount is 32 bytes";
+
+  /// ", unfilled <amount> <symbol>" for each part returned unfilled, in the order the legs were written.
+  func unfilledText(xs : [(Principal, Nat)]) : Text {
+    var t = "";
+    for ((tok, amt) in xs.values()) {
+      let sym = switch (Map.get(tokens, Principal.compare, tok)) { case (?i) i.symbol; case null Principal.toText(tok) };
+      t #= ", unfilled " # Nat.toText(amt) # " " # sym;
+    };
+    t
+  };
 
   func pairKey(t0 : Principal, t1 : Principal, fee : Nat) : Text { Principal.toText(t0) # "|" # Principal.toText(t1) # "|" # Nat.toText(fee) };
 
@@ -1075,6 +1248,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Add liquidity to a pool, or open a pool and add its first liquidity, in one call.
   /// For `open`, token0/token1 are tokenA/tokenB sorted by ledger id, and amount0/amount1 follow that order.
   public shared ({ caller }) func addLiquidity(a : AddArgs) : async { #ok : Receipt; #err : Text } {
+    if (not subOk(a.fromSubaccount)) return #err(SUB_MSG);
     if (paused) return #err("deposits paused");
     let (t0, t1, open) = switch (a.pool, a.open) {
       case (?pid, _) { let ?rec = Map.get(pools, Nat.compare, pid) else return #err("no pool"); (rec.token0, rec.token1, null) };
@@ -1189,6 +1363,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Starts a launch: pulls the launch fee, then creates, installs, checks and hands over its ledger.
   public shared ({ caller }) func launch(a : LaunchArgs) : async { #ok : LaunchView; #err : Text } {
+    if (not subOk(a.fromSubaccount)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (Principal.isAnonymous(caller)) return #err("sign in first");
     if (launchWasm == null) return #err("launch ledger not set");
@@ -1396,6 +1571,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
 
   public shared ({ caller }) func launchBuy(a : LaunchBuyArgs) : async { #ok : Receipt; #err : Text } {
+    if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (a.amountIn == 0) return #err("amount is zero");
     let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
@@ -1414,6 +1590,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Selling back to the curve is an exit: no pause check, no breaker check.
   public shared ({ caller }) func launchSell(a : LaunchSellArgs) : async { #ok : Receipt; #err : Text } {
+    if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (a.amount == 0) return #err("amount is zero");
     let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
     let ?led = l.ledger else return #err("launch not open");
@@ -1645,6 +1822,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Pays out of the DAO's book (governance only): launch fees, curve fees, its share of launch-pool fees.
   public shared ({ caller }) func payDao(token : Principal, amount : Nat, to : Account) : async { #ok : Receipt; #err : Text } {
+    if (not acctOk(?to)) return #err(SUB_MSG);
     if (not isGov(caller)) return #err("governance only");
     if (amount == 0 or amount > get(daoBook, token)) return #err("more than the DAO's book holds");
     let r = newRow(caller, #exit({ position = 0; what = "DAO payout" }));
@@ -2013,6 +2191,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Remove liquidity (all of it when `liquidity` is null) and collect everything owed.
   public shared ({ caller }) func removeLiquidity(position : Nat, liquidity : ?Nat, to : ?Account) : async { #ok : Receipt; #err : Text } {
+    if (not acctOk(to)) return #err(SUB_MSG);
     let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
     if (pr.owner != caller) return #err("not your position");
     if (pr.locked) return #err("locked position: liquidity cannot be removed by anyone");
@@ -2043,6 +2222,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Collect the fees a position has earned, leaving its liquidity in place.
   public shared ({ caller }) func collectFees(position : Nat, to : ?Account) : async { #ok : Receipt; #err : Text } {
+    if (not acctOk(to)) return #err(SUB_MSG);
     let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
     if (pr.owner != caller) return #err("not your position");
     // a launch's locked position is owned by the exchange; its fees are split by collectLaunchFees only
@@ -2069,6 +2249,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Take a claim (a payout that was not delivered) to any account. Only claims proven undelivered
   /// can be redirected; an attempt whose outcome is still unknown is first resolved.
   public shared ({ caller }) func takeClaim(leg : Nat, to : ?Account) : async { #ok : LegView; #err : Text } {
+    if (not acctOk(to)) return #err(SUB_MSG);
     let ?g = Map.get(legs, Nat.compare, leg) else return #err("no claim");
     if (g.owner != caller) return #err("not your claim");
     switch (g.state) {
@@ -2089,6 +2270,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Merge all of the caller's undelivered claims in one token into one payout.
   public shared ({ caller }) func mergeClaims(token : Principal, to : ?Account) : async { #ok : LegView; #err : Text } {
+    if (not acctOk(to)) return #err(SUB_MSG);
     let ?ids = Map.get(legsByOwner, Principal.compare, caller) else return #err("no claims");
     var total = 0;
     let merged = List.empty<Leg>();
@@ -2306,4 +2488,89 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     true
   };
   transient let _recovered = recover();
-};
+
+  // ── Ingress gate ────────────────────────────────────────────────────────────────────────
+  // A query method is not served as an ingress update (it would run replicated, paid by the exchange).
+  // Arguments are bounded before anything decodes them: 4,096 bytes, a module piece 1,000,256;
+  // governance is not bounded here (its doors check their own arguments). Inter-canister calls do
+  // not pass this gate; every door still checks its own inputs.
+  system func inspect({ caller : Principal; arg : Blob; msg : {
+    #listToken : () -> (Principal, Nat);
+    #delistToken : () -> Principal;
+    #setBreaker : () -> (Principal, Bool, Text);
+    #setPaused : () -> Bool;
+    #validateSettings : () -> S.Settings;
+    #proposeSettings : () -> S.Settings;
+    #activateSettings : () -> ();
+    #getPendingSettings : () -> ();
+    #swap : () -> SwapArgs;
+    #bestRoute : () -> (Principal, Nat, Principal);
+    #routeCandidates : () -> (Principal, Principal);
+    #cancelOrder : () -> Nat;
+    #clearRounds : () -> ();
+    #getNextRound : () -> Nat;
+    #getRound : () -> Nat;
+    #addLiquidity : () -> AddArgs;
+    #setLaunchWasm : () -> (Blob, Blob);
+    #launch : () -> LaunchArgs;
+    #launchBuy : () -> LaunchBuyArgs;
+    #launchSell : () -> LaunchSellArgs;
+    #collectLaunchFees : () -> Nat;
+    #payDao : () -> (Principal, Nat, Account);
+    #getLaunch : () -> Nat;
+    #listLaunches : () -> ();
+    #launchQuoteBuy : () -> (Nat, Nat);
+    #launchQuoteSell : () -> (Nat, Nat);
+    #daoBookView : () -> ();
+    #getLaunchWasmHash : () -> ();
+    #validate_dao_settings : () -> S.Change;
+    #dao_settings : () -> S.Change;
+    #validate_dao_fee_settings : () -> S.Change;
+    #dao_fee_settings : () -> S.Change;
+    #validate_dao_list_token : () -> ListArg;
+    #dao_list_token : () -> ListArg;
+    #validate_dao_pause : () -> Bool;
+    #dao_pause : () -> Bool;
+    #validate_dao_breaker : () -> BreakerArg;
+    #dao_breaker : () -> BreakerArg;
+    #validate_dao_launch_wasm : () -> WasmArg;
+    #dao_launch_wasm : () -> WasmArg;
+    #uploadLaunchWasm : () -> (Nat, Blob);
+    #resetLaunchWasmUpload : () -> ();
+    #launchWasmUpload : () -> ();
+    #validate_dao_pay : () -> PayArg;
+    #dao_pay : () -> PayArg;
+    #forwardDaoFees : () -> ();
+    #daoFees : () -> ();
+    #listTokens : () -> ();
+    #removeLiquidity : () -> (Nat, ?Nat, ?Account);
+    #collectFees : () -> (Nat, ?Account);
+    #takeClaim : () -> (Nat, ?Account);
+    #mergeClaims : () -> (Principal, ?Account);
+    #runSweep : () -> ();
+    #getPulls : () -> Nat;
+    #rowCount : () -> ();
+    #getRow : () -> Nat;
+    #myClaims : () -> Principal;
+    #getPool : () -> Nat;
+    #listPools : () -> ();
+    #poolFor : () -> (Principal, Principal, Nat);
+    #getPosition : () -> Nat;
+    #quote : () -> (Principal, Nat, [Nat], ?Nat);
+    #books : () -> ();
+    #audits : () -> ();
+    #stateText : () -> ();
+    #meters : () -> ();
+    #poolTicks : () -> Nat;
+    #openWork : () -> ();
+    #getSettings : () -> ();
+    #isPaused : () -> ();
+    #tokenState : () -> Principal
+  } }) : Bool {
+    switch msg {
+      case (#validateSettings _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #quote _ or #books _ or #audits _ or #stateText _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _) false;
+      case (#uploadLaunchWasm _) arg.size() <= 1_000_256;
+      case _ { isGov(caller) or arg.size() <= 4_096 };
+    }
+  };
+}
