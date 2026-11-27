@@ -1,0 +1,170 @@
+{
+ "pull_credited": [
+  "pull",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    0,
+    "credited 7",
+    1
+   ]
+  ],
+  "accepted",
+  null
+ ],
+ "pull_failed_t0": [
+  "pull",
+  [
+   [
+    0,
+    "failed: InsufficientAllowance",
+    0
+   ]
+  ],
+  "accepted",
+  null
+ ],
+ "leg_claim": [
+  "leg",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    3,
+    "claim: GenericError",
+    0
+   ]
+  ],
+  "accepted",
+  null
+ ],
+ "leg_hidden_25h_paid": [
+  "leg",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    0,
+    "unknown",
+    1
+   ],
+   [
+    90000,
+    "paid 9",
+    1
+   ]
+  ],
+  "accepted",
+  null
+ ],
+ "leg_window_requeue": [
+  "leg",
+  [
+   [
+    0,
+    "unknown",
+    0
+   ],
+   [
+    85801,
+    "queued",
+    0
+   ],
+   [
+    85802,
+    "paid 4",
+    1
+   ]
+  ],
+  "accepted",
+  null
+ ],
+ "pull_credited_noblock": [
+  "pull",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    0,
+    "credited 7",
+    0
+   ]
+  ],
+  "rejected",
+  1
+ ],
+ "pull_failed_withblock": [
+  "pull",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    5,
+    "failed: InsufficientFunds",
+    1
+   ]
+  ],
+  "rejected",
+  1
+ ],
+ "leg_two_blocks": [
+  "leg",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    0,
+    "unknown",
+    1
+   ],
+   [
+    86500,
+    "unknown",
+    2
+   ]
+  ],
+  "rejected",
+  2
+ ],
+ "pull_failed_then_queued": [
+  "pull",
+  [
+   [
+    0,
+    "queued",
+    0
+   ],
+   [
+    0,
+    "failed: InsufficientAllowance",
+    0
+   ],
+   [
+    5,
+    "queued",
+    0
+   ]
+  ],
+  "rejected",
+  2
+ ]
+}
