@@ -326,43 +326,50 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       return;
     };
     p.state := #sending; p.attempts += 1; t.inFlight += 1;
-    let l = L.actorOf(p.token);
-    let args : L.TransferFromArgs = {
-      spender_subaccount = null; from = p.from; to = main(); amount = p.amount; fee = null;
-      memo = ?L.memo(0x50, p.id); created_at_time = ?p.created;
-    };
-    // released in `finally`: it runs on every path, and in the cleanup when the continuation traps
-    let reply = try { #r(await (with timeout = timeoutSec()) l.icrc2_transfer_from(args)) } catch (e) { #x(Error.message(e)) } finally { t.inFlight -= 1 };
-    switch reply {
-      case (#x _) { p.doubt := true; p.state := #unknown };
-      case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
-        switch (await* verifyBlock(p.token, b, pullExpect(p))) {
-          case (#match) creditPull(p, b);
-          case (#mismatch) { p.state := #unknown };
-          case (#unknown) { p.state := #unknown };
-        };
+    // the outer finally runs on every exit from this attempt, and in the cleanup when any continuation in it
+    // traps: an item still #sending then has no call outstanding, so it is released to #unknown with doubt
+    // (the reply it saw is lost) and the next attempt repeats the identical arguments
+    try {
+      let l = L.actorOf(p.token);
+      let args : L.TransferFromArgs = {
+        spender_subaccount = null; from = p.from; to = main(); amount = p.amount; fee = null;
+        memo = ?L.memo(0x50, p.id); created_at_time = ?p.created;
       };
-      case (#r(#Err(#TemporarilyUnavailable or #CreatedInFuture _))) { p.state := #unknown };
-      case (#r(#Err(#TooOld))) { p.state := #unknown; p.definitive := ?"too old" };
-      case (#r(#Err(e))) {
-        // looks definitive: believed when it repeats for the identical request and the ledger's blocks
-        // show no transfer with our memo, while no earlier attempt can still be applied
-        let why = debug_show e;
-        switch (p.definitive) {
-          case (?prev) {
-            if (prev != why) { p.definitive := ?why; p.state := #unknown }
-            else if (p.doubt) { p.state := #unknown } // the dedupe-window path decides
-            else {
-              switch (await* findByMemo(p.token, pullExpect(p), p.created)) {
-                case (#found b) creditPull(p, b);
-                case (#absent) failPull(p, why);
-                case (#unknown) { p.state := #unknown };
+      // released in `finally`: it runs on every path, and in the cleanup when the continuation traps
+      let reply = try { #r(await (with timeout = timeoutSec()) l.icrc2_transfer_from(args)) } catch (e) { #x(Error.message(e)) } finally { t.inFlight -= 1 };
+      switch reply {
+        case (#x _) { p.doubt := true; p.state := #unknown };
+        case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
+          switch (await* verifyBlock(p.token, b, pullExpect(p))) {
+            case (#match) creditPull(p, b);
+            case (#mismatch) { p.state := #unknown };
+            case (#unknown) { p.state := #unknown };
+          };
+        };
+        case (#r(#Err(#TemporarilyUnavailable or #CreatedInFuture _))) { p.state := #unknown };
+        case (#r(#Err(#TooOld))) { p.state := #unknown; p.definitive := ?"too old" };
+        case (#r(#Err(e))) {
+          // looks definitive: believed when it repeats for the identical request and the ledger's blocks
+          // show no transfer with our memo, while no earlier attempt can still be applied
+          let why = debug_show e;
+          switch (p.definitive) {
+            case (?prev) {
+              if (prev != why) { p.definitive := ?why; p.state := #unknown }
+              else if (p.doubt) { p.state := #unknown } // the dedupe-window path decides
+              else {
+                switch (await* findByMemo(p.token, pullExpect(p), p.created)) {
+                  case (#found b) creditPull(p, b);
+                  case (#absent) failPull(p, why);
+                  case (#unknown) { p.state := #unknown };
+                };
               };
             };
+            case null { p.definitive := ?why; p.state := #unknown };
           };
-          case null { p.definitive := ?why; p.state := #unknown };
         };
       };
+    } finally {
+      if (p.state == #sending) { p.doubt := true; p.state := #unknown };
     };
   };
 
@@ -405,47 +412,54 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     };
     if (t.inFlight >= settings.maxInFlightPerToken) return;
     g.state := #sending; g.attempts += 1; t.inFlight += 1;
-    let l = L.actorOf(g.token);
-    let args : L.TransferArgs = {
-      from_subaccount = null; to = g.to; amount = g.amount - g.fee : Nat; fee = ?g.fee;
-      memo = ?L.memo(0x4C, g.id); created_at_time = ?g.created;
-    };
-    let reply = try { #r(await (with timeout = timeoutSec()) l.icrc1_transfer(args)) } catch (e) { #x(Error.message(e)) } finally { t.inFlight -= 1 };
-    switch reply {
-      case (#x _) { g.doubt := true; g.state := #unknown };
-      case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
-        switch (await* verifyBlock(g.token, b, legExpect(g))) {
-          case (#match) paidLeg(g, b);
-          case (_) { g.state := #unknown };
-        };
+    // the outer finally runs on every exit from this attempt, and in the cleanup when any continuation in it
+    // traps: an item still #sending then has no call outstanding, so it is released to #unknown with doubt
+    // (the reply it saw is lost) and the next attempt repeats the identical arguments
+    try {
+      let l = L.actorOf(g.token);
+      let args : L.TransferArgs = {
+        from_subaccount = null; to = g.to; amount = g.amount - g.fee : Nat; fee = ?g.fee;
+        memo = ?L.memo(0x4C, g.id); created_at_time = ?g.created;
       };
-      case (#r(#Err(#TemporarilyUnavailable or #CreatedInFuture _))) { g.state := #unknown };
-      case (#r(#Err(e))) {
-        let why = debug_show e;
-        switch (g.definitive) {
-          case (?prev) {
-            if (prev != why) { g.definitive := ?why; g.state := #unknown }
-            else if (g.doubt) { g.state := #unknown } // the dedupe-window path decides
-            else {
-              // the same refusal twice: believed only if the ledger's blocks show no transfer with our memo
-              switch (await* findByMemo(g.token, legExpect(g), g.created)) {
-                case (#found b) paidLeg(g, b);
-                case (#unknown) { g.state := #unknown };
-                case (#absent) {
-                  // proven: these exact arguments were not applied, and no attempt can still apply them
-                  switch e {
-                    case (#BadFee({ expected_fee })) { t.fee := expected_fee; g.fee := expected_fee; g.created := now(); g.definitive := null; g.state := #queued };
-                    case (#TooOld) { g.created := now(); g.definitive := null; g.state := #queued };
-                    case (#InsufficientFunds _) { trip(t, "ledger says the exchange lacks funds the books hold"); g.state := #claim(why) };
-                    case _ { g.state := #claim(why) };
+      let reply = try { #r(await (with timeout = timeoutSec()) l.icrc1_transfer(args)) } catch (e) { #x(Error.message(e)) } finally { t.inFlight -= 1 };
+      switch reply {
+        case (#x _) { g.doubt := true; g.state := #unknown };
+        case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
+          switch (await* verifyBlock(g.token, b, legExpect(g))) {
+            case (#match) paidLeg(g, b);
+            case (_) { g.state := #unknown };
+          };
+        };
+        case (#r(#Err(#TemporarilyUnavailable or #CreatedInFuture _))) { g.state := #unknown };
+        case (#r(#Err(e))) {
+          let why = debug_show e;
+          switch (g.definitive) {
+            case (?prev) {
+              if (prev != why) { g.definitive := ?why; g.state := #unknown }
+              else if (g.doubt) { g.state := #unknown } // the dedupe-window path decides
+              else {
+                // the same refusal twice: believed only if the ledger's blocks show no transfer with our memo
+                switch (await* findByMemo(g.token, legExpect(g), g.created)) {
+                  case (#found b) paidLeg(g, b);
+                  case (#unknown) { g.state := #unknown };
+                  case (#absent) {
+                    // proven: these exact arguments were not applied, and no attempt can still apply them
+                    switch e {
+                      case (#BadFee({ expected_fee })) { t.fee := expected_fee; g.fee := expected_fee; g.created := now(); g.definitive := null; g.state := #queued };
+                      case (#TooOld) { g.created := now(); g.definitive := null; g.state := #queued };
+                      case (#InsufficientFunds _) { trip(t, "ledger says the exchange lacks funds the books hold"); g.state := #claim(why) };
+                      case _ { g.state := #claim(why) };
+                    };
                   };
                 };
-              };
-            }
+              }
+            };
+            case null { g.definitive := ?why; g.state := #unknown };
           };
-          case null { g.definitive := ?why; g.state := #unknown };
         };
       };
+    } finally {
+      if (g.state == #sending) { g.doubt := true; g.state := #unknown };
     };
   };
 
