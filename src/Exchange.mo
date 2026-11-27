@@ -40,6 +40,7 @@ import L "Ledger";
 import S "Settings";
 import R "engine/Round";
 import C "engine/Curve";
+import B "engine/Bounds";
 import Sha256 "mo:sha2/Sha256";
 
 persistent actor class Exchange(init : { governance : Principal; paused : ?Bool }) = self {
@@ -170,6 +171,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Lists a token by its ledger canister id (never by ticker). Reads fee, decimals, symbol from the ledger.
   public shared ({ caller }) func listToken(ledger : Principal, minPosition : Nat) : async { #ok; #err : Text } {
+    if (not B.amount(minPosition)) return #err(B.AMOUNT_MSG);
     if (not isGov(caller)) return #err("governance only");
     await* listTokenDo(ledger, minPosition)
   };
@@ -787,6 +789,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   public type LegView = { id : Nat; token : Principal; amount : Nat; to : Account; state : Text; why : Text };
 
   public shared ({ caller }) func swap(a : SwapArgs) : async { #ok : Receipt; #err : Text } {
+    switch (B.first([(B.amount(a.amountIn), B.AMOUNT_MSG), (B.amount(a.minOut), B.AMOUNT_MSG), (B.ids(a.route), B.ID_MSG), (B.optSqrtPrice(a.sqrtPriceLimitX96), B.PRICE_MSG), (B.deadline(a.deadlineSec), B.DEADLINE_MSG)])) { case (?e) return #err(e); case null {} };
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (a.amountIn == 0) return #err("amount is zero");
@@ -871,6 +874,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
 
   public query func bestRoute(tokenIn : Principal, amountIn : Nat, tokenOut : Principal) : async ?{ route : [Nat]; out : Nat } {
+    if (not B.amount(amountIn)) return null;
     switch (best(tokenIn, amountIn, tokenOut)) { case (?(rt, o)) ?{ route = rt; out = o }; case null null }
   };
   public query func routeCandidates(tokenIn : Principal, tokenOut : Principal) : async [[Nat]] { candidates(tokenIn, tokenOut) };
@@ -880,6 +884,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Cancel a large order before its round clears; the input comes back through the journal.
   /// An exit: no pause check.
   public shared ({ caller }) func cancelOrder(row : Nat) : async { #ok : Receipt; #err : Text } {
+    if (not B.id(row)) return #err(B.ID_MSG);
     let ?r = Map.get(rows, Nat.compare, row) else return #err("no order");
     if (r.caller != caller) return #err("not your order");
     switch (r.stage) {
@@ -1136,6 +1141,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   public type NextRoundView = { waiting : [Nat]; way0 : Bool; way1 : Bool; n0 : Nat; n1 : Nat };
   /// The orders waiting for the round after the open one on a pool, and the open round's flow and ways.
   public query func getNextRound(pid : Nat) : async NextRoundView {
+    if (not B.id(pid)) return { waiting = []; way0 = false; way1 = false; n0 = 0; n1 = 0 };
     let w = switch (Map.get(waiting, Nat.compare, pid)) { case (?x) List.toArray(x); case null [] };
     switch (Map.get(rounds, Nat.compare, pid)) {
       case (?rd) { let fl = flowView(rd); { waiting = w; way0 = fl.way0; way1 = fl.way1; n0 = fl.n0; n1 = fl.n1 } };
@@ -1143,6 +1149,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     }
   };
   public query func getRound(pid : Nat) : async ?RoundView {
+    if (not B.id(pid)) return null;
     switch (Map.get(rounds, Nat.compare, pid)) { case (?rd) ?{ pool = rd.pool; openSqrt = rd.openSqrt; dueAt = rd.dueAt; orders = List.toArray(rd.orders) }; case null null }
   };
 
@@ -1262,6 +1269,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Add liquidity to a pool, or open a pool and add its first liquidity, in one call.
   /// For `open`, token0/token1 are tokenA/tokenB sorted by ledger id, and amount0/amount1 follow that order.
   public shared ({ caller }) func addLiquidity(a : AddArgs) : async { #ok : Receipt; #err : Text } {
+    switch (B.first([(B.optId(a.pool), B.ID_MSG), (B.amount(a.amount0), B.AMOUNT_MSG), (B.amount(a.amount1), B.AMOUNT_MSG), (B.amount(a.minLiquidity), B.AMOUNT_MSG), (B.tick(a.lower), B.TICK_MSG), (B.tick(a.upper), B.TICK_MSG), (B.deadline(a.deadlineSec), B.DEADLINE_MSG),
+      (switch (a.open) { case (?o) B.amount(o.fee); case null true }, B.AMOUNT_MSG), (switch (a.open) { case (?o) B.sqrtPrice(o.sqrtPriceX96); case null true }, B.PRICE_MSG)])) { case (?e) return #err(e); case null {} };
     if (not subOk(a.fromSubaccount)) return #err(SUB_MSG);
     if (paused) return #err("deposits paused");
     let (t0, t1, open) = switch (a.pool, a.open) {
@@ -1377,6 +1386,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Starts a launch: pulls the launch fee, then creates, installs, checks and hands over its ledger.
   public shared ({ caller }) func launch(a : LaunchArgs) : async { #ok : LaunchView; #err : Text } {
+    if (not B.amount(a.tokenFee)) return #err(B.AMOUNT_MSG);
     if (not subOk(a.fromSubaccount)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (Principal.isAnonymous(caller)) return #err("sign in first");
@@ -1585,6 +1595,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
 
   public shared ({ caller }) func launchBuy(a : LaunchBuyArgs) : async { #ok : Receipt; #err : Text } {
+    switch (B.first([(B.id(a.launch), B.ID_MSG), (B.amount(a.amountIn), B.AMOUNT_MSG), (B.amount(a.minOut), B.AMOUNT_MSG), (B.deadline(a.deadlineSec), B.DEADLINE_MSG)])) { case (?e) return #err(e); case null {} };
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (a.amountIn == 0) return #err("amount is zero");
@@ -1604,6 +1615,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Selling back to the curve is an exit: no pause check, no breaker check.
   public shared ({ caller }) func launchSell(a : LaunchSellArgs) : async { #ok : Receipt; #err : Text } {
+    switch (B.first([(B.id(a.launch), B.ID_MSG), (B.amount(a.amount), B.AMOUNT_MSG), (B.amount(a.minOut), B.AMOUNT_MSG), (B.deadline(a.deadlineSec), B.DEADLINE_MSG)])) { case (?e) return #err(e); case null {} };
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (a.amount == 0) return #err("amount is zero");
     let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
@@ -1815,6 +1827,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Collects the locked position's fees: the creator's share as payouts, the rest to the DAO. Anyone may call.
   public shared func collectLaunchFees(id : Nat) : async { #ok : Receipt; #err : Text } {
+    if (not B.id(id)) return #err(B.ID_MSG);
     let ?l = Map.get(launches, Nat.compare, id) else return #err("no launch");
     let (?pid, ?posId) = (l.pool, l.position) else return #err("not graduated");
     let ?rec = Map.get(pools, Nat.compare, pid) else return #err("no pool");
@@ -1836,6 +1849,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Pays out of the DAO's book (governance only): launch fees, curve fees, its share of launch-pool fees.
   public shared ({ caller }) func payDao(token : Principal, amount : Nat, to : Account) : async { #ok : Receipt; #err : Text } {
+    if (not B.amount(amount)) return #err(B.AMOUNT_MSG);
     if (not acctOk(?to)) return #err(SUB_MSG);
     if (not isGov(caller)) return #err("governance only");
     if (amount == 0 or amount > get(daoBook, token)) return #err("more than the DAO's book holds");
@@ -1875,10 +1889,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     }
   };
 
-  public query func getLaunch(id : Nat) : async ?LaunchView { switch (Map.get(launches, Nat.compare, id)) { case (?l) ?launchView(l); case null null } };
+  public query func getLaunch(id : Nat) : async ?LaunchView { if (not B.id(id)) return null; switch (Map.get(launches, Nat.compare, id)) { case (?l) ?launchView(l); case null null } };
   public query func listLaunches() : async [LaunchView] { Iter.toArray(Iter.map<LaunchRec, LaunchView>(Map.values(launches), launchView)) };
-  public query func launchQuoteBuy(id : Nat, gross : Nat) : async ?C.Buy { switch (Map.get(launches, Nat.compare, id)) { case (?l) ?C.planBuy(l.curve, gross); case null null } };
-  public query func launchQuoteSell(id : Nat, n : Nat) : async ?C.Sell { switch (Map.get(launches, Nat.compare, id)) { case (?l) C.planSell(l.curve, n); case null null } };
+  public query func launchQuoteBuy(id : Nat, gross : Nat) : async ?C.Buy { if (not B.id(id) or not B.amount(gross)) return null; switch (Map.get(launches, Nat.compare, id)) { case (?l) ?C.planBuy(l.curve, gross); case null null } };
+  public query func launchQuoteSell(id : Nat, n : Nat) : async ?C.Sell { if (not B.id(id) or not B.amount(n)) return null; switch (Map.get(launches, Nat.compare, id)) { case (?l) C.planSell(l.curve, n); case null null } };
   public query func daoBookView() : async [(Principal, Nat)] { Iter.toArray(Map.entries(daoBook)) };
   public query func getLaunchWasmHash() : async ?Blob { launchWasmHash };
 
@@ -1951,6 +1965,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     null
   };
   public shared func validate_dao_list_token(a : ListArg) : async Validation {
+    if (not B.amount(a.minPosition)) return #Err(B.AMOUNT_MSG);
     switch (listPlain(a)) { case (?e) return #Err(e); case null {} };
     if (a.delist) {
       let sym = switch (Map.get(tokens, Principal.compare, a.ledger)) { case (?t) t.symbol; case null "" };
@@ -1967,6 +1982,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     } catch (e) { #Err("the ledger did not answer: " # Error.message(e)) }
   };
   public shared ({ caller }) func dao_list_token(a : ListArg) : async () {
+    if (not B.amount(a.minPosition)) Runtime.trap(B.AMOUNT_MSG);
     requireGov(caller);
     switch (listPlain(a)) { case (?e) Runtime.trap(e); case null {} };
     if (a.delist) {
@@ -2040,8 +2056,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       " Anyone may upload the pieces, in any order; the exchange keeps a piece only if its SHA-256 is listed here, and puts the module in use only if the joined pieces match the module's SHA-256. Launches already being built keep the module they started with." #
       (switch (launchWasmHash) { case (?h) " Now in use: " # hex(h) # "."; case null " No module is in use now." }))
   };
-  public shared func validate_dao_launch_wasm(a : WasmArg) : async Validation { val(wasmPlain(a)) };
+  public shared func validate_dao_launch_wasm(a : WasmArg) : async Validation { if (not B.amount(a.size)) return #Err(B.AMOUNT_MSG); val(wasmPlain(a)) };
   public shared ({ caller }) func dao_launch_wasm(a : WasmArg) : async () {
+    if (not B.amount(a.size)) Runtime.trap(B.AMOUNT_MSG);
     requireGov(caller);
     switch (wasmPlain(a)) { case (#err e) Runtime.trap(e); case (#ok _) {} };
     wasmApproved := ?{ sha256 = a.sha256; size = a.size };
@@ -2126,8 +2143,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     #ok("Pay " # Nat.toText(a.amount) # " units of " # t.symbol # " (ledger " # Principal.toText(a.token) # "), less the ledger fee of " # Nat.toText(t.fee) # ", from the DAO's exchange fees to " #
       Principal.toText(a.to.owner) # (switch (a.to.subaccount) { case (?s) " subaccount " # hex(s); case null "" }) # "; the DAO holds " # Nat.toText(have))
   };
-  public shared func validate_dao_pay(a : PayArg) : async Validation { val(payPlain(a)) };
+  public shared func validate_dao_pay(a : PayArg) : async Validation { if (not B.amount(a.amount)) return #Err(B.AMOUNT_MSG); val(payPlain(a)) };
   public shared ({ caller }) func dao_pay(a : PayArg) : async () {
+    if (not B.amount(a.amount)) Runtime.trap(B.AMOUNT_MSG);
     requireGov(caller);
     switch (payPlain(a)) { case (#err e) Runtime.trap(e); case (#ok _) {} };
     collectPoolDao(a.token);
@@ -2237,6 +2255,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Remove liquidity (all of it when `liquidity` is null) and collect everything owed.
   public shared ({ caller }) func removeLiquidity(position : Nat, liquidity : ?Nat, to : ?Account) : async { #ok : Receipt; #err : Text } {
+    if (not B.id(position)) return #err(B.ID_MSG);
+    if (not B.optAmount(liquidity)) return #err(B.AMOUNT_MSG);
     if (not acctOk(to)) return #err(SUB_MSG);
     let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
     if (pr.owner != caller) return #err("not your position");
@@ -2268,6 +2288,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Collect the fees a position has earned, leaving its liquidity in place.
   public shared ({ caller }) func collectFees(position : Nat, to : ?Account) : async { #ok : Receipt; #err : Text } {
+    if (not B.id(position)) return #err(B.ID_MSG);
     if (not acctOk(to)) return #err(SUB_MSG);
     let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
     if (pr.owner != caller) return #err("not your position");
@@ -2295,6 +2316,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Take a claim (a payout that was not delivered) to any account. Only claims proven undelivered
   /// can be redirected; an attempt whose outcome is still unknown is first resolved.
   public shared ({ caller }) func takeClaim(leg : Nat, to : ?Account) : async { #ok : LegView; #err : Text } {
+    if (not B.id(leg)) return #err(B.ID_MSG);
     if (not acctOk(to)) return #err(SUB_MSG);
     let ?g = Map.get(legs, Nat.compare, leg) else return #err("no claim");
     if (g.owner != caller) return #err("not your claim");
@@ -2408,6 +2430,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   public type PullView = { id : Nat; token : Principal; from : Account; amount : Nat; state : Text };
   public query func getPulls(row : Nat) : async [PullView] {
+    if (not B.id(row)) return [];
     let ?r = Map.get(rows, Nat.compare, row) else return [];
     Array.map<Nat, PullView>(r.pulls, func(id) {
       let p = pullOf(id);
@@ -2417,7 +2440,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
   public query func rowCount() : async Nat { nextId };
 
-  public query func getRow(id : Nat) : async ?Receipt { switch (Map.get(rows, Nat.compare, id)) { case (?r) ?receipt(r); case null null } };
+  public query func getRow(id : Nat) : async ?Receipt { if (not B.id(id)) return null; switch (Map.get(rows, Nat.compare, id)) { case (?r) ?receipt(r); case null null } };
 
   public query func myClaims(owner : Principal) : async [LegView] {
     let ?ids = Map.get(legsByOwner, Principal.compare, owner) else return [];
@@ -2436,9 +2459,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       reserve0 = p.reserve0; reserve1 = p.reserve1; dao0 = p.dao0; dao1 = p.dao1; fg0 = p.fg0; fg1 = p.fg1;
       ticks = Map.size(p.ticks); positions = Map.size(p.positions) }
   };
-  public query func getPool(id : Nat) : async ?PoolView { switch (Map.get(pools, Nat.compare, id)) { case (?x) ?poolView(x); case null null } };
+  public query func getPool(id : Nat) : async ?PoolView { if (not B.id(id)) return null; switch (Map.get(pools, Nat.compare, id)) { case (?x) ?poolView(x); case null null } };
   public query func listPools() : async [PoolView] { Iter.toArray(Iter.map<PoolRec, PoolView>(Map.values(pools), poolView)) };
   public query func poolFor(tokenA : Principal, tokenB : Principal, fee : Nat) : async ?Nat {
+    if (not B.amount(fee)) return null;
     let (x, y) = if (Principal.compare(tokenA, tokenB) == #less) (tokenA, tokenB) else (tokenB, tokenA);
     Map.get(pairs, Text.compare, pairKey(x, y, fee))
   };
@@ -2446,6 +2470,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// owed: credited to the position; earned: what a collection could take now (owed plus fees since its last update)
   public type PositionView = { id : Nat; owner : Principal; pool : Nat; lower : Int; upper : Int; liquidity : Nat; owed0 : Nat; owed1 : Nat; earned0 : Nat; earned1 : Nat; locked : Bool };
   public query func getPosition(id : Nat) : async ?PositionView {
+    if (not B.id(id)) return null;
     let ?pr = Map.get(positions, Nat.compare, id) else return null;
     let ?rec = Map.get(pools, Nat.compare, pr.pool) else return null;
     let ?q = Map.get(rec.pool.positions, Nat.compare, id) else return null;
@@ -2455,6 +2480,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   public type Quote = { out : Nat; hops : [{ pool : Nat; amountIn : Nat; amountOut : Nat; sqrtPriceAfter : Nat; ticksCrossed : Nat; capped : Bool }]; unfilled : [(Principal, Nat)] };
   public query func quote(tokenIn : Principal, amountIn : Nat, route : [Nat], sqrtPriceLimitX96 : ?Nat) : async { #ok : Quote; #err : Text } {
+    switch (B.first([(B.amount(amountIn), B.AMOUNT_MSG), (B.ids(route), B.ID_MSG), (B.optSqrtPrice(sqrtPriceLimitX96), B.PRICE_MSG)])) { case (?e) return #err(e); case null {} };
     switch (planRoute(tokenIn, amountIn, route, sqrtPriceLimitX96)) {
       case (#err e) #err e;
       case (#ok((hops, out, left))) {
@@ -2509,6 +2535,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   /// Initialized ticks of a pool with their net liquidity (the second implementations replay swaps from these).
   public query func poolTicks(pid : Nat) : async [(Int, Int)] {
+    if (not B.id(pid)) return [];
     let ?x = Map.get(pools, Nat.compare, pid) else return [];
     Iter.toArray(Iter.map<(Int, P.TickInfo), (Int, Int)>(Map.entries(x.pool.ticks), func((t, i)) { (t, i.net) }))
   };
