@@ -1990,63 +1990,92 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     t.breaker := a.on; t.breakerReason := if (a.on) a.reason else "";
   };
 
-  // the launch ledger module: the DAO approves a hash and a size; anyone uploads the bytes
+  // the launch ledger module: the DAO approves its hash, its size and the hash of each piece; anyone uploads the
+  // pieces, in any order, and a piece is kept only when its own hash is on the approved list
 
-  public type WasmArg = { sha256 : Blob; size : Nat };
+  public type WasmArg = { sha256 : Blob; size : Nat; pieces : [Blob] };
+  type WasmHead = { sha256 : Blob; size : Nat }; // the persistent part of an approval, as earlier builds stored it
   let WASM_MAX = 3_000_000;
-  let PIECE_MAX = 1_000_000;
-  var wasmApproved : ?WasmArg = null;
-  let wasmPieces = List.empty<Blob>();
-  var wasmReceived : Nat = 0;
+  let PIECE_MAX = 1_000_000; // the module is cut every PIECE_MAX bytes: ceil(size / PIECE_MAX) pieces
+  var wasmApproved : ?WasmHead = null;
+  var wasmPieceHashes : [Blob] = []; // the approved pieces' SHA-256, in order; empty for an approval made before pieces
+  let wasmPieces = List.empty<Blob>(); // at each listed place: that piece once held, else an empty blob
+  var wasmReceived : Nat = 0; // bytes held
   var wasmReady : ?(Blob, Blob) = null; // complete and checked, waiting until no launch is being built
+
+  /// The approval in force: none when nothing is approved, or when it was made before pieces were listed.
+  func approvedNow() : ?WasmArg {
+    switch (wasmApproved) {
+      case (?h) { if (wasmPieceHashes.size() == 0) null else ?{ sha256 = h.sha256; size = h.size; pieces = wasmPieceHashes } };
+      case null null;
+    }
+  };
 
   func wasmPlain(a : WasmArg) : { #ok : Text; #err : Text } {
     if (a.sha256.size() != 32) return #err("sha256: 32 bytes");
     if (a.size < 1_000 or a.size > WASM_MAX) return #err("size: 1000 to 3000000 bytes");
+    let want = (a.size + 999_999) / PIECE_MAX; // ceil(size / PIECE_MAX)
+    if (a.pieces.size() != want) return #err("pieces: a module of " # Nat.toText(a.size) # " bytes is cut every 1000000 bytes into " # Nat.toText(want) # " pieces, and " # Nat.toText(a.pieces.size()) # " are listed");
+    for (h in a.pieces.values()) { if (h.size() != 32) return #err("pieces: each is a 32-byte SHA-256") };
     if (?a.sha256 == launchWasmHash) return #err("this module is already the launch ledger");
+    var list = "";
+    var i = 0;
+    for (h in a.pieces.values()) { i += 1; list #= " Piece " # Nat.toText(i) # ": " # hex(h) # "." };
     #ok("Approve the launch ledger module with SHA-256 " # hex(a.sha256) # " and " # Nat.toText(a.size) #
-      " bytes. Anyone may upload it; the exchange keeps it only if the bytes match. Launches already being built keep the module they started with." #
+      " bytes, cut every 1000000 bytes into " # Nat.toText(want) # " pieces." # list #
+      " Anyone may upload the pieces, in any order; the exchange keeps a piece only if its SHA-256 is listed here, and puts the module in use only if the joined pieces match the module's SHA-256. Launches already being built keep the module they started with." #
       (switch (launchWasmHash) { case (?h) " Now in use: " # hex(h) # "."; case null " No module is in use now." }))
   };
   public shared func validate_dao_launch_wasm(a : WasmArg) : async Validation { val(wasmPlain(a)) };
   public shared ({ caller }) func dao_launch_wasm(a : WasmArg) : async () {
     requireGov(caller);
     switch (wasmPlain(a)) { case (#err e) Runtime.trap(e); case (#ok _) {} };
-    wasmApproved := ?a;
+    wasmApproved := ?{ sha256 = a.sha256; size = a.size };
+    wasmPieceHashes := a.pieces;
     List.clear(wasmPieces);
+    for (_ in a.pieces.values()) List.add(wasmPieces, "" : Blob);
     wasmReceived := 0;
     wasmReady := null;
   };
 
-  /// Anyone: the next piece of the approved module, at the byte offset it starts at.
-  public shared func uploadLaunchWasm(offset : Nat, bytes : Blob) : async { #ok : Text; #err : Text } {
-    let ?a = wasmApproved else return #err("no module is approved");
+  /// Anyone: one piece of the approved module, in any order. Kept only when its SHA-256 is on the approved list.
+  public shared func uploadLaunchWasm(bytes : Blob) : async { #ok : Text; #err : Text } {
+    let ?a = approvedNow() else return #err("no module is approved");
     if (wasmReady != null) return #err("the upload is complete");
-    if (offset != wasmReceived) return #err("the next piece starts at byte " # Nat.toText(wasmReceived));
     if (bytes.size() == 0 or bytes.size() > PIECE_MAX) return #err("a piece is 1 to 1000000 bytes");
-    if (wasmReceived + bytes.size() > a.size) return #err("more bytes than the approved size");
-    List.add(wasmPieces, bytes);
-    wasmReceived += bytes.size();
-    if (wasmReceived < a.size) return #ok("received " # Nat.toText(wasmReceived) # " of " # Nat.toText(a.size));
+    let h = Sha256.fromBlob(#sha256, bytes);
+    var listed = false;
+    var added = false;
+    var i = 0;
+    for (p in a.pieces.values()) {
+      if (p == h) {
+        listed := true;
+        if (List.at(wasmPieces, i).size() == 0) { List.put(wasmPieces, i, bytes); wasmReceived += bytes.size(); added := true };
+      };
+      i += 1;
+    };
+    if (not listed) return #err("this piece is not in the approved module (its SHA-256 is " # hex(h) # ")");
+    var held = 0;
+    for (b in List.values(wasmPieces)) { if (b.size() > 0) held += 1 };
+    if (held < a.pieces.size()) {
+      return #ok((if (added) "kept" else "already held") # ": " # Nat.toText(held) # " of " # Nat.toText(a.pieces.size()) # " pieces held");
+    };
     let all = Blob.fromArray(Array.flatten<Nat8>(Array.map<Blob, [Nat8]>(List.toArray(wasmPieces), Blob.toArray)));
-    if (Sha256.fromBlob(#sha256, all) != a.sha256) {
+    if (all.size() != a.size or Sha256.fromBlob(#sha256, all) != a.sha256) {
+      // every piece matched its listed hash, so the list itself does not make the module: only a new approval helps
       List.clear(wasmPieces);
       wasmReceived := 0;
-      return #err("the bytes do not match the approved hash; the upload starts again");
+      wasmApproved := null;
+      wasmPieceHashes := [];
+      return #err("the listed pieces do not make the approved module (size or SHA-256 differs); the DAO must approve a corrected list");
     };
     List.clear(wasmPieces);
+    wasmReceived := 0;
     wasmReady := ?(all, a.sha256);
     wasmApproved := null;
+    wasmPieceHashes := [];
     ignore switchWasm();
     #ok("complete and matching")
-  };
-
-  /// Anyone: drops an incomplete upload so it can start again.
-  public shared func resetLaunchWasmUpload() : async { #ok; #err : Text } {
-    if (wasmApproved == null) return #err("no upload in progress");
-    List.clear(wasmPieces);
-    wasmReceived := 0;
-    #ok
   };
 
   func building() : Bool {
@@ -2065,8 +2094,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     true
   };
 
-  public query func launchWasmUpload() : async { approved : ?WasmArg; received : Nat; ready : Bool; inUse : ?Blob } {
-    { approved = wasmApproved; received = wasmReceived; ready = wasmReady != null; inUse = launchWasmHash }
+  /// The upload's state: the approval in force, bytes held, which listed pieces are held, and the module in use.
+  public query func launchWasmUpload() : async { approved : ?WasmArg; received : Nat; held : [Bool]; ready : Bool; inUse : ?Blob } {
+    let a = approvedNow();
+    let held = switch (a) { case (?_) Array.map<Blob, Bool>(List.toArray(wasmPieces), func(b) { b.size() > 0 }); case null [] };
+    { approved = a; received = if (a == null) 0 else wasmReceived; held; ready = wasmReady != null; inUse = launchWasmHash }
   };
 
   // paying from the DAO book
@@ -2535,8 +2567,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     #dao_breaker : () -> BreakerArg;
     #validate_dao_launch_wasm : () -> WasmArg;
     #dao_launch_wasm : () -> WasmArg;
-    #uploadLaunchWasm : () -> (Nat, Blob);
-    #resetLaunchWasmUpload : () -> ();
+    #uploadLaunchWasm : () -> Blob;
     #launchWasmUpload : () -> ();
     #validate_dao_pay : () -> PayArg;
     #dao_pay : () -> PayArg;

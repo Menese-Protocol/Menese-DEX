@@ -100,6 +100,22 @@ module {
     lo
   };
 
+  /// What one order alone gets in the instant lane on pool state p, for `input` of its input token
+  /// (planSwapFee with the pool's fee, per step, as the instant lane plans it). Null when the instant lane
+  /// could not fill all of it: then there is no instant quote to compare with.
+  public func instantOut(p : P.Pool, zeroForOne : Bool, input : Nat, tickCap : Nat) : ?Nat {
+    if (input == 0) return null;
+    switch (P.planSwapFee(p, zeroForOne, input, extreme(zeroForOne), tickCap, p.fee)) {
+      case (#ok pl) {
+        if (pl.capped or P.planIn(pl) != input) return null;
+        let resIn = if (zeroForOne) p.reserve0 else p.reserve1;
+        let resOut = if (zeroForOne) p.reserve1 else p.reserve0;
+        if (resIn + input >= P.RESERVE_CAP or P.planOut(pl) > resOut) null else ?P.planOut(pl)
+      };
+      case (#err _) null;
+    }
+  };
+
   /// Clears a round. `orders` must be in increasing id order and non-empty.
   public func solve(p : P.Pool, orders : [Order], tickCap : Nat) : Result {
     let fees = Array.map<Order, Nat>(orders, func(o) { Nat.min(feeOf(o.gross, p.fee), o.gross) });
@@ -179,7 +195,9 @@ module {
     let fills = Array.tabulate<Fill>(orders.size(), func(j) {
       let o = orders[j];
       let a = o.zeroForOne == zeroIn;
-      let got = if (a) { if (rDen == 0) 0 else (used[j] * rNum) / rDen } else { if (rNum == 0) 0 else (used[j] * rDen) / rNum };
+      let even = if (a) { if (rDen == 0) 0 else (used[j] * rNum) / rDen } else { if (rNum == 0) 0 else (used[j] * rDen) / rNum };
+      // never more than the same order alone would get at once (the cut stays in the pool, in the dust)
+      let got = switch (instantOut(p, o.zeroForOne, used[j] + kept[j], tickCap)) { case (?q) Nat.min(even, q); case null even };
       if (a) paidB += got else paidA += got;
       { id = o.id; sideA = a; fee = kept[j]; refund = o.gross - kept[j] - used[j] : Nat; used = used[j]; out = got }
     });
