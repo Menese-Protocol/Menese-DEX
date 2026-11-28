@@ -130,6 +130,7 @@ module {
     feeSplitter : ??Principal;
     forwardSec : ?Nat;
     forwardMinFees : ?Nat;
+    retentionSec : ?Nat; // held outside Settings (Exchange.mo, journal retention); a trading setting
   };
 
   public func merge(s : Settings, c : Change) : Settings = {
@@ -164,9 +165,9 @@ module {
       forwardMinFees = switch (c.forwardMinFees) { case (?v) v; case null s.forwardMinFees };
   };
 
-  public func isEmpty(c : Change) : Bool { c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null };
+  public func isEmpty(c : Change) : Bool { c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null };
   public func hasMoney(c : Change) : Bool { c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.feeSplitter != null };
-  public func hasTrading(c : Change) : Bool { c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null };
+  public func hasTrading(c : Change) : Bool { c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null };
 
   func natsText(a : [Nat]) : Text { Text.join(Iter.map<Nat, Text>(a.values(), Nat.toText), ", ") };
   func prinsText(a : [Principal]) : Text { if (a.size() == 0) "none" else Text.join(Iter.map<Principal, Text>(a.values(), Principal.toText), ", ") };
@@ -206,6 +207,10 @@ module {
     switch (c.forwardMinFees) { case (?v) List.add(parts, "forwardMinFees " # Nat.toText(s.forwardMinFees) # " -> " # Nat.toText(v)); case null {} };
     Text.join(List.values(parts), "; ")
   };
+
+  /// Journal retention: finished rows older than this are compacted. Default 7 days, bounds 1 to 90 days.
+  public let RETENTION_DEFAULT : Nat = 604_800;
+  public func retentionCheck(v : Nat) : ?Text { if (v < 86_400 or v > 7_776_000) ?"retentionSec 1 day..90 days" else null };
 
   public func hasTier(s : Settings, fee : Nat) : Bool { Array.find<Nat>(s.feeTiers, func(f) { f == fee }) != null };
 };

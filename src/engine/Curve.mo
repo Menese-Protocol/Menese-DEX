@@ -104,18 +104,41 @@ module {
 
   public func applySell(c : Curve, n : Nat, s : Sell) { c.q -= s.gross; c.t += n; c.sold -= n };
 
-  public type Opening = { fills : [(Nat, Nat, Nat)]; net : Nat; tokens : Nat; delivered : Nat };
+  /// fills: (id, tokens, fee). The round's rate is `rateQuote` quote per `rateTokens` tokens. `pricedOut` is X minus
+  /// the tokens delivered: moved off the curve, held for the graduation pool.
+  public type Opening = { fills : [(Nat, Nat, Nat)]; net : Nat; tokens : Nat; delivered : Nat; pricedOut : Nat; rateQuote : Nat; rateTokens : Nat };
 
-  /// Opening round: every buy (id, gross) at one rate. Each gets floor(net_i * X / B) tokens, X the tokens
-  /// the total B buys (capped at S); units left by flooring stay on the curve.
+  /// The opening round's rate for a round total b (after fees): (X, rateQuote, rateTokens). X is the tokens b buys
+  /// (capped at S). The rate is the curve's price after the round, q1 / t1 with q1 = q + b and t1 = t - X, unless
+  /// the average b / X is higher: then the average. Each buyer gets floor(net * rateTokens / rateQuote), so the
+  /// round delivers at most X tokens, and none at a price below the curve's price after the round.
+  public func openingRate(c : Curve, b : Nat) : (Nat, Nat, Nat) {
+    let x = Nat.min(tokensFor(c, b), c.s - c.sold : Nat);
+    let q1 = c.q + b;
+    let t1 = c.t - x : Nat;
+    if (b * t1 <= x * q1) (x, q1, t1) else (x, b, x)
+  };
+
+  /// Opening round: every buy (id, gross) at one rate (openingRate).
   public func planOpening(c : Curve, buys : [(Nat, Nat)]) : Opening {
     var b = 0;
     let nets = Array.map<(Nat, Nat), (Nat, Nat, Nat)>(buys, func((id, g)) { let f = Nat.min(fee(c, g), g); b += g - f; (id, g - f, f) });
-    let x = Nat.min(tokensFor(c, b), c.s - c.sold : Nat);
+    let (x, rq, rt) = openingRate(c, b);
     var d = 0;
-    let fills = Array.map<(Nat, Nat, Nat), (Nat, Nat, Nat)>(nets, func((id, n, f)) { let got = if (b == 0) 0 else (n * x) / b; d += got; (id, got, f) });
-    { fills; net = b; tokens = x; delivered = d }
+    let fills = Array.map<(Nat, Nat, Nat), (Nat, Nat, Nat)>(nets, func((id, n, f)) { let got = if (rq == 0) 0 else (n * rt) / rq; d += got; (id, got, f) });
+    { fills; net = b; tokens = x; delivered = d; pricedOut = x - d : Nat; rateQuote = rq; rateTokens = rt }
   };
 
-  public func applyOpening(c : Curve, o : Opening) { c.q += o.net; c.t -= o.delivered; c.sold += o.delivered };
+  /// What a buy of `gross` gets in the opening round when the round already holds `roundNet` and no other buy
+  /// joins: (tokens, fee). Each further buy raises the round's rate, so this is the most the buy can get.
+  public func openingQuote(c : Curve, roundNet : Nat, gross : Nat) : (Nat, Nat) {
+    let f = Nat.min(fee(c, gross), gross);
+    let n = gross - f : Nat;
+    let (_, rq, rt) = openingRate(c, roundNet + n);
+    (if (rq == 0) 0 else (n * rt) / rq, f)
+  };
+
+  /// The curve moves as one buy of the round's total: q += B, t -= X, sold += X. The tokens X counts beyond
+  /// those delivered stay out of the curve (Opening.pricedOut).
+  public func applyOpening(c : Curve, o : Opening) { c.q += o.net; c.t -= o.tokens; c.sold += o.tokens };
 };

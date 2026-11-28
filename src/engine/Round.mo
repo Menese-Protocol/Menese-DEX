@@ -116,6 +116,27 @@ module {
     }
   };
 
+
+  func isqrt(n : Nat) : Nat {
+    if (n < 2) return n;
+    var x = n;
+    var y = (x + 1) / 2;
+    while (y < x) { x := y; y := (x + n / x) / 2 };
+    x
+  };
+
+  /// Design A: the band. Price may move by at most 3 x the fee level in one round (fee 3000 pips: 90 bps).
+  public func bandBps(feePips : Nat) : Nat { 3 * feePips / 100 };
+
+  /// Input of side A that takes the pool to the band's edge (fee 0), or all of `na` when it stops first.
+  func bandInput(p : P.Pool, zeroIn : Bool, na : Nat, tickCap : Nat) : Nat {
+    if (na == 0) return 0;
+    let s2 = p.sqrtPriceX96 * p.sqrtPriceX96;
+    let b = bandBps(p.fee);
+    let lim = if (zeroIn) isqrt(s2 * (10_000 - b) / 10_000) + 1 else isqrt(s2 * (10_000 + b) / 10_000);
+    switch (P.planSwapFee(p, zeroIn, na, lim, tickCap, 0)) { case (#ok pl) P.planIn(pl); case (#err _) 0 }
+  };
+
   /// Clears a round. `orders` must be in increasing id order and non-empty.
   public func solve(p : P.Pool, orders : [Order], tickCap : Nat) : Result {
     let fees = Array.map<Order, Nat>(orders, func(o) { Nat.min(feeOf(o.gross, p.fee), o.gross) });
@@ -139,7 +160,7 @@ module {
     // one walk of the pool; every quote below reads it
     let lad = P.ladder(p, zeroIn, tickCap, na);
     // can the pool take what side A needs to put in?
-    let xmax = maxInput(p, lad, zeroIn, na, feeIn);
+    let xmax = Nat.min(maxInput(p, lad, zeroIn, na, feeIn), bandInput(p, zeroIn, na, tickCap));
     var naUse = na;
     var scaled = false;
     let x0 = root(p, lad, zeroIn, na, nb, Nat.min(na, xmax), feeIn);

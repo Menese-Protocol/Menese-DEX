@@ -1,7 +1,7 @@
 /// U256.mo: fixed-width integer semantics used by Uniswap v3-core, on Motoko's exact Nat.
 ///
-/// v3-core runs on 256-bit EVM words. Where its code relies on checked arithmetic (revert) we
-/// return null; where it relies on unchecked wrap-around we reduce modulo 2^bits explicitly.
+/// v3-core runs on 256-bit EVM words. Where its code relies on checked arithmetic (revert) these
+/// functions return null; where it relies on unchecked wrap-around they reduce modulo 2^bits explicitly.
 /// Every function here is compared byte for byte with v3-core (oracle/, gate 2).
 
 import Int "mo:core/Int";

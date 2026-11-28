@@ -40,6 +40,7 @@ module {
     icrc1_transfer : shared TransferArgs -> async { #Ok : Nat; #Err : TransferError };
     icrc2_transfer_from : shared TransferFromArgs -> async { #Ok : Nat; #Err : TransferFromError };
     icrc1_balance_of : shared query Account -> async Nat;
+    icrc2_allowance : shared query { account : Account; spender : Account } -> async { allowance : Nat; expires_at : ?Nat64 };
     icrc1_fee : shared query () -> async Nat;
     icrc1_decimals : shared query () -> async Nat8;
     icrc1_symbol : shared query () -> async Text;
@@ -83,7 +84,7 @@ module {
 
   public type Expect = { from : Account; to : Account; amount : Nat; memo : Blob; viaAllowance : Bool };
 
-  /// True when the ICRC-3 block is exactly the transfer we asked for.
+  /// True when the ICRC-3 block is exactly the requested transfer.
   public func blockMatches(b : Value, e : Expect) : Bool {
     let #Map(top) = b else return false;
     let ?#Map(tx) = field(top, "tx") else return false;
