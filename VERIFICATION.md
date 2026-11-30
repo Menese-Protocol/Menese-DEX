@@ -1,0 +1,114 @@
+# Verification
+
+How anyone can reproduce the build hash and run the checks, and the results on this commit.
+
+## 1. Reproduce the build
+
+1. Build the compiler named in `BUILD.md` with `compiler/rebuild-moc.sh`, which checks its SHA-256.
+2. Install the mops packages `core` 2.5.0 and `sha2` 0.1.9 (`mops install`, or place them under
+   `~/.cache/mops/packages/core@2.5.0` and `sha2@0.1.9`).
+3. From a fresh clone:
+
+```sh
+MOC=<compiler> ./build.sh src/Exchange.mo .build/exchange.wasm
+sha256sum .build/exchange.wasm
+```
+
+The SHA-256 must be the one in `BUILD.md`. Building twice gives the same bytes.
+
+## 2. Run the checks
+
+```sh
+./test/build_modules.sh                                            # every module the tests install
+python3 test/py/gate2.py all .runs/gate2                           # gate 2: the maths against v3-core
+tools/fv-venv/bin/python proofs/smt/run.py                         # SMT proofs
+python3 test/py/tracecheck_selftest.py .runs/tv0                   # trace validation, self-test
+(cd proofs/tla && java -cp ../../tools/tla/tla2tools.jar tlc2.TLC -config configs/safety.cfg Journal.tla)
+./test/run_gates.sh .build/exchange.wasm local 04:regress 05:gate5 B2:gov_doors
+```
+
+`docs/TESTS.md` gives every suite's pass line and the broken build each must fail on. Each suite prints a `RESULT`
+line; `test/run_gates.sh` keeps its output under `.runs/`.
+
+The tools, at the versions the results below were produced with:
+
+| Tool | Version | Where the tests look for it |
+|---|---|---|
+| Motoko compiler (release) | SHA-256 `6a2802400ccb121311c1dc7d34d066f1936cddfbb048a7d8a75789b9563212d3` | `$MOC` for `build.sh` |
+| mops packages | `core` 2.5.0, `sha2` 0.1.9 | `~/.cache/mops/packages` or `$MOPS_PACKAGES` |
+| PocketIC | pocket-ic-server 16.0.0 | `pocket-ic-server` on `PATH`, or `POCKET_IC_BIN` |
+| Foundry | forge Version: 1.10.0 | `oracle/foundry/bin/forge` |
+| solc | Version: 0.7.6+commit.7338295f.Linux.g++ | `oracle/foundry/bin/solc-0.7.6` |
+| Uniswap v3-core | the commit in `oracle/V3_CORE_COMMIT`, unmodified | `oracle/v3-core/` |
+| Z3 (`z3-solver`) | 4.13.0 | the Python that runs `proofs/smt/run.py` (`tools/fv-venv/` in the commands) |
+| TLC (`tla2tools.jar`) | 2.19, SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88` | `tools/tla/tla2tools.jar` |
+| ICRC-ME ledger module | SHA-256 `069fd55099aad8c7c65057df4352f69584b391069d42122247ea201cffbc524e` | `.build/icrc_me.wasm` |
+| Java | openjdk version "21.0.10" 2026-01-20 | `PATH` |
+| Python | Python 3.12.13, with `ic-py` and `requests` | `PATH` |
+
+## 3. Results on this commit
+
+### From a fresh clone of this repository
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `build.sh src/Exchange.mo`, twice, with each compiler of `BUILD.md` | pass: the release build gives `b69f5ade3f852474d204a3aace4bc015de98652f3dcd65c5e9543adbf3692dc7`, twice, the same as the development record's `src/` at the source commit; each other compiler also gives the record's module |
+| History | every commit whose `src/` comes from the development record, built against the record's `src/` at that commit | pass: 13 of 13 commits give the same module (or, before the canister exists, the same files) |
+| Authors | `git log --format='%an <%ae>' \| sort -u` | 2 identities: the author of commits 1 to 3 (`PROVENANCE.md`) and `Menese DeFi Team <dev@menese.io>` |
+| Scrub | `tools/gates/scrub_grep.py`, every commit's files and every message | 0 failing hits; 130 allowed (the lineage authorship, the DAO package and the text that explains it, and one word of the Apache-2.0 text in `compiler/LICENSE`, upstream Motoko 1.4.1) |
+| Rerun | the pipeline twice from the same source | pass: two runs, identical commit ids and trees (27 commits) |
+| Gate 4, proof 1: regression tests R1 to R10 | `test/py/regress.py` | pass, exit 0: RESULT 14 of 14  (38s) |
+| Gate 5: tick cap, routing, smallest position | `test/py/gate5.py` | pass, exit 0: RESULT 4 of 4  (118s) |
+| B1: a cancel rebuilds the round's marks | `test/py/cancel_marks.py` | pass, exit 0: RESULT PASS: cancel marks, 4 cases; failing 0  (16s) |
+| B2: governance only through the dao_* doors | `test/py/gov_doors.py` | pass, exit 0: RESULT PASS: governance doors, 95 methods, 7 doors; proof 1 0 findings, proof 2 0  (4s) |
+| B5: returned money goes to the account it was pulled from | `test/py/refund_from.py` | pass, exit 0: RESULT PASS: refunds to the pull account, 6 cases; failing 0  (18s) |
+| Gate 2: the maths against v3-core | `test/py/gate2.py all` | pass, exit 0: GATE 2 PASS |
+| SMT proofs M1 to M9 and the vector ties | `proofs/smt/run.py` | pass, exit 1: every statement gives the status `docs/TESTS.md` states; run.py exits 1 because the one-formula statements of M2 (width monotonicity, rounded up) and M4 (exact input) stay "unknown" within 600 s, as stated there; m4_lemmas.py proves them as a lemma chain |
+| TV-0: trace validation self-test | `test/py/tracecheck_selftest.py` | pass, exit 0: TV-0 PASS |
+| TLA+ `no-ic1.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant Safety is violated. / Error: The behavior up to this point is: / 77189 states generated, 32401 distinct states found, 20615 states left on queue. |
+| TLA+ `nodedup-late.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant NoDouble is violated. / Error: The behavior up to this point is: / 272253 states generated, 96200 distinct states found, 53279 states left on queue. |
+| TLA+ `plant-noproof-leg-41.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant Safety is violated. / Error: The behavior up to this point is: / 3786 states generated, 2168 distinct states found, 1099 states left on queue. |
+| TLA+ `plant-noproof-leg-double-41.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant NoDouble is violated. / Error: The behavior up to this point is: / 21704 states generated, 10708 distinct states found, 4088 states left on queue. |
+| TLA+ `plant-noproof-leg-double.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 128760 states generated, 42411 distinct states found, 0 states left on queue. |
+| TLA+ `plant-noproof-leg.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 128760 states generated, 42411 distinct states found, 0 states left on queue. |
+| TLA+ `plant-noproof.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant Safety is violated. / Error: The behavior up to this point is: / 211589 states generated, 79331 distinct states found, 43780 states left on queue. |
+| TLA+ `plant-resend-nodedup.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant NoDouble is violated. / Error: The behavior up to this point is: / 10250 states generated, 5290 distinct states found, 3827 states left on queue. |
+| TLA+ `plant-unknown-resend-nodedup.cfg` | TLC 2.19, 4 threads | pass: expected violated, got violated; Error: Invariant NoDouble is violated. / Error: The behavior up to this point is: / 10915 states generated, 5500 distinct states found, 3982 states left on queue. |
+| TLA+ `safety-finally.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 64530541 states generated, 14331920 distinct states found, 0 states left on queue. |
+| TLA+ `safety-nodedup.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 64530541 states generated, 14331920 distinct states found, 0 states left on queue. |
+| TLA+ `safety.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 69833586 states generated, 16130934 distinct states found, 0 states left on queue. |
+
+### On the same module in the development record
+
+The development record ran these suites on the module with SHA-256 `b69f5ade3f852474d204a3aace4bc015de98652f3dcd65c5e9543adbf3692dc7`, the release build of this
+`src/`:
+
+| Suite | Line | Result |
+|---|---|---|
+| Gate 1 (`gate1.py`, `XC_POOLS_CHECK`) | all | pass: 40,000 operations, 54 pools, 4 launches graduated; proof 1 and proof 2 findings 0; the Pools-page checks 0 findings |
+| Gate 3 (`gate3.py`) | all | pass: 10,000 pairs and 10,000 splits, 90,345 operations compared with v3-core; proof 1 and proof 2 findings 0 |
+| Gate 5 (`gate5.py`) | all, with the large order read under carry | pass: 4 of 4; plants `round_no_band` red on (b), `r4_early_return` and `r4_late_return` red on (c) |
+| Gate 6 (`rounds.py`) | all, and the ride case | pass: 60 of 60; ride 60 of 60, the attacker's value at most 0 everywhere |
+| Gate 7 (`gate7.py`) | all | pass: 20 launches, 14 graduated, 0 findings |
+| Gate 9 (`upgrade.py`, `upgrade_launch.py`) | all stages | pass: 13 of 13; launch stages 6 of 6 |
+| Gate 10 (`exit10.py`) | all | pass: 7 exits in 7 situations, 0 findings on both proofs |
+| Gate G (`gate_g.py`) | proofs 1 and 2 | pass: 0 findings |
+| Governance doors (`gov_doors.py`) | B2-1, B2-2 | pass: 95 methods, 7 doors, 0 findings |
+| Journal retention (`retention.py`) | all | pass: 0 findings |
+| Cancel exits (`cancel_at_clear.py`) | C1 to C6 | pass; plant `cancel_never_at_once` red on C4, and the C5 plant red on C5 |
+| Cancels (`cancel_marks.py`) | B1, 4 cases | pass; plant `cancel_at_once` red |
+| 1c-7 (`rounds.py limit_partial`) | 1c-7 | pass: 5 of 5; plant `round_no_floor` red |
+| Isolated clears (`clears.py`) | 3 cases | pass |
+| Carry (`carry.py`) | multi, deadline, held, upgrade (CO-2 to CO-4) | pass: 5 of 5, 5 of 5, 3 of 3, 3 of 3; plant `carry_pay_per_round` red on multi and held |
+| Standing orders (`standing.py`) | SO-1 walk (SO-1, SO-2 (a), SO-3 (a), SO-6, SO-7 (iii)) | pass, books equal |
+| Standing orders | SO-3 (c), SO-4, SO-5, SO-7 (i) and (ii) | pass; plants `standing_window_zero` (SO-4) and `dca_fixed_time` (SO-5) red |
+| Standing orders | SO-8: proof 1, the walk upgraded, pending DCA draws | pass; plants `standing_transient_ring` and `draws_dropped_on_upgrade` red |
+| DCA slice times (`standing.py`) | drawn once; a returned slice keeps its turn | pass; plant `dca_fixed_time` red |
+| Lessons plants | ML-04, ML-08, ML-37, ML-37w, ML-40, ML-C3, ML-C4, ML-C6, ML-C8, ML-01 | each plant red on its line |
+| SMT (`proofs/smt/run.py`, z3 4.13.0) | M1 to M9 | every statement with its stated status; M9c2 proved |
+
+The development record ran the ledger gates (G1 to G4), F-1, F-2, the Part B lines, ML-01 and TV-1 on
+earlier builds of this work, before the last changes to rounds and DCA times; those results are not claimed for this
+module. The memory soak had no result on this module in the record.
+
+The suites of `docs/TESTS.md` not listed above were not run on this module: their results are not claimed here.

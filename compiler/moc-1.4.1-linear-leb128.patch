@@ -1,0 +1,368 @@
+From 55f06ec1940cdd8f22f8857c87a55c0bc73c5b75 Mon Sep 17 00:00:00 2001
+From: Menese DeFi Team <dev@menese.io>
+Date: Thu, 26 Nov 2026 20:00:00 +0000
+Subject: [PATCH] fix: decode and encode candid nat/int (S)LEB128 in time
+ linear in the number's length (1.4.1 backport)
+
+The runtime decoded a LEB128 `nat` (SLEB128 `int`) by shifting each 7-bit group to its place and adding it
+to the number read so far, and encoded one by dividing the whole number by 2^7 per group. Both are quadratic
+in the length. A 68,688-byte argument cost the callee about 3.1e10 instructions before the method body ran,
+and `canister_inspect_message` does not run for queries or inter-canister calls.
+
+- `leb128_decode_go` (both decoders): one scan of the continuation bits finds the length (with `read_byte`,
+  so input that ends inside the number still traps with the same message); ceil(7n / MP_DIGIT_BIT) digits
+  are allocated once; one pass packs the groups into digits, carrying the bits that straddle each digit
+  boundary; then clamp. SLEB128 subtracts 2^(7n) when bit 6 of the last byte is set, as before.
+- `leb128_emit_groups` (`bigint_leb128_encode_go`, `Stream::write_leb128`): the same bytes as before, each
+  digit read once.
+- The word64 fast paths are unchanged.
+- bindgen: also mp_init_size, mp_clamp and MP_DIGIT_BIT.
+- motoko-rts-tests: known-answer decoding of every length from 1 to 130 bytes against Horner's rule with
+  bigint arithmetic, and re-encoding.
+---
+ rts/Makefile                       |   3 +
+ rts/motoko-rts-tests/src/bigint.rs |  81 +++++++++++++++
+ rts/motoko-rts/src/bigint.rs       | 154 +++++++++++++++++++----------
+ rts/motoko-rts/src/stream.rs       |  14 +--
+ 4 files changed, 190 insertions(+), 62 deletions(-)
+
+diff --git a/rts/Makefile b/rts/Makefile
+index 6a8e8c4bb..3b574f647 100644
+--- a/rts/Makefile
++++ b/rts/Makefile
+@@ -154,6 +154,9 @@ TOMMATH_BIND_OPTIONS = \
+ 	    --allowlist-function mp_expt_u32 \
+ 	    --allowlist-function mp_2expt \
+ 	    --allowlist-function mp_incr \
++	    --allowlist-function mp_init_size \
++	    --allowlist-function mp_clamp \
++	    --allowlist-var MP_DIGIT_BIT \
+ 	    --blocklist-type __int32_t \
+ 	    --blocklist-type __int64_t \
+ 	    --blocklist-type __uint32_t \
+diff --git a/rts/motoko-rts-tests/src/bigint.rs b/rts/motoko-rts-tests/src/bigint.rs
+index 4180be6cd..75d24b8bc 100644
+--- a/rts/motoko-rts-tests/src/bigint.rs
++++ b/rts/motoko-rts-tests/src/bigint.rs
+@@ -66,6 +66,8 @@ pub unsafe fn test() {
+         test_bigint_sleb128(bigint_neg(plus_one));
+     }
+ 
++    test_leb128_known_answers();
++
+     set_bigint_heap(std::ptr::null_mut());
+     reset_test_memory();
+     drop(heap);
+@@ -98,3 +100,82 @@ unsafe fn test_bigint_sleb128(n: Value) {
+     assert!(bigint_eq(n, n2));
+     assert_eq!(buf_.ptr.offset_from(buf.as_ptr()), s as isize);
+ }
++
++// Decode known byte strings of every length from 1 to 130 (the 7-bit groups meet the 28- and 60-bit digit
++// boundaries in every phase), checking against values built with bigint multiplication and addition only, and
++// encode the result back.
++unsafe fn test_leb128_known_answers() {
++    let mut seed: u32 = 0x9e37_79b9;
++    for len in 1..=130usize {
++        for pattern in 0..3 {
++            let mut groups: Vec<u8> = (0..len)
++                .map(|_| {
++                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++                    match pattern {
++                        0 => (seed >> 25) as u8,
++                        1 => 0x7f,
++                        _ => 0,
++                    }
++                })
++                .collect();
++            if pattern == 2 {
++                groups[len - 1] = 1; // 2^(7 * (len - 1))
++            }
++            let bytes: Vec<u8> = groups
++                .iter()
++                .enumerate()
++                .map(|(i, g)| if i + 1 < len { g | 0x80 } else { *g })
++                .collect();
++
++            // Horner's rule from the top group
++            let mut unsigned = bigint_of_word64(0);
++            for g in groups.iter().rev() {
++                unsigned = bigint_add(
++                    bigint_mul(unsigned, bigint_of_word64(128)),
++                    bigint_of_word64(*g as u64),
++                );
++            }
++            check_leb128_decode(&bytes, false, unsigned);
++
++            let signed = if groups[len - 1] & 0x40 != 0 {
++                let two = bigint_of_word64(2);
++                bigint_sub(unsigned, bigint_pow(two, bigint_of_word64(7 * len as u64)))
++            } else {
++                unsigned
++            };
++            check_leb128_decode(&bytes, true, signed);
++        }
++    }
++}
++
++unsafe fn check_leb128_decode(bytes: &[u8], signed: bool, expected: Value) {
++    let mut data = bytes.to_vec();
++    data.extend_from_slice(&[0xab; 3]); // what follows the number is not read
++    let mut buf = Buf {
++        ptr: data.as_mut_ptr(),
++        end: data.as_mut_ptr().add(data.len()),
++    };
++    let n = if signed {
++        bigint_sleb128_decode(&mut buf as *mut _)
++    } else {
++        bigint_leb128_decode(&mut buf as *mut _)
++    };
++    assert!(bigint_eq(n, expected));
++    assert_eq!(buf.ptr.offset_from(data.as_ptr()), bytes.len() as isize);
++
++    // the encoding of `n` with this many bytes is unique, so if it is the shortest one, encoding gives it back
++    let size = if signed {
++        bigint_sleb128_size(n)
++    } else {
++        bigint_leb128_size(n)
++    };
++    if size == bytes.len() {
++        let mut out = vec![0u8; size];
++        if signed {
++            bigint_sleb128_encode(n, out.as_mut_ptr());
++        } else {
++            bigint_leb128_encode(n, out.as_mut_ptr());
++        }
++        assert_eq!(out, bytes);
++    }
++}
+diff --git a/rts/motoko-rts/src/bigint.rs b/rts/motoko-rts/src/bigint.rs
+index 3a0f513da..36c3eed60 100644
+--- a/rts/motoko-rts/src/bigint.rs
++++ b/rts/motoko-rts/src/bigint.rs
+@@ -504,23 +504,62 @@ pub unsafe extern "C" fn bigint_leb128_size(a: Value) -> usize {
+     }
+ }
+ 
++// Bits per libtommath digit (60 with MP_64BIT, 28 with MP_32BIT), and the mask of a digit's bits.
++const DIGIT_BITS: u32 = MP_DIGIT_BIT;
++const DIGIT_MASK: mp_digit = ((1 as mp_digit) << DIGIT_BITS) - 1;
++const _: () = assert!(DIGIT_BITS >= 7 && DIGIT_BITS < mp_digit::BITS);
++
++/// Emits the LEB128 bytes of `n >= 0`, lowest 7-bit group first, every byte but the last with its continuation
++/// bit set. Each digit is read once, so the cost is linear in the length of `n`.
++/// `add_bit` (SLEB128 of a non-negative number): if the top group has bit 6 set, a 0 group follows, so that the
++/// number does not read back as negative.
++pub(crate) unsafe fn leb128_emit_groups(n: *const mp_int, add_bit: bool, mut emit: impl FnMut(u8)) {
++    let used = (*n).used as usize;
++    let dp = (*n).dp;
++    let bits = mp_count_bits(n) as usize;
++    let mut groups = if bits == 0 { 1 } else { (bits + 6) / 7 };
++    // bit 6 of the top group is the number's top bit exactly when the bit count is a multiple of 7
++    if add_bit && bits != 0 && bits % 7 == 0 {
++        groups += 1;
++    }
++
++    let mut acc: u64 = 0; // bits of the current digit not yet emitted, `acc < 2^acc_bits`
++    let mut acc_bits: u32 = 0;
++    let mut k = 0; // next digit
++    for j in 0..groups {
++        let group: u64;
++        if acc_bits >= 7 {
++            group = acc & 0b0111_1111;
++            acc >>= 7;
++            acc_bits -= 7;
++        } else {
++            // the group takes its high bits from the next digit (beyond `used`: zero, for the extra group)
++            let d = if k < used { *dp.add(k) as u64 } else { 0 };
++            k += 1;
++            group = (acc | (d << acc_bits)) & 0b0111_1111;
++            let take = 7 - acc_bits;
++            acc = d >> take;
++            acc_bits = DIGIT_BITS - take;
++        }
++        let group = group as u8;
++        emit(if j + 1 == groups {
++            group
++        } else {
++            group | 0b1000_0000
++        });
++    }
++}
++
+ // `add_bit` argument is to make this work for both leb and sleb encoding
+ unsafe fn bigint_leb128_encode_go(tmp: *mut mp_int, mut buf: *mut u8, add_bit: bool) {
+     if mp_isneg(tmp) {
+         bigint_trap();
+     }
+ 
+-    loop {
+-        let byte = mp_get_u32(tmp) as u8;
+-        check(mp_div_2d(tmp, 7, tmp, core::ptr::null_mut()));
+-        if !mp_iszero(tmp) || (add_bit && byte & (1 << 6) != 0) {
+-            *buf = byte | (1 << 7);
+-            buf = buf.add(1);
+-        } else {
+-            *buf = byte;
+-            break;
+-        }
+-    }
++    leb128_emit_groups(tmp, add_bit, |byte| {
++        *buf = byte;
++        buf = buf.add(1);
++    });
+ }
+ 
+ #[no_mangle]
+@@ -595,27 +634,65 @@ pub unsafe extern "C" fn bigint_sleb128_stream_encode(stream: *mut Stream, n: Va
+     }
+ }
+ 
+-#[no_mangle]
+-pub unsafe extern "C" fn bigint_leb128_decode(buf: *mut Buf) -> Value {
+-    let mut i = tmp_bigint();
+-    let mut tmp = tmp_bigint();
++/// Decodes (S)LEB128 data of any length in time linear in its length: one pass finds the length from the
++/// continuation bits, the number is allocated once, and a second pass packs the 7-bit groups into libtommath
++/// digits, carrying the bits that straddle each digit boundary.
++/// `signed`: SLEB128; the number is negative when bit 6 of the last byte is set (two's complement).
++unsafe fn leb128_decode_go(buf: *mut Buf, signed: bool) -> Value {
++    let start = (*buf).ptr;
++    while read_byte(buf) & 0b1000_0000 != 0 {} // traps if the buffer ends inside the number
++    let len = (*buf).ptr as usize - start as usize;
+ 
+-    let mut shift = 0;
+-    loop {
+-        let byte = read_byte(buf);
+-        mp_set_u32(&mut tmp, (byte & 0b0111_1111) as u32);
+-        check(mp_mul_2d(&mut tmp, shift, &mut tmp));
+-        check(mp_add(&mut i, &tmp, &mut i));
+-        shift += 7;
+-
+-        if byte & 0b1000_0000 == 0 {
+-            break;
++    if len > i32::MAX as usize / 7 {
++        bigint_trap();
++    }
++    let bits = 7 * len;
++    let digits = (bits + DIGIT_BITS as usize - 1) / DIGIT_BITS as usize;
++
++    let mut i: mp_int = core::mem::zeroed();
++    check(mp_init_size(&mut i, digits as i32));
++    let dp = i.dp;
++    let mut acc: mp_digit = 0; // bits not yet stored, `acc < 2^acc_bits`
++    let mut acc_bits: u32 = 0;
++    let mut k = 0; // next digit
++    for j in 0..len {
++        let group = (*start.add(j) & 0b0111_1111) as mp_digit;
++        let room = DIGIT_BITS - acc_bits;
++        if room > 7 {
++            acc |= group << acc_bits;
++            acc_bits += 7;
++        } else {
++            // the digit is full: store it, keep the group's remaining bits (bits shifted out of the word
++            // above are exactly those)
++            *dp.add(k) = (acc | (group << acc_bits)) & DIGIT_MASK;
++            k += 1;
++            acc = group >> room;
++            acc_bits = 7 - room;
+         }
+     }
++    if acc_bits > 0 {
++        *dp.add(k) = acc;
++        k += 1;
++    }
++    debug_assert_eq!(k, digits);
++    i.used = k as i32;
++    mp_clamp(&mut i);
++
++    if signed && *start.add(len - 1) & 0b0100_0000 != 0 {
++        // Negative number, un-2-complement it
++        let mut big = tmp_bigint();
++        check(mp_2expt(&mut big, bits as i32));
++        check(mp_sub(&mut i, &big, &mut i));
++    }
+ 
+     persist_bigint(i)
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn bigint_leb128_decode(buf: *mut Buf) -> Value {
++    leb128_decode_go(buf, false)
++}
++
+ #[cfg(feature = "ic")]
+ const BITS_PER_CHUNK: usize = 7;
+ 
+@@ -670,32 +747,7 @@ pub unsafe extern "C" fn bigint_leb128_decode_word64(
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn bigint_sleb128_decode(buf: *mut Buf) -> Value {
+-    let mut i = tmp_bigint();
+-    let mut tmp = tmp_bigint();
+-
+-    let mut shift = 0;
+-    let mut last_sign_bit_set;
+-    loop {
+-        let byte = read_byte(buf);
+-        mp_set_u32(&mut tmp, (byte & 0b0111_1111) as u32);
+-        check(mp_mul_2d(&mut tmp, shift, &mut tmp));
+-        check(mp_add(&mut i, &tmp, &mut i));
+-        last_sign_bit_set = byte & 0b0100_0000 != 0;
+-        shift += 7;
+-
+-        if byte & 0b1000_0000 == 0 {
+-            break;
+-        }
+-    }
+-
+-    if last_sign_bit_set {
+-        // Negative number, un-2-complement it
+-        let mut big = tmp_bigint();
+-        check(mp_2expt(&mut big, shift));
+-        check(mp_sub(&mut i, &big, &mut i));
+-    }
+-
+-    persist_bigint(i)
++    leb128_decode_go(buf, true)
+ }
+ 
+ /// Decode bytes of SLEB128 data to a compact bignum `Value`.
+diff --git a/rts/motoko-rts/src/stream.rs b/rts/motoko-rts/src/stream.rs
+index 4e9855cbf..3eb5ffaa8 100644
+--- a/rts/motoko-rts/src/stream.rs
++++ b/rts/motoko-rts/src/stream.rs
+@@ -34,11 +34,11 @@
+ // - Note: `len` and `filled` are relative to the encompassing blob.
+ 
+ use crate::barriers::allocation_barrier;
+-use crate::bigint::{check, mp_get_u32, mp_isneg, mp_iszero};
++use crate::bigint::{leb128_emit_groups, mp_isneg};
+ use crate::mem_utils::memcpy_bytes;
+ use crate::memory::{alloc_blob, Memory};
+ use crate::rts_trap_with;
+-use crate::tommath_bindings::{mp_div_2d, mp_int};
++use crate::tommath_bindings::mp_int;
+ use crate::types::{size_of, Blob, Bytes, Stream, Value, TAG_BLOB_B};
+ 
+ use motoko_rts_macros::ic_mem_fn;
+@@ -177,15 +177,7 @@ impl Stream {
+     pub(crate) unsafe fn write_leb128(self: *mut Stream, tmp: *mut mp_int, add_bit: bool) {
+         debug_assert!(!mp_isneg(tmp));
+ 
+-        loop {
+-            let byte = mp_get_u32(tmp) as u8;
+-            check(mp_div_2d(tmp, 7, tmp, core::ptr::null_mut()));
+-            if !mp_iszero(tmp) || (add_bit && byte & (1 << 6) != 0) {
+-                self.cache_byte(byte | (1 << 7));
+-            } else {
+-                return self.cache_byte(byte);
+-            }
+-        }
++        leb128_emit_groups(tmp, add_bit, |byte| self.cache_byte(byte));
+     }
+ 
+     /// Split the stream object into two `Blob`s, a front-runner (small) one
+-- 
+2.43.0
+

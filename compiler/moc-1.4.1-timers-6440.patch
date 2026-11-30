@@ -1,0 +1,463 @@
+From 01f2c277820ee02733d61457c85798500bbc8950 Mon Sep 17 00:00:00 2001
+From: Menese DeFi Team <dev@menese.io>
+Date: Wed, 18 Nov 2026 21:40:00 +0000
+Subject: [PATCH] fix: timers no longer stop for good when a canister runs
+ short of cycles (1.4.1 backport of #6440)
+
+The default `canister_global_timer` handler does not run timers itself: it sends a self-call to
+`@timer_helper`, which gathers expired jobs and is the only code that rearms the IC's one-shot
+global timer. If the canister can still afford to send that self-call but not to run it, the
+replica rejects it (IC0207) on a future nobody observes. The helper never runs, nothing rearms the
+timer, and no timer fires again, even after a top-up (motoko issue #6438).
+
+Before it sends the helper self-call, the default handler now sets the global timer to now + 60 s
+(`@timer_fallback`); the helper overwrites that with the real next expiration when it runs. A lost
+helper is retried. In the helper, jobs are sent first and then awaited with `await?`; a one-shot job
+whose self-call was rejected as `#system_transient` is reinserted, a recurring one is not (its next
+run is already scheduled).
+
+Backport to 1.4.1 of upstream caffeinelabs/motoko #6440, merge commit
+7b842ec4cb5a1680805beb09e79c11af87d3ceff (2026-10-13, released in 2.1.0), on top of the
+root-array chunking backport. src/lowering/desugar.ml is #6440's change verbatim, and so is
+src/prelude/internals.mo (its hunks apply at a 28-line offset), except for syntax that the 1.4.1
+parser rejects. 2.x's brace discipline (#6385) lets conditions, scrutinees and case patterns go
+without parentheses, case arms without `;` between them, and `{}` stand for the unit block. Here,
+with the same meaning: `while (i < gathered)`, `if (not recurring[i] and ...)`,
+`switch (thunks[i])`, `switch (((prim "cast" ...) e).0)`, `case (?thunk) ...;`,
+`case (?job, ?thunk) ...;`, `case (#system_transient) true;`, `case null ()` and `case _ ()`.
+Its test is taken too:
+test-runner gains the `submit`, `tick` and `add_cycles` script commands, and
+test/run-drun/timer-starve.drun with its canister. The one change to the test is
+`persistent actor Self`, because 1.4.1 rejects a plain `actor` (M0220). Not taken: #6440's
+Changelog entry and its test/README.md paragraph, which does not apply to 1.4.1's README, and
+the later follow-ups #6449 (retried jobs keep their timer ids, so `cancelTimer` reaches them) and
+#6469 / #6471 (late `await` of a future whose reply callback trapped). None of them is needed for
+the fix: a job's reply is `()`, whose decoding cannot trap, and a retried one-shot job going back
+in with id 0 is 1.4.1's existing behaviour after a full queue.
+---
+ src/lowering/desugar.ml                    |   6 +-
+ src/prelude/internals.mo                   |  63 +++++++++--
+ test-runner/src/test_runner.rs             | 126 +++++++++++++++++++++
+ test/run-drun/ok/timer-starve.drun.ok      |   9 ++
+ test/run-drun/timer-starve.drun            |  29 +++++
+ test/run-drun/timer-starve/timer-starve.mo |  48 ++++++++
+ 6 files changed, 271 insertions(+), 10 deletions(-)
+ create mode 100644 test/run-drun/ok/timer-starve.drun.ok
+ create mode 100644 test/run-drun/timer-starve.drun
+ create mode 100644 test/run-drun/timer-starve/timer-starve.mo
+
+diff --git a/src/lowering/desugar.ml b/src/lowering/desugar.ml
+index 045dcc2b8..82f2b70c8 100644
+--- a/src/lowering/desugar.ml
++++ b/src/lowering/desugar.ml
+@@ -817,8 +817,12 @@ and build_actor at ts (exp_opt : Ir.exp option) self_id es obj_typ =
+          (match call_system_func_opt "timer" es obj_typ with
+           | Some call -> call
+           | None when !Mo_config.Flags.global_timer ->
++            (* only @timer_helper sets the next expiration, and its self-call can be
++               rejected before it runs (e.g. out of cycles): expire again later anyway *)
+             blockE
+-              [ expD T.(callE (varE (var "@timer_helper" T.heartbeat_type)) [unit] (unitE())) ]
++              [ expD T.(callE (varE (var "@timer_fallback" (Func (Local, Returns, [], [], [])))) []
++                  (unitE()));
++                expD T.(callE (varE (var "@timer_helper" T.heartbeat_type)) [unit] (unitE())) ]
+               (unitE())
+           | None -> tupE []);
+        inspect =
+diff --git a/src/prelude/internals.mo b/src/prelude/internals.mo
+index 5cd2f23a0..0f6c3a5f5 100644
+--- a/src/prelude/internals.mo
++++ b/src/prelude/internals.mo
+@@ -543,6 +543,13 @@ func @nextExpiration(n : ?@Node) : Nat64 = switch n {
+   };
+ };
+ 
++// Called by the default timer handler before it sends `@timer_helper`, which replaces this
++// expiration when it runs: retries a lost helper, at most one extra per delay if it is late.
++func @timer_fallback() {
++  let now = (prim "time" : () -> Nat64)();
++  ignore (prim "global_timer_set" : Nat64 -> Nat64)(now + 60_000_000_000)
++};
++
+ // Function called by backend to run eligible timed actions.
+ // DO NOT RENAME without modifying compilation.
+ func @timer_helper() : async () {
+@@ -554,6 +561,7 @@ func @timer_helper() : async () {
+ 
+   var gathered = 0;
+   let thunks = Array_init<?(() -> async ())>(10, null); // we want max 10
++  let recurring = Array_init<Bool>(10, false);
+ 
+   func gatherExpired(n : ?@Node) = switch n {
+     case null ();
+@@ -567,6 +575,7 @@ func @timer_helper() : async () {
+           switch (n.delay) {
+             case (null or ?0) n.expire[0] := 0;
+             case (?delay) {
++              recurring[gathered] := true;
+               // re-add the node, skipping past expirations
+               let expire = pivot + delay * (1 + (now - pivot) / delay);
+               n.expire[0] := 0;
+@@ -601,11 +610,10 @@ func @timer_helper() : async () {
+   if (exp == 0) @timers := null;
+ 
+   var failed : Nat64 = 0;
++  // may run after an `await` below, i.e. on a changed tree: prune and rearm each time
+   func reinsert(job : () -> async ()) {
+-    if (failed == 0) {
+-      @timers := @prune @timers;
+-      ignore (prim "global_timer_set" : Nat64 -> Nat64) 1;
+-    };
++    @timers := @prune(@timers);
++    ignore (prim "global_timer_set" : Nat64 -> Nat64)(1);
+     failed += 1;
+     @timers := ?(
+       switch @timers {
+@@ -631,12 +639,49 @@ func @timer_helper() : async () {
+     );
+   };
+ 
+-  for (o in thunks.values()) {
+-    switch o {
+-      case (?thunk) try ignore thunk() catch _ reinsert thunk;
+-      case _ return;
++  let jobs = Array_init<?(async ())>(gathered, null);
++  var i = 0;
++  while (i < gathered) {
++    switch (thunks[i]) {
++      case (?thunk) { try { jobs[i] := ?thunk() } catch _ { reinsert(thunk) } };
++      case null ()
+     };
+-  };
++    i += 1
++  };
++
++  // a self-call rejected as transient (e.g. out of cycles) never ran its job: retry it,
++  // unless recurring, which skips the missed run as it skips past expirations
++  // `await?`: a plain await of a finished job yields via its own self-call, whose
++  // transient rejection would rerun a job that already ran
++  i := 0;
++  while (i < gathered) {
++    switch (jobs[i], thunks[i]) {
++      case (?job, ?thunk) {
++        try { await? job } catch e {
++          if (not recurring[i] and @isTransient(e)) { reinsert(thunk) }
++        }
++      };
++      case _ ()
++    };
++    i += 1
++  }
++};
++
++func @isTransient(e : Error) : Bool {
++  type Code = {
++    #system_fatal;
++    #system_transient;
++    #destination_invalid;
++    #canister_reject;
++    #canister_error;
++    #system_unknown;
++    #future : Nat32;
++    #call_error : { err_code : Nat32 }
++  };
++  switch (((prim "cast" : Error -> (Code, Text)) e).0) {
++    case (#system_transient) true;
++    case _ false
++  }
+ };
+ 
+ var @lastTimerId = 0;
+diff --git a/test-runner/src/test_runner.rs b/test-runner/src/test_runner.rs
+index e6b803475..d6544cd6e 100644
+--- a/test-runner/src/test_runner.rs
++++ b/test-runner/src/test_runner.rs
+@@ -37,6 +37,17 @@ use std::time::Duration;
+ //    - Makes a query call to a canister method
+ //    - args can be empty ("") or DIDL-encoded
+ //    - Returns the response or error
++//
++// 3. submit <canister_id> <method_name> <args>
++//    - Submits an ingress call without executing or awaiting it
++//    - It executes in the next round, e.g. alongside a due timer
++//
++// Execution Commands:
++// 1. tick <rounds>
++//    - Executes that many rounds, advancing time by one second after each
++//
++// 2. add_cycles <canister_id> <amount>
++//    - Deposits cycles into a canister, e.g. to top up a starved one
+ 
+ #[derive(clap::ValueEnum, Debug, Clone, Copy)]
+ pub enum SubnetType {
+@@ -71,6 +82,18 @@ pub enum TestCommand {
+         method_name: String,
+         args: String,
+     },
++    Submit {
++        canister_id: String,
++        method_name: String,
++        args: String,
++    },
++    Tick {
++        rounds: u64,
++    },
++    AddCycles {
++        canister_id: String,
++        amount: u128,
++    },
+ }
+ 
+ #[derive(CandidType, Serialize, Debug, PartialEq)]
+@@ -218,6 +241,11 @@ impl ResultExtractor for () {
+             | TestCommand::Upgrade { .. }
+             | TestCommand::Install { .. } => "ingress Completed: Reply: 0x4449444c0000".to_string(),
+             TestCommand::Query { .. } => "Ok: Reply: 0x4449444c0000".to_string(),
++            TestCommand::Submit { .. }
++            | TestCommand::Tick { .. }
++            | TestCommand::AddCycles { .. } => {
++                unreachable!("command has no response")
++            }
+         }
+     }
+ }
+@@ -235,6 +263,11 @@ impl ResultExtractor for Vec<u8> {
+                 format!("ingress Completed: Reply: 0x{}", hex_str)
+             }
+             TestCommand::Query { .. } => format!("Ok: Reply: 0x{}", hex_str),
++            TestCommand::Submit { .. }
++            | TestCommand::Tick { .. }
++            | TestCommand::AddCycles { .. } => {
++                unreachable!("command has no response")
++            }
+         }
+     }
+ }
+@@ -334,6 +367,9 @@ impl TestCommand {
+                     TestCommand::Query { .. } => {
+                         format!("Err: {}: {}", e.error_code, e.reject_message)
+                     }
++                    TestCommand::Submit { .. }
++                    | TestCommand::Tick { .. }
++                    | TestCommand::AddCycles { .. } => unreachable!("command has no response"),
+                 }
+             }
+         }
+@@ -478,6 +514,44 @@ impl TestCommand {
+         Ok(())
+     }
+ 
++    fn submit_command(
++        &self,
++        server: &mut PocketIc,
++        canister_id: &str,
++        method_name: &str,
++        args: &str,
++    ) -> std::io::Result<()> {
++        let canister_principal = Self::principal_from_text(canister_id)?;
++        let payload = Self::parse_args(args)?;
++        if let Err(e) = server.submit_call(
++            canister_principal,
++            Principal::anonymous(),
++            method_name,
++            payload,
++        ) {
++            println!("ingress Err: {}: {}", e.error_code, e.reject_message);
++        }
++        Ok(())
++    }
++
++    fn tick_command(&self, server: &mut PocketIc, rounds: u64) -> std::io::Result<()> {
++        for _ in 0..rounds {
++            server.tick();
++            server.advance_time(Duration::from_secs(1));
++        }
++        Ok(())
++    }
++
++    fn add_cycles_command(
++        &self,
++        server: &mut PocketIc,
++        canister_id: &str,
++        amount: u128,
++    ) -> std::io::Result<()> {
++        server.add_cycles(Self::principal_from_text(canister_id)?, amount);
++        Ok(())
++    }
++
+     pub fn execute(&self, server: &mut PocketIc) -> std::io::Result<()> {
+         match self {
+             TestCommand::Install {
+@@ -505,6 +579,16 @@ impl TestCommand {
+                 method_name,
+                 args,
+             } => self.query_command(server, canister_id, method_name, args),
++            TestCommand::Submit {
++                canister_id,
++                method_name,
++                args,
++            } => self.submit_command(server, canister_id, method_name, args),
++            TestCommand::Tick { rounds } => self.tick_command(server, *rounds),
++            TestCommand::AddCycles {
++                canister_id,
++                amount,
++            } => self.add_cycles_command(server, canister_id, *amount),
+         }?;
+         Ok(())
+     }
+@@ -595,6 +679,48 @@ pub fn parse_commands(content: &str) -> std::io::Result<Vec<TestCommand>> {
+                     args: parts[3].to_string(),
+                 }
+             }
++            "submit" => {
++                if parts.len() != 4 {
++                    return Err(std::io::Error::new(
++                        std::io::ErrorKind::InvalidData,
++                        "submit command requires 3 arguments",
++                    ));
++                }
++                TestCommand::Submit {
++                    canister_id: parts[1].to_string(),
++                    method_name: parts[2].to_string(),
++                    args: parts[3].to_string(),
++                }
++            }
++            "tick" => {
++                let rounds = match parts[1..] {
++                    [n] => n.parse().ok(),
++                    _ => None,
++                };
++                let Some(rounds) = rounds else {
++                    return Err(std::io::Error::new(
++                        std::io::ErrorKind::InvalidData,
++                        "tick command requires a number of rounds",
++                    ));
++                };
++                TestCommand::Tick { rounds }
++            }
++            "add_cycles" => {
++                let amount = match parts[1..] {
++                    [_, n] => n.replace('_', "").parse().ok(),
++                    _ => None,
++                };
++                let Some(amount) = amount else {
++                    return Err(std::io::Error::new(
++                        std::io::ErrorKind::InvalidData,
++                        "add_cycles command requires a canister id and an amount",
++                    ));
++                };
++                TestCommand::AddCycles {
++                    canister_id: parts[1].to_string(),
++                    amount,
++                }
++            }
+             _ => {
+                 return Err(std::io::Error::new(
+                     std::io::ErrorKind::InvalidData,
+diff --git a/test/run-drun/ok/timer-starve.drun.ok b/test/run-drun/ok/timer-starve.drun.ok
+new file mode 100644
+index 000000000..1c57440d2
+--- /dev/null
++++ b/test/run-drun/ok/timer-starve.drun.ok
+@@ -0,0 +1,9 @@
++ingress Completed: Reply: 0x4449444c016c01b3c4b1f204680100010a00000000000000000101
++ingress Completed: Reply: 0x4449444c0000
++ingress Completed: Reply: 0x4449444c0000
++Ok: Reply: 0x4449444c00017d00
++Ok: Reply: 0x4449444c00017d0a
++ingress Completed: Reply: 0x4449444c0000
++Ok: Reply: 0x4449444c00017d01
++ingress Completed: Reply: 0x4449444c0000
++Ok: Reply: 0x4449444c00017d03
+diff --git a/test/run-drun/timer-starve.drun b/test/run-drun/timer-starve.drun
+new file mode 100644
+index 000000000..f05bffeed
+--- /dev/null
++++ b/test/run-drun/timer-starve.drun
+@@ -0,0 +1,29 @@
++# APPLICATION-SUBNET
++# (system subnets charge no cycles, so nothing would starve)
++
++install $ID timer-starve/timer-starve.mo ""
++
++# The burn executes in the round the timer fires, after the timer sent its
++# dispatcher self-call but before that runs: the recurring timer must resume.
++ingress $ID start "DIDL\x00\x00"
++submit $ID burn "DIDL\x00\x00"
++# frozen past the 60 s fallback, which then fires right after the top-up
++tick 65
++query $ID count "DIDL\x00\x00"
++add_cycles $ID 10_000_000_000_000
++tick 10
++query $ID count "DIDL\x00\x00"
++
++# The rejected one-shot job must run exactly once.
++ingress $ID starve "DIDL\x00\x00"
++tick 10
++add_cycles $ID 10_000_000_000_000
++tick 10
++query $ID count "DIDL\x00\x00"
++
++# The rejected recurring job must not run an extra time.
++ingress $ID starveRecurring "DIDL\x00\x00"
++tick 10
++add_cycles $ID 10_000_000_000_000
++tick 10
++query $ID count "DIDL\x00\x00"
+diff --git a/test/run-drun/timer-starve/timer-starve.mo b/test/run-drun/timer-starve/timer-starve.mo
+new file mode 100644
+index 000000000..16fba7937
+--- /dev/null
++++ b/test/run-drun/timer-starve/timer-starve.mo
+@@ -0,0 +1,48 @@
++import Prim "mo:⛔";
++
++// Default timers survive cycle starvation: a timer self-call that is sent,
++// but rejected before it runs (out of cycles), is retried once cycles are back.
++persistent actor Self {
++  let ic = actor "aaaaa-aa" : actor {
++    update_settings : {
++      canister_id : Principal;
++      settings : { freezing_threshold : ?Nat }
++    } -> async ()
++  };
++
++  var ticks = 0;
++  var recurring = 0;
++
++  func burnAll<system>() {
++    ignore Prim.cyclesBurn<system>(Prim.cyclesBalance())
++  };
++
++  public func start() : async () {
++    recurring := Prim.setTimer<system>(1_000_000_000, true, func() : async () { ticks += 1 })
++  };
++
++  public func burn() : async () { burnAll<system>() };
++
++  // Two one-shot jobs due together: the first starves the second. Without
++  // a freezing reserve, the burn leaves no cycles for the second to run on.
++  public func starve() : async () {
++    Prim.cancelTimer(recurring);
++    ticks := 0;
++    await ic.update_settings({
++      canister_id = Prim.principalOfActor(Self);
++      settings = { freezing_threshold = ?0 }
++    });
++    ignore Prim.setTimer<system>(1_000_000_000, false, func() : async () { burnAll<system>() });
++    ignore Prim.setTimer<system>(1_000_000_000, false, func() : async () { ticks += 1 })
++  };
++
++  // A recurring job starved the same way is not retried: like an overdue run,
++  // the missed run is skipped.
++  public func starveRecurring() : async () {
++    ticks := 0;
++    ignore Prim.setTimer<system>(5_000_000_000, false, func() : async () { burnAll<system>() });
++    recurring := Prim.setTimer<system>(5_000_000_000, true, func() : async () { ticks += 1 })
++  };
++
++  public query func count() : async Nat { ticks }
++}
+-- 
+2.43.0
+

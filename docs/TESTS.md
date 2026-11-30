@@ -1,0 +1,681 @@
+# Tests and gates
+
+Every check below has a fixed pass line and, where the line can be broken, a deliberately broken version of the
+exchange that must fail it. A broken version is either a **plant** (a script under `test/plants/` that patches one
+rule in a copy of `src/`, never applied to `src/` itself) or the `src/` of an earlier commit of this repository that
+lacks the rule.
+
+Most checks have two independent proofs. **Proof 1** reads the exchange's own replies and views. **Proof 2** reads
+something the exchange does not control: the ledgers' block logs (`test/py/blockcheck.py`), Uniswap v3-core's own
+Solidity, or a second implementation written from the rules, not from the exchange's code.
+
+Results on this commit are in `VERIFICATION.md`. How to run each suite is at the end of this file.
+
+## Contents
+
+- [The gates](#the-gates): 1 reserves, 2 maths, 3 rounding, 4 plan and apply, 5 tick cap, 6 batch rounds, 7 launches,
+  8 failure injection, 9 upgrade, 10 exit, 11 load, G governance
+- [Lessons tests](#lessons-tests) (ML)
+- [Feature lines](#feature-lines): round rounding; large orders, band and carry (1, 1c); the opening round (2);
+  Pools-page reads (3); the refused-pull drain (4); the trapped continuation (5); entry bounds (8); timers; journal
+  retention; launch module pieces; the block search (S); paged lists (D); isolated clears (A1); the ICP ledger (A2);
+  cancels, governance doors, the launch fee floor, fee forwarding, returned money (B1 to B5); cancel exits and arrival order;
+  carried output paid once (CO); standing orders (SO); launch modules on the list (LM); ledger gates (G1 to G4, F-1,
+  F-2); bounded state reads (SJ); the engine against v3-core at scale (Part B); the memory soak
+- [Formal checks](#formal-checks): SMT (M1 to M9), TLA+, trace validation (TV)
+- [Running](#running)
+
+---
+
+## The gates
+
+All gates run on PocketIC. The second implementations named below share no code with the exchange.
+
+### Gate 1: reserves (`test/py/gate1.py`)
+
+One PocketIC with 12 listed tokens (9 honest ledgers, 2 hostile ones lying on 20% of their calls in every gate 8
+mode, 1 that refuses every transfer), 50 pools at all three fee levels with full-range and chosen-range positions,
+and 10 launches, each with its own ICRC-ME ledger, 4 of them run to graduation. 1,000,000 seeded random operations:
+swaps over 1 to 3 pools (dust to larger than the pool, including large orders that join rounds), adds, removes, fee
+collections, launch buys and sells, cancels, claims, and refused requests. Time moves forward between operations.
+
+- Proof 1 (after every operation): for every token, the exchange's ledger balance equals reserves + escrow + owed;
+  `audits` holds for every pool; no reply is a trap.
+- Proof 2 (every 10,000 operations and at the end): per pool, the amounts of all its positions at the current price
+  computed by `test/py/v3ref.py`, plus uncollected fees plus the DAO part, never exceed the pool's reserves; per
+  launch, the real quote reserve recomputed by `test/py/curveref.py` equals the exchange's and is never negative;
+  `blockcheck.py` over every ledger gives 0 findings, and the balance rebuilt from blocks equals the ledger balance
+  and the books.
+- Method: "after every operation" means once its reply has come and no ledger call of the exchange is in flight, with
+  time held. Before each proof 2, the lying ledgers stop lying and time moves on until nothing is open. At a quiet
+  point the ledger balance is the books less the payouts applied but still owed plus the pulls applied but not yet
+  credited, each matched by its memo in the ledger's own block log.
+- **Pass:** 0 findings in both proofs over all 1,000,000 operations (50 seeded parts of 20,000 on the same state).
+- Broken version: none is defined for this gate.
+
+### Gate 2: maths against v3-core (`test/py/gate2.py`)
+
+Source of truth: Uniswap v3-core at the commit in `oracle/V3_CORE_COMMIT`, compiled with solc 0.7.6 and run in
+Foundry. Twelve functions: `getSqrtRatioAtTick`, `getTickAtSqrtRatio`, `mulDiv`, `mulDivRoundingUp`,
+`getAmount0Delta` and `getAmount1Delta` in both rounding modes, the two signed `getAmount*Delta`,
+`getNextSqrtPriceFromInput`, `getNextSqrtPriceFromOutput`, `computeSwapStep`, `addDelta`. 100,000 seeded vectors and
+20,000 tick-edge vectors per function, every tick from −887,272 to 887,272 for `getSqrtRatioAtTick`, and
+`getTickAtSqrtRatio` at ratio(t) − 1, ratio(t) and ratio(t) + 1 for every tick.
+
+- Proof 1: the canister's output bytes (`test/harness/MathHarness.mo`; status byte and four 256-bit words per row,
+  reverts included) equal the Solidity output bytes on every row and every tick.
+- Proof 2: an independent Python implementation (`test/py/v3ref.py`, EVM word emulation) equals the Solidity bytes on
+  every row; inside the canister, over every tick, the ratio is strictly increasing, tickAt(ratio(t)) = t and
+  tickAt(ratio(t) − 1) = t − 1.
+- Not vacuous: each function returns a value on at least 30% of its rows.
+- **Pass:** 0 mismatches and 0 failures.
+- Broken version: the SMT plants (`proofs/smt/vectors.py`) show that a one-unit rounding change differs from the
+  reference on hundreds of vectors; gate 2 compares every byte.
+
+### Gate 3: rounding (`test/py/gate3.py`)
+
+Three pools, one per fee level (spacings 10, 60, 200), each opened at a seeded price with full-range liquidity and
+seeded ranges.
+
+1. 10,000 add-then-remove pairs, with ranges ending at, one spacing inside or one spacing outside an initialized
+   tick, and amounts from 10^4 to 10^29 units: the person never gets back more than was taken, in either token, to
+   the unit.
+2. 10,000 split-against-whole tests: the exchange's `quote` for one swap, then that swap made as 2 to 10 parts with
+   the same total input, all instant and under the tick cap: the parts never get more output than the quote for the
+   whole.
+3. After every step, `audits` holds for every pool and the books equal the ledger balances.
+
+- Proof 1: the exchange's replies, payouts and queries.
+- Proof 2: every operation replayed in order on v3-core's unmodified `UniswapV3Pool` through Foundry
+  (`oracle/test/PoolOracle.t.sol`), with the DAO part as v3's protocol fee 1/6. v3-core gives the same amounts to the
+  unit and accepts every removal's collect.
+- **Pass:** 0 findings in both proofs.
+- Broken version: none is defined for this gate.
+
+### Gate 4: plan and apply (`test/py/regress.py`, `test/py/diff4.py`)
+
+Proof 1, regression tests (`regress.py`):
+
+- R1: a request whose payment never arrives changes no state, and no other position can profit from it.
+- R2: a price limit is checked again at commit, in both directions; a request refused there costs the person only
+  ledger fees.
+- R3: after a swap crosses one initialized tick, the pool's liquidity equals the remaining positions' liquidity
+  exactly.
+- R4: a swap larger than the pool joins its pool's round; each round fills it to the band and carries the rest
+  once its deadline passes, or once a round can fill none of it (the fill
+  misses its floor), the rest comes back whole; its total output is at most the pool's reserve; no work is left open
+  after; the call and each clear cost < 2 B cycles, and the 100 rounds after it < 0.1 B cycles.
+  - Which cause it was is checked: a return before the deadline is accepted only when the second implementation, on
+    the snapshot taken before that clear, removes the order or fills it below max(minShare, 1); a return after the
+    deadline must come at the first clear past it.
+  - (a) one position over ticks −600 to 600, where the floor is missed first; (b) one full-range position, where the
+    deadline comes first and no return may come before it.
+- R5: a refunded swap gives no position any fees.
+- R6: in a pool with no liquidity, a swap in either direction is refused with the state hash and price unchanged.
+- R7: a payout whose block the ledger stops returning is never sent a second time, across a full dedupe window with
+  the sweeper running; once the blocks return, the leg is paid with that same block.
+- R8 and R9: a ledger that applies a transfer, answers "insufficient funds", and then refuses every repeat with a
+  generic error: the payout (R8) or pull (R9) has exactly one block, and ends paid or credited at it.
+- R10: a fee collection takes a token's earned fees only when they are above its ledger fee; what is left stays in
+  the position to the unit.
+
+R1, R2, R3 and R5 run with the large-order line at its upper bound, set through the settings path, so the swaps they
+test stay instant.
+
+Proof 2, random differential (`diff4.py`): 20 seeded histories of 60 paid operations, each run twice, plain and with
+a refused or unpaid request injected after every operation (no funds, no approval, a minimum above the pool's whole
+output reserve, price limit passed, deadline passed while the payment is held, bad route). After every injected
+request the state hash equals the hash before it; the final state hashes of the two runs are equal; the books equal
+the ledger balances after every operation. With carry, both runs of a history take the same steps on one clock
+(`DIFF4_ONE_CLOCK=1 DIFF4_LOCKSTEP=1`) and are compared at a sync point before each operation.
+
+- **Pass:** 0 differences, and every regression test passes (`regress.py`: 14 of 14).
+- Broken versions: `test/plants/r4_early_return.py` (a carried order's rest comes back at its next clear, with no floor
+  miss) and `test/plants/r4_late_return.py` (the deadline tested 20 s late) each fail R4. R7 fails on the `src/` of the commit "Deposits sized at entry, and a pool registered only when its
+  first position fits", which sends the payout a second time once its window passes. TV-2 checks the same gap from
+  the traces.
+
+### Gate 5: tick cap, routing, smallest position (`test/py/gate5.py`)
+
+"Under the ceiling" means < 5 B instructions in the message, read from the exchange's own counter.
+
+- Instant: a pool with 600 one-spacing ranges and a full-range position, tick cap 50, a 400-unit swap. Proof 1: done
+  in the same call, the unused input comes back in that commit, every message under the ceiling, books equal. Proof
+  2: an independent swap loop (`test/py/v3pool.py`) on a snapshot gives the same output, input used, 50 ticks crossed
+  and capped, and the same final price and liquidity.
+- Large order: 1,400 ranges, tick cap at its 500 upper bound, a 5,000-unit order, read clear by clear under carry,
+  as R4 is. (a) It joins its round. (b) At each clear, from the snapshot before it: the second implementation of the
+  round rule with carry (`test/py/roundref.py`) equals the exchange (fills, price, crossed ticks, and the carry equals
+  the reference's refund); the initialized ticks crossed are at most min(tickCap, ⌈bandBps ÷ spacing⌉ + 1); the clear
+  is under the ceiling. (c) The rest comes back whole at the first clear past the deadline, or earlier only at a floor
+  miss on that clear's snapshot. (d) Books equal, audits true, no open work at the end. Not vacuous: the order
+  carries over more than one clear.
+- Routing: the best route equals an independent enumeration of every path of at most three pools through the hubs;
+  a swap with no route given pays exactly that best quote.
+- Smallest position: a position below the minimum is refused before any payment, the state hash and the caller's
+  ledger balances unchanged.
+- **Pass:** 4 of 4.
+- Broken versions: `test/plants/round_no_band.py` (a round has no band) fails (b); `r4_early_return.py` and
+  `r4_late_return.py` fail (c).
+
+### Gate 6: batch rounds (`test/py/rounds.py`)
+
+40 seeded rounds (2 to 30 orders, both directions, half with a minimum near the spot value, pools with up to 6 extra
+ranges), 5 small-swap sandwich cases and 5 large-order sandwich cases. Before it is sent, each order is classified by
+the second implementation on a copy of the live pool: large if it moves the price more than the large-order line, or
+past the instant cap from the open round's opening price. The exchange must agree.
+
+- Proof 1: every filled order in a round gets the same rate; no order fills below its minimum; an order that leaves
+  gets its whole input back; books and pool audits hold after every round; no work is left open.
+- Proof 2 (`test/py/roundref.py`): on a snapshot taken before the clear, it removes the same orders, gives every order
+  the same output and refund to the unit and the same rate, and leaves the same pool reserves and price; inside the
+  round both tokens balance exactly. With carry (`GATE6_CARRY=1`) it clears up to the band and carries the rest, and
+  each round is checked with both proofs.
+- Small-swap sandwich: 10 large orders wait in a round while an attacker sends 60 small swaps the same way, then sells
+  back after the clear. Pass: the lanes send the attacker's swaps after the round, and the attacker's gain at the
+  round's opening price is at most 1% of the round's volume.
+- Large-order sandwich: an attacker's large order joins a round of large victims in the same direction, then sells
+  back at once. Pass: no gain for the attacker, valued at the price before.
+- Supplementary cases: uneven liquidity in the band (`GATE6_ONLY=dense`), a price limit under the band
+  (`GATE6_ONLY=limit`), both on the same lines.
+- **Pass:** 0 failing cases.
+- Broken version: the large-order cases fail on the `src/` of the commit "A round is never cheaper than trading at
+  once; the launch module in content-addressed pieces" (no band).
+
+### Gate 7: launches (`test/py/gate7.py`)
+
+Second implementation: `test/py/curveref.py` and `test/py/launchx.py`.
+
+- Factory: a launch creates an ICRC-ME ledger from the approved module; all N tokens sit on the curve account, max
+  supply N, the creator is not a controller, and a mint by anyone fails.
+- 20 seeded launches, each with an opening round of 2 to 15 buyers, then 30 to 120 random buys and sells, some
+  crossing graduation.
+- Proof 1: the real quote reserve is never below 0; buying then selling back never gains; everyone in the opening
+  round gets the same rate; the creator is refused above the cap and outside the opening round; at graduation the
+  pool's sqrtPriceX96 equals floor(sqrt(last curve price × 2^192)); the position is locked, and removal and fee
+  collection are refused for every caller; books equal after every step; the buy that crosses graduation gets the rest
+  of its input back in the same commit.
+- Proof 2: replaying the same requests in `curveref.py` gives the same output for every buy and sell to the unit, the
+  same opening fills, the same graduation amounts, and the same pool price and liquidity. After all launches,
+  `blockcheck.py` over the quote ledger and every launch ledger gives 0 findings.
+- **Pass:** 0 failing launches.
+- Broken version: `test/plants/o1_average.py` (the opening round always at the round's average): red on the opening
+  fills (line 2-4).
+
+### Gate 8: failure injection (`test/py/faults.py`)
+
+30 seeded scenarios; each sends at once 16 small swaps, 3 large orders, 4 adds, 3 removes and 2 fee collections, with
+faults on 35% of calls to both ledgers on every method the exchange awaits. The fault modes, equally likely: reject
+before applying, apply then reject, apply then a false "busy", Ok without applying, a false Duplicate, busy, a delay,
+a refusal, apply then a false "insufficient funds". Then the faults stop and only time passes.
+
+- Proof 1: every request is answered; no pull or payout is left unfinished; books equal; pool audits hold.
+- Proof 2 (`blockcheck.py`): no memo appears twice; every pull and payout matches its block exactly, or has no block
+  when failed or a claim; every claim is listed for its owner; the balance rebuilt from blocks equals the ledger
+  balance and the books; each person who swapped ends with exactly one of: nothing taken, their input back, their
+  output, a claim.
+- **Pass:** 0 findings in both proofs over all 30 scenarios.
+- Broken version: none is defined for this gate on the exchange; the TLA+ plants break the same rules in the model.
+
+### Gate 9: upgrade (`test/py/upgrade.py`, `test/py/upgrade_launch.py`)
+
+Each stage is a fresh exchange with one request frozen by a held ledger call: pull held before the ledger applies it;
+pull applied with its reply held; block check in flight; payout held before it is applied; payout applied with its
+reply held; payout turned into a claim; a large order waiting in its round; an add whose second payment is in
+flight; a removal whose payout is applied with the reply held; a settings change pending its delay; an open round
+left by a build that kept no round flow; an upgrade while a clearing pass is under way (30 pools of full rounds, so
+the pass spans replica rounds). Launch stages: the launch fee pull held; the launch call stopped while its ledger is
+being built; an opening round holding orders; a buy whose quote pull is held; a sell whose payout is applied with its
+reply held; a module switch while a launch is being built (L6). Each is stopped, upgraded keeping memory, started,
+and then only time passes.
+
+- Proof 1: the request was frozen at its stage when the upgrade ran; afterwards no work is open, books equal, audits
+  hold, and the stage's own result is reached. For launches, exactly one ledger was created and the launch fee
+  reached the DAO book exactly once; in L6 the launch keeps module A, module B is in use after it, and the next launch
+  is on B.
+- Proof 2: `blockcheck.py` gives 0 findings and nothing is paid twice; the person's outcome from the blocks is the
+  expected one; every launch output equals `curveref.py` to the unit.
+- **Pass:** every stage.
+- Broken version: `test/plants/pieces_switch_while_building.py` (a checked module is put in use without waiting for
+  the launches being built): L6 red.
+
+### Gate 10: exit (`test/py/exit10.py`)
+
+Every exit, 7 in all: `removeLiquidity` in full and in part, `collectFees`, `cancelOrder`, `takeClaim`,
+`mergeClaims`, `launchSell`. Each in all 7 combinations of three situations: the exchange paused; one ledger answering
+nothing for a set time and then answering again; a pool's other token delisted.
+
+- Proof 1: every exit is accepted. The part in a working token is paid at once; the part in the stuck token is owed,
+  listed in `myClaims`, and paid once the ledger answers, with no new request. Books equal after every step.
+- Proof 2 (`blockcheck.py`): every exit payout is exactly one block with its memo, or is listed as a claim, and none
+  appears twice; the balance rebuilt from blocks equals the books.
+- **Pass:** 0 findings in both proofs, all 7 exits in all 7 combinations.
+- Broken version: none is defined for this gate.
+
+### Gate 11: load (`test/py/load11.py`)
+
+Pools with real ticks (500 initialized ticks on the first pool, 200 ranges on each hub pool), ICRC ledgers on the
+same PocketIC. Measured: swaps sent 1, 10 and 100 at a time over one, two and three pools; a full round of 200 large
+orders; a launch's opening round with 200 buys; one honest swap at a time, 20 times (the cost of the payability check,
+reported, with no bound of its own).
+
+- Proof 1 (the exchange's own meters, `performanceCounter`): instructions per message of entry, commit and round
+  clearing; every message under 20 B instructions, half the 40 B limit of one update message.
+- Proof 2 (outside, for the two heaviest messages, the full round's clearing and the opening round's clearing): time
+  is moved to just before the round is due and PocketIC runs until idle; then time moves 1 second and PocketIC runs
+  one round, in which only that message runs. The cycles spent in that round, less those of the same step with
+  nothing due, divided by the price of one instruction, give that message's instructions. The price is measured on
+  the same subnet with `test/harness/Calibrate.mo`, built exactly as the exchange is: two loop lengths, cycle
+  difference over instruction difference, two pairs agreeing to 1%.
+- The 200 opening buys are sent in waves of at most `maxInFlightPerToken`, and the opening holds all 200 when it
+  clears.
+- **Pass:** proof 2 within a factor of 1.5 of proof 1 for both heavy messages; every metered message under 20 B
+  instructions; every request answered with the books equal.
+- Broken version: none is defined for this gate.
+
+### Gate G: governance (`test/py/gate_g.py`)
+
+The DAO package (`dao/`): seven generic functions (ids 1200 to 1206), each with a validator and a target on the
+exchange.
+
+- Proof 1, on PocketIC: each payload encoded from its package file gives a validator `#Ok` naming each changed value,
+  and the target called by governance makes exactly that change. A payload outside a hard bound gives `#Err` and the
+  target traps with the state hash unchanged. A field of the other settings function is refused by both, and a caller
+  other than governance traps. The launch module is approved by hash and piece hashes and uploaded in pieces by
+  anyone; a wrong piece is refused with the previous module still in use, and a launch on the new module passes gate
+  7's factory checks. Forwarding to the fee splitter: pool DAO parts are collected with the books exact; only tokens
+  the splitter lists are sent; a forward refused for good returns to the DAO book and is sent in the next forward;
+  nothing is sent twice across 3 forwards with faults on the ledger.
+- Proof 2: every SNS proposal in `dao/` parses with `didc` against SNS governance's interface; each payload's bytes
+  decode to the values in its file; every payload is at most 70,000 bytes; the function ids are unique and outside
+  1000 to 1014; `dao/check-summaries.sh --allow-unfilled` passes. On the ledger, the forward payouts to the splitter
+  are one block per paid leg with its memo, adding up to the legs' amounts less the ledger fee; no other block reaches
+  the splitter; and the splitter's balance equals the balance its blocks rebuild.
+- **Pass:** every item holds, 0 findings.
+- Broken version: see B2 (`test/plants/restore_direct_settings.py`) and ML-30 (`test/plants/pieces_skip_whole_hash.py`).
+
+---
+
+## Lessons tests
+
+`test/py/lessons.py <run_dir> <wasm> <test>...`, one fresh PocketIC per test. Each is a failure class found in
+earlier concentrated-liquidity pools (Menese CLMM's review and operation, April to September 2026) or in the issue
+tracker of `dfinity/public-multidex`, written as a case with two proofs.
+
+| Line | Test | What it proves and its pass line | Broken version |
+|---|---|---|---|
+| ML-C3, C5, C10 | `april_lp` | One pool at fee 3000 with three LPs; 200 alternating swaps, then every LP collects and removes all. Proof 1: no LP gets more than its share, and the books equal. Proof 2: after every swap the pool's fee growth, DAO parts, price and liquidity equal a replay in `v3pool.py` with v3's protocol-fee rule exactly. Not vacuous: at least 90 swaps each way, every LP collects a non-zero fee in both tokens. | none defined |
+| ML-C9 | `april_sandwich` | An attacker swaps, a victim swaps the same way, the attacker swaps back. Proof 1: the attacker's change in both tokens, valued at the price before, is ≤ 0. Proof 2: the victim's output is at least `roundref.py`'s for the round it was in, and the ledger delivers it less one ledger fee, to the unit. | the `src/` of the commit "Governance through the DAO's generic functions, and the DAO package" (no waiting lane) |
+| ML-04 | `blobs` | A caller with no tokens sends 1,500,000-byte subaccounts or texts to every update that takes one. Proof 1: every call is refused, live heap grows by at most 1 MiB over all calls, `rowCount` unchanged. Proof 2: `memory_size` grows by at most 2 MiB. | none defined |
+| ML-37 | `refused`, `refused_pull` | 20,000 refused requests from a caller with no allowance (1 unit: refused at entry; 10^6 units: refused at entry by the payability check). Live heap growth at most 64 bytes per request, `memory_size` at most 2 MiB; with retention the journal is unchanged. | none defined |
+| ML-37w | `refused_windows`, `refused_pull_windows` | Three windows of refused requests, the slope of `memory_size` after warm-up, and every sampled row gone, with `getJournal().forgotten` growing by each window's count. | none defined |
+| ML-40 | `fmt_id` | `swap` and `quote` with a route of one pool id equal to 2^(8 × 200,000) − 1. Proof 1: `swap` answers with a refusal, not a trap, at a cost of at most 2 × 10^9 instructions' worth plus the ingress fee. Proof 2: `quote` answers with a refusal. | none defined |
+| ML-08 | `argbytes` | (a) A swap whose amountIn is a 40,000-byte nat costs at most 2 × 10^9 instructions' worth plus the ingress fee; (b) a non-controller calling `stateText` and `listPools` as ingress updates is refused before execution; (c) a 1,900,000-byte swap argument is refused before decoding. | none defined |
+| ML-30 | `upload`, `upload_orders`, `upload_whole_hash` | The launch module upload against an attacker who sends wrong pieces first: the module is ready with its approved hash after the honest pieces; all 6 orders of 3 pieces give the same module; a list of pieces that does not make the approved module is refused at completion with no module in use. | `test/plants/pieces_skip_whole_hash.py`: `upload_whole_hash` red |
+| ML-C4 | `neg_ticks` | Tick compression on negative ticks: 40 swaps across the word boundary at compressed tick −256. Proof 1: after every swap, price, tick, liquidity and output equal `v3pool.py`'s replay. Proof 2: each initialized negative tick not a multiple of 256 × 60 is crossed at least twice each way. | none defined |
+| ML-C6 | `refusals` | Refusal points leave the state identical: entry refusals, a refused pull, a two-pool route whose second pool cannot fill, an add with only one token approved, and a deadline that passes while the pull is in flight. State hash, `rowCount` and the caller's balances unchanged (for the add: changed by exactly the ledger fees). Proof 2: no block names the pools for the refused request. | none defined |
+| ML-C8 | `limit_early` | A swap whose price limit is reached after part of its input: the used amount, the output and the leftover equal `v3pool.py`'s replay with the same limit. | none defined |
+| ML-21 | `inflight_trap` | The in-flight count after a continuation that traps returns to 0. | `test/plants/ml21_trap_after_pull.py` (the build the test runs on) |
+| ML-42 | `xcall_decode` | A 60,000-byte number in a call from another canister (`test/canisters/Caller.mo`): each such call to `swap` and `quote` costs the exchange at most 100 × the 8-byte control call's instructions + 10^8. Proof 2: the caller is told an error; `rowCount` and the state hash unchanged. | the same `src/` built with the stock Motoko 1.4.1 runtime decoder (see `BUILD.md`) |
+| ML-10 | `trap_in_clear` | One pool's round clear traps every time. The other due rounds and a due opening settle within 3 ticks; the trapped pool is stopped and its orders can be cancelled. | `test/plants/ml10_trap_in_clear.py` (the build the test runs on) |
+| ML-01 | `test/py/ml01.py` | Many due rounds at once: P = ceil(44 × 10^9 / c) pools, each with a full round due in the same second, where c is the measured cost of clearing one full round. Proof 1: every round clears within ceil(P × c / (20 × 10^9)) + 2 ticks of being due. Proof 2: `rounds.check_round` on each. | none defined |
+
+---
+
+## Feature lines
+
+### Round rounding (`test/py/lone.py`)
+
+Lone orders in rounds against the instant lane: 200 orders per build, each alone in a round, compared with its instant
+quote on the same pool state. **Pass:** no order gets more than its instant quote, and `roundref.py` with the cap
+equals the exchange to the unit. Broken version: the `src/` of the commit "Small swaps during an open round, ingress
+checks, and the lessons tests" (no cap): orders 1 to 3 units over the instant quote.
+
+### Large orders: the band (1) and carry (1c)
+
+| Line | Check | Pass | Broken version |
+|---|---|---|---|
+| 1-1, 1c-1 | gate 6 (with `GATE6_CARRY=1` for 1c) | its lines, 0 failing | carry: `test/plants/carry_full_gross.py` (a carried order brings its whole amountIn into every round) |
+| 1-2, 1c-2 | the large-order case alone, at pool 10,000 and at 100,000 with `largeOrderBps` 10 | the attacker's value at most 0 | the commit "A round is never cheaper…" (no band) |
+| 1-3, 1c-3 | `lone.py` | as above | — |
+| 1-4, 1c-4 | uneven liquidity (`GATE6_ONLY=dense`) | the attacker's value at most 0 | — |
+| 1-5 | M9 (a), `proofs/smt/m9_band.py` | unsat on one range; (b) sat without it | plant: a band of 5 × the fee, sat |
+| 1-7, 1c-7 | a price limit under the band (`GATE6_ONLY=limit`) | the order fills to its limit and the rest is handled by its rule | — |
+| 1c-5 | `carry.py multi`: N = 6 consecutive rounds with an attacker joining each | the attacker's value at most 0 in every round | — |
+| 1c-6 | `carry.py deadline`: a 40 s deadline across rounds at 16, 32 and 48 s | the rest comes back whole at the deadline, with an "unfilled part" payout | `test/plants/carry_no_deadline.py` |
+
+### The opening round at the curve's price after the round (2)
+
+| Line | Check | Pass | Broken version |
+|---|---|---|---|
+| 2-1 | `test/py/opening_sellback.py`: a launch's opening round, then one buyer sells back at once | the quote received from the sale is at most the quote paid into the round | `test/plants/o1_average.py` |
+| 2-2 | gate 7 with the second implementation following the rule | gate 7's lines | `test/plants/o1_average.py`: red on the opening fills |
+| 2-3 | gate G | its lines | — |
+| 2-4 | the plant | 2-1 and 2-2 red on it | — |
+| 2-5 | M9 (c), `proofs/smt/m9_band.py` | unsat | plant: tokens at the price before the round, sat |
+
+### Pools-page reads (3): `test/py/pools_check.py`, `test/py/pools_reads.py`
+
+| Line | Check | Pass |
+|---|---|---|
+| 3-1 | the owner index equals a scan: after every update call (`XC_POOLS_CHECK`), for every relevant owner, `myPositions(o)` paged by 100 equals the ids whose `getPosition(id).owner` is o, in id order, none twice, and equals the receipt model; over gate 4's `diff4.py` and gate 1's histories, and `pools_reads.py index` (5 seeds, with and without gate 8's faults) | 0 findings |
+| 3-2 | paging (`pools_reads.py paging`): one owner with 500 positions, take in {0, 1, 99, 100, 101}, after every id and id + 1 | each reply is the first min(take, 100) ids greater than `after`, in order; a reply never holds more than 100, and `take` 101 costs at most 2 × 10^8 instructions |
+| 3-3 | the deposit basis, after every update call | `put` = the pulls credited on the add row less its "unused deposit" legs; `back` + `feesPaid` = the position's "withdrawal" and "fees" legs; `back` = the burns, each computed independently with `v3ref.py` |
+| 3-4 | pool activity (`pools_reads.py activity`), over a clock moved by 1 h, 24 h, 25 h, 30 days and 31 days between groups of trades | the 24-hour inputs equal the receipts' input used inside the window; proof 2 from the ledger blocks (pull amounts less "unfilled part" and "refund" legs) |
+| 3-5 | upgrade (`pools_reads.py upgrade <old wasm>`) from a build without the reads, with positions, an open round and a graduated launch | the index equals the scan; old positions have no basis, new ones an exact one; `since` is the upgrade's hour; an owner at `maxPositionsPerOwner` is still refused |
+| 3-7 | plants `basis_from_deposit.py`, `bucket_no_reset.py`, `index_no_remove.py` | each red on its proof |
+
+### The refused-pull drain (4): `test/py/drain.py`
+
+| Line | Mode | Pass | Broken version |
+|---|---|---|---|
+| 4-1 | `refused`: 3 windows of 2,000 swaps whose every pull the ledger refuses, no sweep | at the end of each window `openWork` pulls is 0 and every reply is "err payment did not arrive: …"; each pull memo called exactly twice at the ledger; no block with a pull memo; the caller's balance unchanged; with retention `forgotten` grows by 2,000 per window | — |
+| 4-2 | `doubt`: each fault mode on one swap, against a comparison build | outcomes equal; a generic error once and "apply then false error" end credited | — |
+| 4-3 | `plant`: "apply then false error" | green on the exchange | `test/plants/drain_fail_first.py` (a pull fails on its first refusal): red, the money arrived and the pull failed |
+| 4-4 | `parallel`: 20,000 pulls held unknown, then released | drained within 600 sweeps; no token past its in-flight cap, read at every round and by the ledger's own count | — |
+| 4-5 | `flood`: 100 honest swaps among 20,000 requests from principals with no allowance | 100 of 100 honest swaps answer ok; every flood reply "err allowance on T0 is 0, …"; `rowCount` grows by exactly 3 per honest swap; no flood request holds an in-flight slot | — |
+| 4-6 | `fair`: 337 pulls held open for ever | every pull attempted, by the ledger's per-memo count, within 5 sweeps | `test/plants/drain_cursor_reset.py`: red |
+
+### The trapped continuation (5): `test/py/ml21_finally.py`
+
+| Line | Mode | Pass | Broken version |
+|---|---|---|---|
+| 5-1 | `every`, `first`: a 777-unit pull traps after the reply (every attempt, or the first) | never "sending" in the 3 sweeps after the trap; credited 777 within 160 sweeps (the row's 900 s busy mark), or past the dedupe window by the window path | `test/plants/finally_pull_first_attempt.py`, `test/plants/ml21_trap_after_pull.py` (the builds the modes run on) |
+| 5-2 | `leg`: every leg traps on its first attempt | the output leg never "sending" in the 3 sweeps after the trap, then paid once | `test/plants/finally_leg_first_attempt.py` |
+| 5-3 | a trap after the block check's await | as 5-1 | `test/plants/finally_after_verify.py` |
+| 5-4 | the `first` mode's plant applied to the `src/` of the commit "A round is never cheaper than trading at once; the launch module in content-addressed pieces" (before the outer `finally`) | the pull stays "sending": the check has teeth | |
+| 5-5 | TLA+ `live-traps-finally.cfg` and `live-traps.cfg` | see [TLA+](#tla-proofstla) | |
+
+### Entry bounds (8): `test/py/entry_bounds.py`
+
+| Line | Check | Pass | Broken version |
+|---|---|---|---|
+| 8-1 | ML-42 | its line | |
+| 8-2 | every (method, nat or int field) of the module's own `candid:service`, called from `test/canisters/Caller.mo` with 1 (the control) and with a 60,000-byte number | each 60,000-byte call refused with its reason, at a cost of at most 100 × the control + 10^8 instructions; state hash and `rowCount` unchanged | `test/plants/bounds_skip_swap.py`: red on `swap` and on no other method |
+| 8-4 | `--edges`: each bound at its edge, by ingress | the value at the bound accepted (or refused for another reason), one past it refused with the bound named in its reason | |
+
+### Timers (`test/py/timers.py`)
+
+The exchange's two recurring timers come back by themselves after a top-up, however close to its freezing reserve
+the canister ran, with rounds and pulls open. The balance is walked toward the freezing reserve by raising the
+freezing threshold (which the IC treats as spending): from 3,000 B cycles above it in 50 B steps, then from 148 B to
+0 in 2 B steps. The sweeper's tick is read at the ledger: a pull held by a busy fault is retried at every sweep, and
+the fault ledger counts the calls per memo. When the count stops rising, the timers have stopped; the fault is then
+switched off at the ledger and the threshold restored (the top-up).
+- **Pass:** after every stop and its top-up, within 90 s and with no call to the exchange, the held pull is credited;
+  proof 2: the round open at the stop settles within 90 s after its due time; at least one stop happens at 1,600 B or
+  below; after the whole walk a new held pull is credited and a new round settles.
+- Broken version: the same `src/` built with a compiler whose runtime has the timer defect this line was written
+  for (a stop at or below 1,600 B does not come back within 90 s). That compiler is named in `BUILD.md`
+  (`STANDALONE=1 compiler/rebuild-moc.sh`).
+
+### Journal retention (`test/py/retention.py`)
+
+One seeded world with finished rows, rows with claims, unknown legs and open pulls.
+- Proof 1, the exchange's own views: after `retentionSec` and the sweeps, every finished row is compacted and
+  `getRow` answers its chain index; no row with a claim, an unknown leg or an open pull is compacted, at any age.
+- Proof 2, independent: the chain recomputed from the receipts the test saved equals the canister's; `blockcheck.py`
+  matches every ledger block to a memo id, compacted rows included.
+- Release: faults off, held calls released, one claim taken; those rows finish and are compacted in turn, and the
+  chain still equals the test's.
+- **Pass:** 0 findings in both proofs. Broken version: `test/plants/retention_compact_claims.py` (a claim leg counts as
+  final): red in both proofs.
+
+### The resuming block search (S): `test/py/search.py`
+
+| Line | Case | Pass | Broken version |
+|---|---|---|---|
+| S-1 | `found_pull`, `found_leg`: the ledger applies the transfer and answers "busy" to every repeat; 61,000 filler blocks go on top and time passes the window | credited (or paid) within ceil(61,000 / 20,000) + 1 = 5 searches; proof 2: exactly one block with the memo, `blockcheck` 0 findings, books equal | `test/plants/search_restart.py` (the search restarts from the tip every sweep): red |
+| S-2 | `absent_pull`, `absent_leg`: the same with nothing applied | the pull ends failed, "not applied within the dedupe window", within 6 searches, with no block for its memo (and its row removed); the leg is sent again with new arguments and paid once | |
+| S-3 | `partial`, `archive`, `shrink`: the block applied under 30,000 filler blocks, and kept from the search for 6 sweeps (left out of answers; in an archive whose callback traps; the log length shortened) | neither failed nor credited in those sweeps; settled once the ledger answers in full | |
+| S-4 | `upgrade`: two search sweeps, then an upgrade | the search resumes from its range | |
+| S-5 | `above`: the transfer lands above the tip the search started from | found | |
+| S-6 | `openWork.searching` read at every sweep | 1 while the item's search is under way, 0 after | |
+
+### Paged lists (D): `test/py/pages.py`
+
+| Line | Check | Pass |
+|---|---|---|
+| D-2 | for each of the six lists, at limits 1, 7, 1,000 and 10^6, the pages from start 0 following `next` | their items in order equal the whole reply's items exactly; no page has more than min(limit, 1,000) items or more than its byte budget |
+| D-3 | positions | `total` equals the whole list's length (for `myClaimsPage`, the owner's payouts, paid ones included); a start at `total`, or at 2^64, gives no items and a null `next`; books equal |
+| D-4 | the state is big enough to page: `poolTicks` at least 2,000, `myClaims` at least 1,001, at least 50 pools and 10 launches | holds |
+
+The probe build `test/probes/page_bytes_small.py` (a 2,000-byte page budget) must also pass D-2: pages are then cut by
+bytes before the item cap. A probe is expected green, unlike a plant.
+
+### Isolated clears (A1): `test/py/clears.py`, `test/py/ml01.py`
+
+| Line | Case | Pass | Broken version |
+|---|---|---|---|
+| A1-1 | `breaker`: a pool stopped while due | its round is skipped (`clearSkips` 1) and clears after `dao_breaker`, the rest carried | |
+| A1-2 | `guard`: two clearing passes requested in the round the timer's pass starts | one pass at a time | `test/plants/clear_no_guard.py`: several passes at once, clears find their round gone |
+| A1-3 | `cancel`: the round's last order cancelled between the due list and its clear | the clear checks again and skips it | `test/plants/clear_no_recheck.py`: the round of a stopped pool cleared |
+| A1-4 | gates 6, 9 (with the upgrade during a pass) and 11 | their lines | |
+| ML-10, ML-01 | lessons | their lines | |
+
+### The ICP ledger (A2): `test/py/icp_ids.py`, `test/py/icp_ledger.py`
+
+| Line | Check | Pass | Broken version |
+|---|---|---|---|
+| A2-1 | 1,000 seeded accounts' identifiers, computed by `src/IcpBlocks.mo` in a canister (`test/harness/IcpIdHarness.mo`), in Python from the ICP ledger documentation, and by the ICP ledger's own `account_identifier` | all three agree | `test/plants/icp_id_crc_le.py` (CRC32 written little-endian): 1,000 findings |
+| A2-2 | `swap` against DFINITY's ICP ledger (`test/py/icpx.py`: the released wasm, at its id on an NNS subnet) | credited and paid, `blockcheck` 0 findings | |
+| A2-3 | `archive`, `archive_down`: the item's block archived, and the archive stopped | found in the archive; unknown while the archive is down, then settled | `test/plants/icp_no_archive.py`: unknown for good |
+| A2-4 | the S lines on ICP form, with 61,000 filler transfers | as S-1 to S-6 | `test/plants/search_restart.py` |
+
+### Cancels, governance doors, launch fee floor, fee forwarding, returned money (B1 to B5)
+
+| Line | Test | Pass | Broken version |
+|---|---|---|---|
+| B1-1 to B1-3 | `test/py/cancel_marks.py`: a large order then its cancel; two orders and one cancel; one each way, both cancelled | after the cancel the round's marked ways are rebuilt: a small swap the same way trades at once when no order is left that way, and waits when one is | `test/plants/cancel_keeps_marks.py`: B1-1 and B1-3 red, B1-2 green |
+| B2-1, B2-2 | `test/py/gov_doors.py` | the module's `candid:service` method set is exactly `test/expected_methods.txt`; each `dao_*` door does what it says, and called by anyone else it traps with the state unchanged | `test/plants/restore_direct_settings.py`: an extra method found |
+| B3-1, B3-2 | `test/py/launch_fees.py`: 1,000 tiny swaps in a graduated launch's pool, each followed by `collectLaunchFees` from a stranger | every accepted call pays the creator a share above the ledger fee in each token it collects, and the shares add up; a refused call leaves `rowCount` and the state hash unchanged | `test/plants/launch_fees_no_floor.py`: every call collects, findings in both proofs |
+| B4-1, B4-2 | `test/py/forward_message.py`: a fee splitter whose reply does not decode (`SplitterBad.mo`), 300 open payouts | every payout paid within ceil(300 / 200) + 1 sweeps; after the splitter is replaced (`SplitterGood.mo`) the forward resumes; `blockcheck` 0 findings | `test/plants/forward_inline.py` (the sweep awaits the forward): 0 of 300 paid |
+| B5-1, B5-2 | `test/py/refund_from.py`: six cases pulling from subaccount X (a refused swap, a partial fill, an unused deposit, unused launch input, a cancel, a launch fee refund) | every returning leg goes to (user, X), in the journal and on the ledger | `test/plants/refund_default.py`: all six red |
+
+### Cancel exits and arrival order (`test/py/cancel_at_clear.py`, `test/py/rounds.py`, `test/py/carry.py`)
+
+Side A fills in arrival order when the band binds, and a cancel of an order in an open round takes effect at that
+round's clear. The tests' comments call these two rules "design P".
+
+| Line | Test | Pass | Broken version |
+|---|---|---|---|
+| Ride | `rounds.py` (gate 6, `large_sandwich_ride`): the attacker arrives after the victims, rides N rounds for N = 1 to 6, then trades back once; seeds 20261181 to 20261185, pools of 10,000 and 100,000 | the attacker's value at the opening price is at most 0 on every seed and every N; gate 6 is 60 of 60 | `test/plants/arrival_prorata.py` (side A pro rata again): red; `roundref_prorata.py` (the second implementation left pro rata): gate 6 proof 2 red |
+| Front | `rounds.py`: the attacker arrives before the victims and cancels before its first clear | its order fills in that round | `test/plants/cancel_at_once.py` (the rest comes back at once): red |
+| C1 to C6 | `cancel_at_clear.py` | C1: an order in an open round, cancelled, stays in the round, takes its fill at the clear, and its output and returned rest equal the second implementation's on the snapshot before; C2: an order in the waiting lane comes back whole at once; C3: while paused, at once; C4: a stopped pool's round, at once; C5: a round past dueAt + roundSec, at once; C6: a round a moment past due, less than roundSec, marked, and it takes the clear; books equal | `test/plants/cancel_never_at_once.py` (stopped and overdue rounds also marked): C4 and C5 red |
+| 1c-7 | `rounds.py limit_partial`: ten large victims, a loose and a tight price limit | every fill of either is at or above its limit on the input it used; an order whose turn comes past its limit comes back whole; tight never fills below 0.2% under the opening price; books equal | `test/plants/round_no_floor.py` (a round's fill ignores the limit): red |
+| B1 under cancel exits | `cancel_marks.py`: one_clear, one_paused, left, both_clear | with a cancel at the clear a small same-way swap waits until the clear, then trades at once; with an immediate cancel the marks are rebuilt at once | `cancel_at_once.py`: one_clear and both_clear red |
+
+### Carried output paid once (CO): `test/py/carry.py`, `test/py/lessons.py`
+
+| Line | Test | Pass |
+|---|---|---|
+| CO-1 | `lessons.py april_sandwich` | the victim's row has exactly one "swap output" leg, the sum of its round outputs, received on the ledger less one ledger fee |
+| CO-2 | `carry.py multi` and `deadline`; `rounds.py` | each ended victim row has exactly one "swap output" leg; every row a round committed has at most one; books equal; the attacker's value at most 0 |
+| CO-3 | `carry.py held` | while an order carries after 2 rounds its row has no output leg; `getCarry`'s held equals the outputs its result line names; the output sits in escrow and the books are equal |
+| CO-4 | `carry.py upgrade` | an order carrying held output keeps `getCarry` (left, out, rounds, held) across an upgrade, and then ends with exactly one output leg, one transfer on the ledger |
+
+- Broken version: `test/plants/carry_pay_per_round.py` (each round's output paid at once): CO-1, CO-2 (multi) and
+  CO-3 red.
+
+### Standing orders (SO-1 to SO-8): `test/py/standing.py`, `test/py/standingref.py`
+
+`standingref.py` is an independent replay written from the rules of standing orders, not from the code:
+its own oracle (observations, averages, triggers, trailing highs, floors) and its own tick maths
+(`test/py/v3ref.py`); it shares no code with the exchange. The walk: 7 tokens, 30 pools, 10,000 orders from 200
+owners (limit 25%, stop 25%, trailing 20%, DCA 15%, scheduled 15%, both ways, 10% large), 2 hours in 5 s steps
+(1,440 steps, seed 20261128), with a 10% move held on one pool every 300 steps. Each step sets a whole second, so the
+replay's averages are exact integers.
+
+| Line | Pass | Broken version |
+|---|---|---|
+| SO-1, fires only on its trigger | proof 1: at every check, the orders fired are exactly the armed orders whose condition holds on that check's average; proof 2: the replay's averages and fired sets equal the exchange's at every check (0 differences); each DCA slice's due is read from its drawn time | `test/plants/standing_spot_trigger.py` (triggers read the spot tick) |
+| SO-2, never below the floor | every execution's minimum equals its floor and its output is at least that, read from the ledger blocks; a floor-miss case on 40 orders: each `#keep` order is active again with its input back, each `#refund` order ended with its rest returned | `standing_no_floor.py` (minimum 0) |
+| SO-3, exactly once | at most one execution row per firing or DCA slice; inputs + fees + left + returns = total exactly; 200 orders firing in one check across an upgrade each execute once; on a test build that traps one pool's executions (`standing_trap_one.py`), that pool's orders stop with their escrow intact and the others execute once | `standing_requeue.py` (a fired order queued again) |
+| SO-4, stop hunting fails | 100 stops each way, pushes of 10% and 30% undone at once: every fire on a push has its level passed by the replay's average; the hunter's net over each push and undo is below 0; every fired stop fills at or above its floor or comes back whole; a 10% move held fires each crossed stop within two checks | `standing_window_zero.py` (window 0: the average is the spot price) |
+| SO-5, DCA protected | every slice is in a round; 5 seeds × 8 attacker sizes from 10^10 to 10^11 around a slice: the attacker's value at the opening price is at most 0 at every size and seed, and every slice fill meets its prorated floor | `standing_dca_instant.py` (slices in the instant lane); `dca_fixed_time.py` (slices at fixed times): red |
+| SO-6, escrow exact | after every step and call, books equal the ledgers and escrow holds every order's left and reserve; every cancel and expiry, also while paused, pays the order's `from` subaccount exactly its left less the ledger fee | `standing_refund_caller.py` (returns to the caller's default account) |
+| SO-7, bounded work | every standing check costs at most a + p·P + b·k + c·m instructions (P pools checked, k orders fired or re-armed, m trailing entries popped; a = 5×10^6, p = 2.5×10^6, b = 4×10^6, c = 1.5×10^6) and no standing message above 20×10^9; runs: 10,000 orders in one pool with up to 500 fires a check; 10,000 trailing orders popped by one new high; the walk; the counts equal the replay's | `standing_full_scan.py` (every check reads every order) |
+| SO-8, upgrade | `moc --stable-compatible` from the earlier builds; from each earlier build, gate 9 with this build as the target, each pool's ring seeded and `getAverage` answering after one window (`standing_upgrade.py`); within this build, the walk upgraded at step 720: orders, rings, trailing stacks and the fired queue equal across the upgrade, and SO-1, SO-3 and SO-6 hold on the upgraded walk; pending DCA draws are kept: every returned order's replacement slice is due in [base − j, base] | `standing_transient_ring.py` (rings not kept); `draws_dropped_on_upgrade.py` (pending draws dropped) |
+
+DCA slice times: a slice that comes back while the order has moved on keeps its turn (`standing_trap_dca_second.py`
+is the test build for that case), and a draw is applied once (`test/plants/draw_kept.py` makes "drawn once" red).
+
+### Launch modules on the list (LM-1 to LM-5): `test/py/launchlist.py`
+
+| Line | Pass |
+|---|---|
+| LM-1 | a module not on the current list: the validator refuses it naming the hash, the target traps, nothing is approved |
+| LM-2 | add, then approve: while the money-settings change that adds it waits, the validator accepts it and names the entry; after the upload and activation the module is in use |
+| LM-3 | while a waiting change leaves a module out, approving that module is refused |
+| LM-4 | a change that leaves out a module in use is refused (validator and target), the pending list unchanged: (a) the module in use, (b) the approved module while its pieces upload, (c) the module a launch ledger runs |
+| LM-5 | a change that leaves out a module nothing uses is accepted and takes effect |
+
+- Broken version: `test/plants/launch_no_list_check.py` (the approval skips the list): LM-1 red.
+
+### Ledger gates (G1 to G4), and F-1 and F-2
+
+| Line | Test | Pass | Broken version |
+|---|---|---|---|
+| G1, no double payout on a ledger without deduplication | `test/py/nodedup.py`, the fault ledger's deduplication off | G1-1, G1-2: a payout and a pull applied while the reply is held past the timeout: one block with the memo, settled at it, one call with the memo; G1-3, G1-4: a request held before it applies and released after its absence was proven and it was sent again: the second block found within 20 sweeps, the breaker trips, `duplicates` records both, a pull's extra amount goes back to the payer and a payout's is the shortfall; G1-5: listing refuses a module not on `ledgerModules` (validator and target); G1-6: a ledger upgraded off the list gets no repeat after doubt, its breaker trips and the item is settled from its blocks | `test/plants/g1_resend_on_timeout.py` (a repeat sent at once after doubt): G1-1 and G1-2 red |
+| G2, the launch ledger's refusal of a repeat | `test/py/medup.py`, on the pinned ICRC-ME module | a leg paid at t0; the module's deduplication map filled to its cap at t0 + 12 h + 60 s; at t0 + 13 h the same transfer is refused (`Duplicate` or `TemporarilyUnavailable`) with one block; a leg paid while the map is full is paid exactly once; total supply equals the balances the blocks give | the module's earlier build, which evicts entries at the cap: a second block |
+| G3, overlapping sweeps | `test/py/oversweep.py`: a payout whose block reads are each answered 100 s late, so one attempt outlasts the 900 s sweep lease | in each of three cases, one block with the memo, the payout paid at it, the in-flight count back to 0, nothing left sending, books equal, never two of the payout's calls inside the ledger at once | `test/plants/g3_no_entry_check.py` (`payOnce` without its entry check) |
+| G4, no caller-supplied block indices | `test/py/noblockargs.py`, over the module's own `candid:service` | no argument at any depth has a field named for a ledger block or transaction; every unnamed `nat` argument is on the reviewed list with what it is | `test/plants/g4_block_arg.py` (a method that takes a block index) |
+| F-1, a payment proven absent gets its reply | `test/py/paid_reply.py`: swap, addLiquidity, a launch buy and placeStanding, with the pull refused twice and no block | each replies `#err("payment did not arrive: …")` naming the ledger's refusal, with no trap; the row and its pulls are gone; books equal; no new block | `test/plants/notpaid_pullof.py`: each case traps |
+| F-2, no repeat without the search after an outcome not seen | `test/py/nodedup_unknown.py`, deduplication off, eight cases: applied then busy, applied then refused, applied and answered Ok with the block hidden from reads, and Ok without applying, each for a payout and a pull | one block with the memo, the item paid or credited at it, calls with the memo 1 (2 where the first was not applied; 1 while the block is hidden), books equal, no duplicates, breaker off | the `src/` before the fix (`F2_EXPECT_OLD=1`): the six applied cases each show two or more transfers |
+
+### Bounded state reads (SJ): `test/py/statepages.py`
+
+- SJ-1: on a reference build that also has the whole-state read (`test/plants/wholeread.py`, test only), the pages of
+  sections 0 to 5 read at take 1, 7, 200 and 500 equal the whole read byte for byte at every step, with and without
+  300 swaps after each step, while the whole read answers.
+- SJ-2: on the exchange, every page at take 200 answers at every step up to the largest test (thousands of positions),
+  including past the point where the whole read is refused.
+- SJ-6: section 6 and an `after` past the end give empty text and no next; take 0 reads as 1 and 10^6 as 500.
+- Broken version: `test/plants/state_page_drop_boundary.py` (each page after a section's first drops its first item):
+  SJ-1 red.
+
+### Part B: the pool engine against v3-core at scale
+
+The engine's own `Pool` module runs in a test canister (`test/harness/PoolStep.mo`); v3-core, unmodified, runs on
+anvil through `oracle/src/PoolOracleStep.sol`. `test/py/v3step.py` sends the same chunks of operations to both and
+compares every word of every operation's row (status, amounts, price, tick, liquidity, fee growth, the DAO part, the
+position, its range ticks, the balances) and its crossed ticks; the first difference stops the run and names the
+operation, the word and both values.
+
+| Line | Test | Pass |
+|---|---|---|
+| S1 | `v3step.py` on gate 3's books, and gate 3 itself | 0 differences on every operation; one changed word in the engine's row stops the comparison there |
+| S2 | `gate2grid.py`: every combination of named edge values, through v3-core, the Python reference and the Motoko maths | equal bytes on every row |
+| S3 | `v3gen.py`: 1,000,000 generated operations on one pool at each fee level, aimed at the pool's current state | 0 differences on every operation |
+| S4 | `v3hist.py`: a real pool's history from its events | 0 differences, and v3-core's rows equal the chain's events |
+| S5 | `v3first.py` and `v3step.py` with `test/plants/swap_fee_round_down.py` (one fee rounded down instead of up) | the comparison stops at exactly the first operation the plant changes, on a word it changes |
+
+The client checks: `test/py/stepat_test.py` (a chunk sent again after a lost reply is answered with the saved rows and
+does not run twice), `test/py/pic_submit_once_test.py` (an update is submitted once under every fault at the HTTP
+layer) and `test/py/pic_retry_test.py` (every retry in the PocketIC client is logged: R18-1, R18-2).
+
+### Memory soak (`test/py/soak.py`)
+
+The exchange through its public methods: gate 1's world with its faults off, 300,000 operations (gate 1's mix, a
+standing order placed or cancelled about one step in eight, a full round of 200 large orders every 5,000), journal
+retention at its one-day minimum, and one upgrade at operation 150,000. Memory (m) and the runtime's largest live data
+(L) are read every 10,000 operations.
+
+- S1: every sample m ≤ m₀ + 2·L + 4 × 32 MiB (the incremental collector may copy the live data into free 32 MiB
+  partitions).
+- S2: every m ≤ 1.5 GiB.
+- S3: max L over the second half ≤ 1.25 × max L over the first half + 32 MiB, and max m over the last quarter ≤ max m
+  over the first three quarters + 32 MiB.
+- S4: after the upgrade, m within the S1 bound and the earlier maximum + 32 MiB, and the heap within its earlier
+  maximum + 32 MiB.
+- Not vacuous: 300,000 operations, at least 30 full rounds, 10,000 standing orders placed and 1,000 fired, 1,000 launch
+  buys and sells, and at least one compaction.
+- Broken version: `test/plants/soak_keeps_ops.py` (swap, addLiquidity and placeStanding keep their arguments in a
+  hidden list), 100,000 operations: red on S3.
+
+### Plants for the lessons lines
+
+Each changes one rule; the named line must be red on it: `swap_keeps_args.py` (ML-37), `allowance_refusal_takes_row_id.py`
+(ML-37w), `refusal_takes_row_id.py` (ML-C6), `clear_one_per_pass.py` (ML-01), `compress_truncate.py` (ML-C4),
+`fmt_id_unbounded.py` (ML-40), `inspect_no_arg_bound.py` (ML-08), `keep_caller_blob.py` (ML-04), `limit_used_all.py`
+(ML-C8), `protocol_fee_round_up.py` (ML-C3, C5, C10).
+
+---
+
+## Formal checks
+
+### SMT (`proofs/smt/`)
+
+`python3 proofs/smt/run.py` runs every script and prints each statement's status. On z3 4.13.0 every statement gives
+the status below. Three statements are "unknown" as one formula within the 600 s limit and are proved as a chain of
+lemmas in `m4_lemmas.py`: M2's width monotonicity of amount0 rounded up, and M4's two exact-input statements (input
+plus fee at most the amount remaining; the next price between the current price and the target). On z3 5.4.1, M9c2
+also stays "unknown".
+
+| Line | Script | Pass | Broken version |
+|---|---|---|---|
+| M1 | `m1_muldiv.py`, `m1_fullmath.py` | every statement unsat | planted transcription error: sat |
+| M2 | `m2_amount_delta.py` | unsat (width monotonicity of amount0 rounded up: via the lemma chain) | sat |
+| M3 | `m34_swap_step.py`, `m34_plants.py`, `m3m4_output.py` | unsat | sat |
+| M4 | `m4_lemmas.py`, `m3m4_output.py` | the lemma chains unsat, every glue's hypotheses satisfiable | plant (fee not taken; no cap) sat |
+| M6 | `m6_tick.py`, `m6_boundaries.py` | monotonicity unsat; every tick boundary right on the transcription | sat |
+| M7 | `m7_curve.py` | unsat on the states the curve reaches; the general statement sat, as expected | sat |
+| M8 | `m8_round.py` | 130 statements unsat | sat |
+| M9 | `m9_band.py` | (a), (c) unsat; (b) sat | sat |
+| vectors | `vectors.py` | each transcription equals `test/py/v3ref.py` on 2,000 vectors per function | the plants differ |
+
+### TLA+ (`proofs/tla/`)
+
+| Config | Property | Pass |
+|---|---|---|
+| `safety.cfg`, `safety-finally.cfg` | `TypeOK`, `Safety` | no violation; the bounds and state counts printed |
+| `live.cfg`, `live-traps-finally.cfg` | `EveryItemEnds` | holds |
+| `live-traps.cfg` | `EveryItemEnds` without the outer `finally` | violated: an item stays "sending" |
+| `no-ic1.cfg` | `Safety` without assumption IC-1 | violated |
+| `plant-noproof.cfg` | `Safety` with the doubt rule's block search removed | violated |
+| `plant-noproof-leg.cfg`, `plant-noproof-leg-double.cfg` | the same, payouts only | holds: the block search before a repeat finds the block first |
+| `plant-noproof-leg-41.cfg`, `plant-noproof-leg-double-41.cfg` | the same, with the search only after doubt (`SearchUnknown = FALSE`) | violated |
+| `safety-nodedup.cfg` | `TypeOK`, `Safety` on a ledger that does not refuse a repeat (`Dedup = FALSE`) | holds |
+| `nodedup-late.cfg` | `NoDouble`, `Dedup = FALSE` and IC-1 dropped | violated |
+| `live-nodedup-late.cfg` | `DoubleDetected`: every second block for one memo trips the breaker | holds |
+| `plant-resend-nodedup.cfg`, `plant-unknown-resend-nodedup.cfg` | `NoDouble`, `Dedup = FALSE`, a repeat with no search / the search only after doubt | violated |
+
+### Trace validation (TV)
+
+| Line | Test | Pass | Broken version |
+|---|---|---|---|
+| TV-0 | `test/py/tracecheck_selftest.py`: hand-written traces with known verdicts (`test/tv/selftest-cases.json`) | every verdict as written | the cases include traces that must be rejected |
+| TV-1 | gates 4, 8, 9 and 10 run with `XC_TRACE=<dir>`, then `test/py/tracecheck.py` | every trace accepted | |
+| TV-2 | `test/py/tv2.py` (gate 4's R7 alone, traced), then `test/py/tv2_line2.py` | `accept` on the exchange | the commit "Deposits sized at entry…" (R7's gap): `reject`, at the leg's re-queue, before the line with the second payout |
+
+---
+
+## Running
+
+Build the modules once, then run a suite with the exchange's wasm in `XC_WASM`:
+
+```sh
+./test/build_modules.sh                                   # .build/*.wasm, with $MOC (BUILD.md)
+XC_WASM=.build/exchange.wasm python3 test/py/regress.py .runs/regress
+./test/run_gates.sh .build/exchange.wasm mybuild 04:regress 05:gate5 G:gate_g
+```
+
+- PocketIC: `pocket-ic-server` on `PATH`, or `POCKET_IC_BIN`. It binds unix sockets under `TMPDIR`, whose path must
+  be short (under about 80 bytes); `run_gates.sh` uses `.tmp/` in the tree, or `GATE_TMPDIR`.
+- Python packages: `ic-py` (the `ic` module) and `requests`.
+- Gate 2 and gate 3: Foundry's `forge` and solc 0.7.6 in `oracle/foundry/bin/`, and v3-core at
+  `oracle/V3_CORE_COMMIT` in `oracle/v3-core/`.
+- SMT: `z3-solver` 4.13.0 in `tools/fv-venv/` (the statuses above are on 4.13.0; z3 5.4.1 leaves
+  M9c2 "unknown" within the 600 s limit). TLA+ and trace validation: Java and `tools/tla/tla2tools.jar`.
+- Launch tests (and the B2 and B5 lines, which open launches): the ICRC-ME ledger module (`Menese-Protocol/ICRC-ME`) at
+  `.build/icrc_me.wasm`; `VERIFICATION.md` gives the SHA-256 of the one used for the results. The ICP
+  ledger tests: the released ICP ledger wasm at `pocket-ic/ledger.wasm.gz`, pinned by hash in `test/py/icpx.py`.
+- Gate G: the SNS governance interface at `.build/sns/sns_governance.did`, and the DAO's fee-splitter module at
+  `.build/splitter.wasm` (pinned by hash in `test/py/gate_g.py`).
+- Gate 9's stage "an open round left by a build that kept no round flow": that build at `.build/exchange-prev.wasm`
+  (or `XC_PREV_WASM`), built with `build.sh` from the `src/` of the commit "Governance through the DAO's generic
+  functions, and the DAO package".
+- A plant: copy the tree, run the plant on the copy (`B_ROOT=<copy> python3 test/plants/<plant>.py`, or with the
+  tree as its argument where its docstring says so), build the copy, and run the test on that wasm.
+
+`VERIFICATION.md` lists the exact versions and hashes used for the results on this commit.
