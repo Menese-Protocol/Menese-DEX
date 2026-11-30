@@ -3,7 +3,8 @@
 /// One canister holds every pool, the journal and the two books:
 ///   - each pool's reserves (src/engine/Pool.mo), and
 ///   - what is owed to people (payout legs not yet delivered, including visible claims),
-///   - plus escrow: tokens pulled in for a request that has not committed yet.
+///   - plus escrow: tokens pulled in for a request that has not committed yet, and the output a carried order's
+///     rounds have given it, held until the order ends and then paid in one leg.
 /// Per token, reserves + escrow + owed must equal the ledger balance of this canister.
 ///
 /// Every request is a journal row. Every ledger transfer (pull in, pay out) has a fixed memo made
@@ -43,9 +44,10 @@ import S "Settings";
 import R "engine/Round";
 import C "engine/Curve";
 import B "engine/Bounds";
+import SO "engine/Standing";
 import Sha256 "mo:sha2/Sha256";
 
-persistent actor class Exchange(init : { governance : Principal; paused : ?Bool }) = self {
+persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule] }) = self {
 
   // ── Types ──────────────────────────────────────────────────────────────────────────
 
@@ -110,6 +112,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
 
   var settings : S.Settings = S.defaults();
   var paused = switch (init.paused) { case (?p) p; case null false };
+  /// The ledger modules known to refuse a repeated transfer: the defaults, and those the install
+  /// argument adds. Governance changes the list through dao_fee_settings.
+  var ledgerModules : [S.LedgerModule] = do {
+    let l = Array.concat(S.ledgerModulesDefault(), switch (init.ledgerModules) { case (?x) x; case null [] });
+    switch (S.modulesCheck(l)) { case (?e) Runtime.trap(e); case null {} };
+    l
+  };
+  var pendingModules : ?[S.LedgerModule] = null;
   var nextId : Nat = 1;
   let tokens = Map.empty<Principal, TokenInfo>();
   let pools = Map.empty<Nat, PoolRec>();
@@ -165,6 +175,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// output it has had, and the rounds it was filled in. The order waits for its first pool's next round.
   type Carry = { var left : Nat; var out : Nat; var rounds : Nat };
   let carries = Map.empty<Nat, Carry>();
+  /// Per carried order: the output its rounds have given it and that is not paid yet. It is held in escrow on the
+  /// order's output token and leaves in one "swap output" leg when the order fills or its rest comes back.
+  let heldOut = Map.empty<Nat, Nat>();
+  /// Orders in an open round cancelled by their owner: each takes its fill at that round's
+  /// clear, and its rest comes back whole right after.
+  let cancelsAtClear = Set.empty<Nat>();
+  func heldOf(id : Nat) : Nat { switch (Map.get(heldOut, Nat.compare, id)) { case (?v) v; case null 0 } };
+  /// The order's held output and `more` (the output of the round it ends in), out of escrow and paid in one leg.
+  func payOut(r : Row, q : SwapReq, more : Nat) {
+    let held = switch (Map.take(heldOut, Nat.compare, r.id)) { case (?v) v; case null 0 };
+    if (held > 0) subFrom(escrow, q.tokenOut, held);
+    addLeg(r, q.tokenOut, r.caller, q.to, held + more, "swap output");
+  };
   /// The input an order takes into its next round: what is left of it after earlier fills, or all of it.
   func grossOf(r : Row, q : SwapReq) : Nat { switch (Map.get(carries, Nat.compare, r.id)) { case (?c) c.left; case null q.amountIn } };
   func carryText(c : Carry) : Text { "filled in " # Nat.toText(c.rounds) # " round" # (if (c.rounds == 1) "" else "s") # ", out " # Nat.toText(c.out) };
@@ -276,6 +299,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       let s = await (with timeout = timeoutSec()) l.icrc1_symbol();
       (f, d, s)
     } catch (e) { return #err("ledger did not answer: " # Error.message(e)) };
+    switch (await* moduleKnown(ledger)) { case (#ok _) {}; case (#err e or #unknown e) return #err(e) };
     switch (await* blockLog(ledger)) {
       case (#icrc3) Map.remove(icpRead, Principal.compare, ledger);
       case (#icp) Map.add(icpRead, Principal.compare, ledger, ());
@@ -294,6 +318,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
 
   func trip(t : TokenInfo, why : Text) { t.breaker := true; t.breakerReason := why };
+
+  transient let ic00 : actor { canister_info : shared { canister_id : Principal; num_requested_changes : ?Nat64 } -> async { module_hash : ?Blob } } = actor ("aaaaa-aa");
+
+  /// The ledger's module, judged against ledgerModules: #ok with its hash and name when it is on the list; #err
+  /// naming it when it is not; #unknown when it could not be read.
+  func moduleKnown(ledger : Principal) : async* { #ok : (Text, Text); #err : Text; #unknown : Text } {
+    let h = try { (await ic00.canister_info({ canister_id = ledger; num_requested_changes = null })).module_hash }
+      catch (e) { return #unknown("the ledger's module could not be read: " # Error.message(e)) };
+    switch h {
+      case null #err("the ledger has no module installed");
+      case (?b) {
+        for (m in ledgerModules.values()) { if (m.hash == b) return #ok((hex(b), m.name)) };
+        #err("the ledger's module " # hex(b) # " is not one known to refuse a repeated transfer (setting ledgerModules)")
+      };
+    }
+  };
   func feeOf(t : Principal) : Nat { switch (Map.get(tokens, Principal.compare, t)) { case (?i) i.fee; case null 0 } };
 
   // ── Settings: set by governance, checked against the hard bounds, effective after the delay ──
@@ -305,6 +345,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         settings := ps.settings;
         pendingSettings := null;
         switch (pendingRetentionSec) { case (?v) { retentionSec := v; pendingRetentionSec := null }; case null {} };
+        switch (pendingStanding) { case (?v) { standingSet := v; pendingStanding := null }; case null {} };
+        switch (pendingModules) { case (?v) { ledgerModules := v; pendingModules := null }; case null {} };
         for (x in Map.values(pools)) x.pool.daoDen := settings.daoFeeDen;
         true
       };
@@ -315,6 +357,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Anyone may call this once the delay has passed; the sweeper also does it.
   public func activateSettings() : async Bool { activateDue() };
   public query func getPendingSettings() : async ?{ settings : S.Settings; at : Nat64 } { pendingSettings };
+  public query func getLedgerModules() : async { current : [S.LedgerModule]; pending : ?[S.LedgerModule] } { { current = ledgerModules; pending = pendingModules } };
 
   // ── Ledger calls with checked replies ─────────────────────────────────────────────
 
@@ -421,7 +464,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         budget -= (hi - lo : Nat);
       };
       if (s.low == 0) s.bottom := true;
-      if (s.bottom and s.top == tip) { Map.remove(searches, Nat.compare, id); #absent } else #unknown
+      // the proven range is kept: the next search for the same arguments reads only the blocks that arrive above it
+      if (s.bottom and s.top == tip) #absent else #unknown
     } catch (_) { #unknown }
   };
 
@@ -449,6 +493,122 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     }
   };
 
+  // ── A second block for one transfer ─────────────────────────────
+  // Each request runs at most once, so a second block with an item's memo can only come from a repeat sent while an
+  // earlier request was still undelivered. An item settled after more than one send that followed doubt is watched
+  // until its dedupe window closes; a second block trips the token's breaker.
+
+  type Watch = {
+    id : Nat; token : Principal; kind : { #pull; #leg }; first : Nat; e : L.Expect; created : Nat64; amount : Nat;
+    var low : Nat; var top : Nat; var bottom : Bool; var started : Bool;
+  };
+  public type DupRecord = { item : Nat; token : Principal; kind : { #pull; #leg }; first : Nat; second : Nat; amount : Nat; at : Nat64 };
+  let watches = Map.empty<Nat, Watch>();
+  let dupRecords = List.empty<DupRecord>();
+  let shortfall = Map.empty<Principal, Nat>(); // per token: what a payout made twice took from the books
+  /// Tokens whose ledger module was found not to be on ledgerModules at a repeat after doubt: no repeat is sent
+  /// there until governance clears the token's breaker.
+  let noRepeat = Map.empty<Principal, Text>();
+  var watchCursor : Nat = 0;
+  let WATCH_BUDGET = 2_000; // blocks all watches read in one sweep, together
+  let WATCH_EACH = 20; // watches advanced in one sweep
+  let DUP_RETURN = "returned: a second transfer of one pull";
+
+  func watchAdd(id : Nat, token : Principal, kind : { #pull; #leg }, first : Nat, e : L.Expect, created : Nat64, amount : Nat) {
+    if (Map.containsKey(watches, Nat.compare, id)) return;
+    Map.add(watches, Nat.compare, id, { id; token; kind; first; e; created; amount; var low = 0; var top = 0; var bottom = false; var started = false });
+  };
+
+  /// As searchChunk, but a match at block `skip` (the item's own block) does not count.
+  func chunkOther(token : Principal, e : L.Expect, lo : Nat, hi : Nat, skip : Nat) : async* { #found : Nat; #clear : Nat; #unknown } {
+    let g = await* getBlocks(token, lo, hi - lo : Nat);
+    var oldest : Nat = 2 ** 64;
+    let seen = Map.empty<Nat, ()>();
+    for ((i, b) in g.blocks.values()) {
+      if (i != skip and blkMatches(b, e)) return #found(i);
+      switch (blkTs(b)) { case (?t) { if (t < oldest) oldest := t }; case null {} };
+      if (i >= lo and i < hi) Map.add(seen, Nat.compare, i, ());
+    };
+    if (Map.size(seen) < (hi - lo : Nat)) #unknown else #clear(oldest)
+  };
+
+  func dupFound(w : Watch, second : Nat) {
+    if (not Map.containsKey(watches, Nat.compare, w.id)) return;
+    Map.remove(watches, Nat.compare, w.id);
+    List.add(dupRecords, { item = w.id; token = w.token; kind = w.kind; first = w.first; second; amount = w.amount; at = now() });
+    let what = switch (w.kind) { case (#pull) "pull"; case (#leg) "payout" };
+    switch (Map.get(tokens, Principal.compare, w.token)) {
+      case (?t) trip(t, "two blocks (" # Nat.toText(w.first) # " and " # Nat.toText(second) # ") carry the memo of " # what # " " # Nat.toText(w.id) # ": the ledger applied a repeated transfer");
+      case null {};
+    };
+    switch (w.kind) {
+      case (#pull) {
+        // the second transfer's amount goes back to the payer, as a payout of the pull's row
+        switch (Map.get(pulls, Nat.compare, w.id)) {
+          case (?p) { switch (Map.get(rows, Nat.compare, p.row)) { case (?r) addLeg(r, p.token, p.from.owner, p.from, p.amount, DUP_RETURN); case null {} } };
+          case null {};
+        };
+      };
+      case (#leg) addTo(shortfall, w.token, w.amount);
+    };
+  };
+
+  /// Advances one watch by at most `budget0` blocks, as findByMemo walks: the new blocks above the range first, then
+  /// on down to the item's created_at_time less 120 s. Returns the blocks read.
+  func watchOne(w : Watch, budget0 : Nat) : async* Nat {
+    var budget = budget0;
+    let tip = (await* getBlocks(w.token, 0, 0)).tip;
+    if (not w.started) { w.low := tip; w.top := tip; w.started := true };
+    if (tip < w.top) return 0;
+    while (w.top < tip and budget > 0) {
+      let lo = w.top;
+      let hi = Nat.min(tip, lo + Nat.min(SEARCH_CHUNK, budget));
+      switch (await* chunkOther(w.token, w.e, lo, hi, w.first)) {
+        case (#found b) { dupFound(w, b); return (budget0 - budget : Nat) };
+        case (#unknown) return (budget0 - budget : Nat);
+        case (#clear _) { if (lo <= w.top and hi > w.top) w.top := hi };
+      };
+      budget -= (hi - lo : Nat);
+    };
+    while (not w.bottom and w.low > 0 and budget > 0) {
+      let hi = w.low;
+      let lo = if (hi > Nat.min(SEARCH_CHUNK, budget)) hi - Nat.min(SEARCH_CHUNK, budget) : Nat else 0;
+      switch (await* chunkOther(w.token, w.e, lo, hi, w.first)) {
+        case (#found b) { dupFound(w, b); return (budget0 - budget : Nat) };
+        case (#unknown) return (budget0 - budget : Nat);
+        case (#clear oldest) {
+          if (hi >= w.low and lo < w.low) w.low := lo;
+          if (oldest + 120_000_000_000 < Nat64.toNat(w.created)) w.bottom := true;
+        };
+      };
+      budget -= (hi - lo : Nat);
+    };
+    if (w.low == 0) w.bottom := true;
+    // the watch ends once the item's dedupe window has closed and every block up to the tip has been read
+    if (w.bottom and w.top == tip and now() > w.created + WINDOW + 120_000_000_000) Map.remove(watches, Nat.compare, w.id);
+    (budget0 - budget : Nat)
+  };
+
+  /// Each sweep: at most WATCH_EACH watches from a cursor, WATCH_BUDGET blocks for all of them.
+  func watchSweep() : async* () {
+    var budget = WATCH_BUDGET;
+    let ids = List.empty<Nat>();
+    for ((id, _) in Map.entries(watches)) { if (id >= watchCursor and List.size(ids) < WATCH_EACH) List.add(ids, id) };
+    for ((id, _) in Map.entries(watches)) { if (id < watchCursor and List.size(ids) < WATCH_EACH) List.add(ids, id) };
+    for (id in List.values(ids)) {
+      if (budget == 0) return;
+      switch (Map.get(watches, Nat.compare, id)) {
+        case (?w) { let used = try { await* watchOne(w, budget) } catch (_) { 0 }; budget -= Nat.min(used, budget); watchCursor := id + 1 };
+        case null {};
+      };
+    };
+  };
+  func watchTask() : async () { await* watchSweep() };
+
+  public query func duplicates() : async { found : [DupRecord]; watching : Nat; shortfall : [(Principal, Nat)] } {
+    { found = List.toArray(dupRecords); watching = Map.size(watches); shortfall = Iter.toArray(Map.entries(shortfall)) }
+  };
+
   /// Drops the search entries of items that have ended or were sent again with new arguments (each sweep).
   func pruneSearches() {
     let gone = List.empty<Nat>();
@@ -465,13 +625,28 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     p.state := #credited(block);
     Map.remove(openPulls, Nat.compare, p.id);
     addTo(escrow, p.token, p.amount);
+    if (p.doubt and p.attempts >= 2) watchAdd(p.id, p.token, #pull, block, pullExpect(p), p.created, p.amount);
   };
 
   func failPull(p : Pull, why : Text) { p.state := #failed(why); Map.remove(openPulls, Nat.compare, p.id) };
 
-  /// One attempt to pull. Repeats always send identical arguments.
+  /// The pulls and payouts (one id space) an attempt is working on now. An attempt awaits inside its block search
+  /// as well as inside its transfer, while the item stays queued or unknown, so the state alone does not keep a
+  /// second attempt out: a sweep that started after an earlier one outlasted its lease, or a caller's own message,
+  /// could otherwise work the same item at once. Transient: no attempt outlives an upgrade.
+  transient let working = Map.empty<Nat, ()>();
+
+  /// One attempt to pull, and only one at a time: the entry check (the state, and no other attempt on this pull)
+  /// runs before any await.
   func pullOnce(p : Pull) : async* () {
     switch (p.state) { case (#queued or #unknown) {}; case _ return };
+    if (Map.containsKey(working, Nat.compare, p.id)) return;
+    Map.add(working, Nat.compare, p.id, ());
+    try { await* pullOnceDo(p) } finally { Map.remove(working, Nat.compare, p.id) };
+  };
+
+  /// The attempt itself. Repeats always send identical arguments.
+  func pullOnceDo(p : Pull) : async* () {
     let ?t = Map.get(tokens, Principal.compare, p.token) else { failPull(p, "token not listed"); return };
     if (now() > p.created + WINDOW - MARGIN) {
       // the ledger can no longer dedupe a repeat: find out from its blocks instead
@@ -481,6 +656,29 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         case (#unknown) {};
       };
       return;
+    };
+    if (p.doubt or p.state == #unknown) {
+      // an earlier attempt's outcome is not proven: the blocks are read before anything is sent again, since a
+      // ledger need not refuse an identical request (ICRC-1's deduplication is a SHOULD). With a reply seen, that
+      // attempt has ended and a proven absence is enough; with no reply seen (doubt), the IC gives no point after
+      // which it can no longer run, and a repeat goes only to a ledger whose module is known to refuse one
+      //
+      switch (await* findByMemo(p.id, p.token, pullExpect(p), p.created)) {
+        case (#found b) { switch (p.state) { case (#queued or #unknown) creditPull(p, b); case _ {} }; return };
+        case (#unknown) return;
+        case (#absent) {};
+      };
+      if (p.doubt) {
+        // proven absent: a ledger already found to run a module not on the list gets no repeat (blocks only)
+        if (Map.get(noRepeat, Principal.compare, p.token) != null) return;
+        switch (await* moduleKnown(p.token)) {
+          case (#ok _) {};
+          case (#unknown _) return;
+          case (#err e) { Map.add(noRepeat, Principal.compare, p.token, e); trip(t, "no repeat after doubt: " # e); return };
+        };
+      };
+      // still this item's turn: nothing else settled it during the awaits above
+      switch (p.state) { case (#queued or #unknown) {}; case _ return };
     };
     p.state := #sending; p.attempts += 1; t.inFlight += 1;
     // the outer finally runs on every exit from this attempt, and in the cleanup when any continuation in it
@@ -536,6 +734,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     g.state := #paid(block);
     Map.remove(openLegs, Nat.compare, g.id);
     subFrom(owed, g.token, g.amount);
+    if (g.doubt and g.attempts >= 2) watchAdd(g.id, g.token, #leg, block, legExpect(g), g.created, g.amount);
   };
 
   func newLeg(row : Nat, token : Principal, owner : Principal, to : Account, amount : Nat, why : Text) : Nat {
@@ -553,10 +752,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     id
   };
 
-  /// One attempt to pay a leg. Repeats send identical arguments; arguments change only after the
-  /// earlier ones are proven not applied.
+  /// One attempt to pay a leg, and only one at a time: the entry check (the state, and no other attempt on this
+  /// leg) runs before any await.
   func payOnce(g : Leg) : async* () {
     switch (g.state) { case (#queued or #unknown) {}; case _ return };
+    if (Map.containsKey(working, Nat.compare, g.id)) return;
+    Map.add(working, Nat.compare, g.id, ());
+    try { await* payOnceDo(g) } finally { Map.remove(working, Nat.compare, g.id) };
+  };
+
+  /// The attempt itself. Repeats send identical arguments; arguments change only after the earlier ones are proven
+  /// not applied.
+  func payOnceDo(g : Leg) : async* () {
     let ?t = Map.get(tokens, Principal.compare, g.token) else { g.state := #claim("token not listed"); return };
     if (g.amount <= g.fee) { g.state := #claim("below the ledger fee"); return };
     if (now() > g.created + WINDOW - MARGIN) {
@@ -566,6 +773,26 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         case (#unknown) {};
       };
       return;
+    };
+    if (g.doubt or g.state == #unknown) {
+      // as for a pull: the blocks first for every outcome not proven, and after doubt a repeat only to a ledger
+      // whose module is known to refuse one
+      switch (await* findByMemo(g.id, g.token, legExpect(g), g.created)) {
+        case (#found b) { switch (g.state) { case (#queued or #unknown) paidLeg(g, b); case _ {} }; return };
+        case (#unknown) return;
+        case (#absent) {};
+      };
+      if (g.doubt) {
+        // proven absent: a ledger already found to run a module not on the list gets no repeat (blocks only)
+        if (Map.get(noRepeat, Principal.compare, g.token) != null) return;
+        switch (await* moduleKnown(g.token)) {
+          case (#ok _) {};
+          case (#unknown _) return;
+          case (#err e) { Map.add(noRepeat, Principal.compare, g.token, e); trip(t, "no repeat after doubt: " # e); return };
+        };
+      };
+      // still this item's turn: nothing else settled it during the awaits above
+      switch (g.state) { case (#queued or #unknown) {}; case _ return };
     };
     if (t.inFlight >= settings.maxInFlightPerToken) return;
     g.state := #sending; g.attempts += 1; t.inFlight += 1;
@@ -642,6 +869,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// (a leftover in an intermediate token of a route) the `from` of the row's first pull. A row with no pull record
   /// returns to the caller's default account.
   func backTo(r : Row, token : Principal) : Account {
+    // a standing order's execution row: the account its order was pulled from
+    switch (standingFrom(r.id)) { case (?a) return a; case null {} };
     var first : ?Account = null;
     for (pid in r.pulls.values()) {
       switch (Map.get(pulls, Nat.compare, pid)) {
@@ -696,10 +925,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// The reply to an entry whose row was refused because its payment did not arrive, when nothing is held for the
   /// caller (no leg): an error with the ledger's reason. A row with a refund leg keeps its receipt, which says where.
   func notPaid(r : Row) : ?Text {
-    switch (r.stage) { case (#refused _) {}; case _ return null };
+    let refusal = switch (r.stage) { case (#refused t) t; case _ return null };
     if (r.legs.size() > 0) return null;
-    for (pid in r.pulls.values()) { switch (pullOf(pid).state) { case (#failed why) return ?("payment did not arrive: " # why); case _ {} } };
-    null
+    for (pid in r.pulls.values()) {
+      switch (Map.get(pulls, Nat.compare, pid)) {
+        case (?p) { switch (p.state) { case (#failed why) return ?("payment did not arrive: " # why); case _ {} } };
+        case null {};
+      };
+    };
+    // a row forgotten at commit (it moved no money) carries the reply in its refusal; its pulls are gone
+    switch (Map.get(rows, Nat.compare, r.id)) { case null ?refusal; case (?_) null }
   };
   func entryReply(r : Row) : { #ok : Receipt; #err : Text } { switch (notPaid(r)) { case (?e) #err(e); case null #ok(receipt(r)) } };
 
@@ -751,15 +986,21 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     if (not allOk) {
       refundAll("payment did not arrive");
       launchFeeRefused(r);
+      standingRefused(r);
       // a request that moved no money leaves nothing: every pull failed on the doubt rule's proof that it
       // moved nothing, none was credited, no leg was written (a launch-fee row stays: its launch names it)
-      if (credited.size() == 0 and r.legs.size() == 0 and (switch (r.kind) { case (#launchFee _) false; case _ true })) forget(r);
+      if (credited.size() == 0 and r.legs.size() == 0 and (switch (r.kind) { case (#launchFee _) false; case _ true })) {
+        // the entry still replies from this row once it is forgotten: the reply goes into its refusal first
+        switch (notPaid(r)) { case (?why) r.stage := #refused(why); case null {} };
+        forget(r);
+      };
       return;
     };
     switch (r.kind) {
       case (#swap(q)) commitSwap(r, q, refundAll);
       case (#add(q)) commitAdd(r, q, refundAll);
-      case (#exit _) { r.stage := #committed };
+      // a standing order's placement: its pulled input becomes the order's escrow
+      case (#exit { position; what }) { if (what == STANDING_PLACE) commitStanding(r, position, refundAll) else r.stage := #committed };
       case (#launchFee id) commitLaunchFee(r, id, refundAll);
       case (#launchBuy q) commitLaunchBuy(r, q, refundAll);
       case (#launchSell q) commitLaunchSell(r, q, refundAll);
@@ -831,7 +1072,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         if (out == 0) return refundAll("nothing to fill at this price");
         // a large order, or an instant swap past the open round's band, joins its first pool's round; a small
         // swap going an open round's way waits for the round after it
-        switch (lane(hops)) {
+        switch (if (forceRound) #round else lane(hops)) {
           case (#instant) {};
           case (#round) {
             switch (joinRound(r, hops[0].rec.pool, hops[0].plan.zeroForOne, q.amountIn, routeDue(q.route) + 1)) { case (?e) return refundAll(e); case null {} };
@@ -908,6 +1149,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// P.applySwap, with the step noted in the pool's activity.
   func applyCounted(p : P.Pool, pl : P.Plan) : Bool {
     let (l0, l1) = (p.lpFeesPaid0, p.lpFeesPaid1);
+    noteMove(p);
     if (not P.applySwap(p, pl)) return false;
     let n = P.planIn(pl);
     noteSwap(p.id, if (pl.zeroForOne) n else 0, if (pl.zeroForOne) 0 else n, p.lpFeesPaid0 - l0 : Nat, p.lpFeesPaid1 - l1 : Nat);
@@ -1202,6 +1444,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     };
     let pid = switch (r.stage) { case (#inRound p) p; case _ return #err("not waiting in a round") };
     let #swap(q) = r.kind else return #err("not a swap");
+    // design P: in an open round, and trading not paused, the order takes its fill at the round's clear and its rest
+    // comes back right after; in the waiting lane, or while paused, it is cancelled at once
+    // The cancel waits for the clear only while the round can clear: not when trading is paused, not
+    // when the round cannot clear: a stopped pool (the clear pass skips it) or a round a full period past due (its
+    // clear has failed). Then it is immediate, as before design P.
+    let clearable = switch (Map.get(rounds, Nat.compare, pid)) {
+      case (?rd) poolStopped(pid) == null and now() <= rd.dueAt + Nat64.fromNat(settings.roundSec * 1_000_000_000);
+      case null false;
+    };
+    if (not paused and clearable) {
+      switch (Map.get(rounds, Nat.compare, pid)) {
+        case (?rd) {
+          if (List.find<Nat>(rd.orders, func(id) { id == row }) != null) {
+            Set.add(cancelsAtClear, Nat.compare, row);
+            r.result := "cancelled at this round's clear";
+            return #ok(receipt(r));
+          };
+        };
+        case null {};
+      };
+    };
     switch (Map.get(rounds, Nat.compare, pid)) {
       case (?rd) {
         if (List.find<Nat>(rd.orders, func(id) { id == row }) != null) {
@@ -1222,6 +1485,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       };
       case null {};
     };
+    Set.remove(cancelsAtClear, Nat.compare, row);
     returnRest(r, q, "cancelled");
     await* advance(r);
     #ok(receipt(r))
@@ -1275,15 +1539,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// committed (its outputs are paid); one with none ends refused.
   func returnRest(r : Row, q : SwapReq, why : Text) {
     let left = grossOf(r, q);
-    subFrom(escrow, q.tokenIn, left);
+    // a standing order's execution: the rest goes back to its order, or out with the order's whole rest
+    let (amount, pay) = switch (standingBack(r, q, left, why)) { case (#none) (left, true); case (#kept) (0, false); case (#out x) (left + x, true) };
+    if (pay) subFrom(escrow, q.tokenIn, amount);
     switch (Map.take(carries, Nat.compare, r.id)) {
       case (?c) {
-        addLeg(r, q.tokenIn, r.caller, backTo(r, q.tokenIn), left, "unfilled part");
-        r.result := carryText(c) # "; " # why # ", the rest returned";
+        payOut(r, q, 0);
+        if (pay) addLeg(r, q.tokenIn, r.caller, backTo(r, q.tokenIn), amount, "unfilled part");
+        r.result := carryText(c) # "; " # why # (if (pay) ", the rest returned" else ", the rest kept by its standing order");
         r.stage := #committed;
       };
       case null {
-        addLeg(r, q.tokenIn, r.caller, backTo(r, q.tokenIn), left, "refund");
+        if (pay) addLeg(r, q.tokenIn, r.caller, backTo(r, q.tokenIn), amount, "refund");
         r.stage := #refused(why);
       };
     };
@@ -1344,14 +1611,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         var fin = fl.out;
         var left : [(Principal, Nat)] = [];
         var ok = fl.out >= floor;
-        if (ok and o.q.route.size() > 1) {
+        // design P: an order that gets nothing only because earlier orders took the band waits whole, in its place
+        let queued = fl.sideA and res.scaled and fl.used == 0;
+        if (ok and not queued and o.q.route.size() > 1) {
           let mid = if (o.z) rec.token1 else rec.token0;
           switch (tail(mid, fl.out, Array.sliceToArray<Nat>(o.q.route, 1, o.q.route.size()), view, P.applyScratch)) {
             case (?(f, l)) { fin := f; left := l };
             case null ok := false;
           };
         };
-        if (not ok or fin < Nat.max(minShare(o.q, o.g - fl.refund : Nat), 1)) List.add(failing, o.r.id);
+        if (not queued and (not ok or fin < Nat.max(minShare(o.q, o.g - fl.refund : Nat), 1))) List.add(failing, o.r.id);
         List.add(finals, (fin, left));
         k += 1;
       };
@@ -1376,7 +1645,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       live := keep;
     };
     // apply: refunds, fees, the pool leg, dust, payouts
-    for ((r, q, why) in List.values(refunds)) returnRest(r, q, why);
+    for ((r, q, why) in List.values(refunds)) { Set.remove(cancelsAtClear, Nat.compare, r.id); returnRest(r, q, why) };
     let carried = List.empty<Nat>();
     switch result {
       case null {};
@@ -1388,7 +1657,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         let (lp0, lp1) = (p.lpFeesPaid0, p.lpFeesPaid1);
         P.addFees(p, res.zeroIn, res.feeA);
         P.addFees(p, not res.zeroIn, res.feeB);
-        switch (leg) { case (#leg pl) { if (not P.applySwap(p, pl)) Runtime.trap("round leg after check") }; case (#none or #bad) {} };
+        switch (leg) { case (#leg pl) { noteMove(p); if (not P.applySwap(p, pl)) Runtime.trap("round leg after check") }; case (#none or #bad) {} };
         P.addFees(p, res.zeroIn, res.dustA);
         P.addFees(p, not res.zeroIn, res.dustB);
         do {
@@ -1403,7 +1672,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
           let mid = if (o.z) rec.token1 else rec.token0;
           var unfilled : [(Principal, Nat)] = [];
           var fin = fl.out;
-          if (o.q.route.size() > 1) {
+          if (o.q.route.size() > 1 and not (fl.sideA and res.scaled and fl.used == 0)) {
             switch (tail(mid, fl.out, Array.sliceToArray<Nat>(o.q.route, 1, o.q.route.size()), func(id) { switch (Map.get(pools, Nat.compare, id)) { case (?x) ?x.pool; case null null } }, applyCounted)) {
               case (?(f, left)) {
                 fin := f;
@@ -1414,7 +1683,6 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
             };
             if (fin != fin0) Runtime.trap("round route differs from its check");
           };
-          addLeg(o.r, o.q.tokenOut, o.r.caller, o.q.to, fin, "swap output");
           let line = "round rate " # Nat.toText(res.rNum) # "/" # Nat.toText(res.rDen) # ", out " # Nat.toText(fin) # unfilledText(unfilled);
           let c = switch (Map.get(carries, Nat.compare, o.r.id)) {
             case (?c) c;
@@ -1422,15 +1690,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
           };
           c.out += fin; c.rounds += 1;
           if (fl.refund > 0) {
-            // the unfilled part waits for this pool's next round; the row stays in the round
+            // the unfilled part waits for this pool's next round; the row stays in the round. The output is held for
+            // the row, in escrow, and paid with the rest of its output when the order ends
+            addTo(escrow, o.q.tokenOut, fin);
+            Map.add(heldOut, Nat.compare, o.r.id, heldOf(o.r.id) + fin);
             c.left := fl.refund;
             Map.add(carries, Nat.compare, o.r.id, c);
-            List.add(carried, o.r.id);
-            o.r.result := line # "; " # Nat.toText(fl.refund) # " left, in the next round (" # carryText(c) # ")";
+            if (Set.contains(cancelsAtClear, Nat.compare, o.r.id)) {
+              // design P: cancelled while in this round: its fill stands, and its rest comes back whole now
+              Set.remove(cancelsAtClear, Nat.compare, o.r.id);
+              returnRest(o.r, o.q, "cancelled");
+            } else {
+              List.add(carried, o.r.id);
+              o.r.result := line # "; " # Nat.toText(fl.refund) # " left, in the next round (" # carryText(c) # ")";
+            };
           } else {
+            Set.remove(cancelsAtClear, Nat.compare, o.r.id);
             Map.remove(carries, Nat.compare, o.r.id);
+            payOut(o.r, o.q, fin);
             o.r.result := line # (if (c.rounds > 1) " (" # carryText(c) # ")" else "");
             o.r.stage := #committed;
+            standingFilled(o.r, 0);
           };
           k += 1;
         };
@@ -1656,6 +1936,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       case (#ok((a0, a1))) {
         if (fresh) {
           Map.add(pools, Nat.compare, p.id, rec);
+          Map.add(rings, Nat.compare, p.id, SO.newRing(sec(now())));
           Map.add(activity, Nat.compare, p.id, newRings(now()));
           Map.add(pairs, Text.compare, pairKey(rec.token0, rec.token1, p.fee), p.id);
         };
@@ -1936,6 +2217,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
                 if (admin != self_()) bad #= " admin;";
                 switch mint { case (?m) { if (not L.sameAccount(m, minter())) bad #= " minter;" }; case null bad #= " minter;" };
                 if (bad != "") { failLaunch(l, "ledger check failed:" # bad); break steps };
+                switch (s.module_hash) { case (?h) Map.add(launchModules, Nat.compare, l.id, h); case null {} };
                 l.stage := #handing(c);
               };
             };
@@ -2284,6 +2566,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     P.addFees(g.pool, false, g.left1);
     let rec : PoolRec = { pool = g.pool; token0 = g.token0; token1 = g.token1 };
     Map.add(pools, Nat.compare, g.pool.id, rec);
+    Map.add(rings, Nat.compare, g.pool.id, SO.newRing(sec(now())));
     Map.add(pairs, Text.compare, pairKey(g.token0, g.token1, g.pool.fee), g.pool.id);
     Map.add(activity, Nat.compare, g.pool.id, newRings(now()));
     Map.add(positions, Nat.compare, g.position, { owner = self_(); pool = g.pool.id; locked = true });
@@ -2415,7 +2698,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
 
   /// A change is applied over the pending settings when there are some, otherwise over the current ones.
-  func changePlan(c : S.Change, money : Bool) : { #ok : (S.Settings, ?Nat, Text); #err : Text } {
+  func changePlan(c : S.Change, money : Bool) : { #ok : (S.Settings, ?Nat, ?S.Standing, ?[S.LedgerModule], Text); #err : Text } {
     if (S.isEmpty(c)) return #err("nothing to change");
     if (money and S.hasTrading(c)) return #err("this change has trading settings: they go through dao_settings");
     if (not money and S.hasMoney(c)) return #err("this change moves money or charges: it goes through dao_fee_settings");
@@ -2427,28 +2710,48 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       case (?v) { switch (S.retentionCheck(v)) { case (?e) return #err(e); case null {} }; ?v };
       case null pendingRetentionSec;
     };
-    let d0 = S.describe(base, c);
+    let baseStd = switch (pendingStanding) { case (?v) v; case null standingSet };
+    let std : ?S.Standing = if (S.standingChanged(c)) {
+      let v = S.standingMerge(baseStd, c);
+      switch (S.standingCheck(v)) { case (?e) return #err(e); case null {} };
+      ?v
+    } else pendingStanding;
+    let baseMods = switch (pendingModules) { case (?v) v; case null ledgerModules };
+    let mods : ?[S.LedgerModule] = switch (c.ledgerModules) {
+      case (?v) {
+        switch (S.modulesCheck(v)) { case (?e) return #err(e); case null {} };
+        switch (modulesRemovalRefusal(v)) { case (?e) return #err(e); case null {} };
+        ?v
+      };
+      case null pendingModules;
+    };
+    let d0 = do { let a = S.describe(base, c); let b = S.standingDescribe(baseStd, c); if (a == "") b else if (b == "") a else a # "; " # b };
+    let d1 = do { let m = S.modulesDescribe(baseMods, c); if (m == "") d0 else if (d0 == "") m else d0 # "; " # m };
     let d = switch (c.retentionSec) {
-      case (?v) { let t = "retentionSec " # Nat.toText(baseRet) # " -> " # Nat.toText(v); if (d0 == "") t else d0 # "; " # t };
-      case null d0;
+      case (?v) { let t = "retentionSec " # Nat.toText(baseRet) # " -> " # Nat.toText(v); if (d1 == "") t else d1 # "; " # t };
+      case null d1;
     };
     let note = switch (pendingSettings) { case (?_) " (applied over the settings already waiting; their delay starts again)"; case null "" };
-    #ok((s, ret, d # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note))
+    #ok((s, ret, std, mods, d # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note))
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
-    val(switch (changePlan(c, false)) { case (#ok((_, _, t))) #ok("Exchange trading settings: " # t); case (#err e) #err(e) })
+    switch (await* readLaunchModules(c)) { case (?e) return #Err(e); case null {} };
+    val(switch (changePlan(c, false)) { case (#ok((_, _, _, _, t))) #ok("Exchange trading settings: " # t); case (#err e) #err(e) })
   };
   public shared ({ caller }) func dao_settings(c : S.Change) : async () {
     requireGov(caller);
-    switch (changePlan(c, false)) { case (#ok((s, r, _))) { ignore schedule(s); pendingRetentionSec := r }; case (#err e) Runtime.trap(e) };
+    switch (await* readLaunchModules(c)) { case (?e) Runtime.trap(e); case null {} };
+    switch (changePlan(c, false)) { case (#ok((s, r, st, m, _))) { ignore schedule(s); pendingRetentionSec := r; pendingStanding := st; pendingModules := m }; case (#err e) Runtime.trap(e) };
   };
   public shared func validate_dao_fee_settings(c : S.Change) : async Validation {
-    val(switch (changePlan(c, true)) { case (#ok((_, _, t))) #ok("Exchange fees and money settings: " # t); case (#err e) #err(e) })
+    switch (await* readLaunchModules(c)) { case (?e) return #Err(e); case null {} };
+    val(switch (changePlan(c, true)) { case (#ok((_, _, _, _, t))) #ok("Exchange fees and money settings: " # t); case (#err e) #err(e) })
   };
   public shared ({ caller }) func dao_fee_settings(c : S.Change) : async () {
     requireGov(caller);
-    switch (changePlan(c, true)) { case (#ok((s, r, _))) { ignore schedule(s); pendingRetentionSec := r }; case (#err e) Runtime.trap(e) };
+    switch (await* readLaunchModules(c)) { case (?e) Runtime.trap(e); case null {} };
+    switch (changePlan(c, true)) { case (#ok((s, r, st, m, _))) { ignore schedule(s); pendingRetentionSec := r; pendingStanding := st; pendingModules := m }; case (#err e) Runtime.trap(e) };
   };
 
   // listing
@@ -2477,10 +2780,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       let f = await (with timeout = timeoutSec()) l.icrc1_fee();
       let d = await (with timeout = timeoutSec()) l.icrc1_decimals();
       let s = await (with timeout = timeoutSec()) l.icrc1_symbol();
+      let (mh, mn) = switch (await* moduleKnown(a.ledger)) { case (#ok x) x; case (#err e or #unknown e) return #Err(e) };
       let how = switch (await* blockLog(a.ledger)) { case (#icrc3) "ICRC-3"; case (#icp) "the ICP ledger's query_blocks"; case (#none e) return #Err(e) };
       let was = switch (Map.get(tokens, Principal.compare, a.ledger)) { case (?t) " (now: smallest position " # Nat.toText(t.minPosition) # (if (t.delisted) ", delisted)" else ")"); case null "" };
       #Ok("List " # s # " by its ledger " # Principal.toText(a.ledger) # ": ledger fee " # Nat.toText(f) # ", " # Nat.toText(Nat8.toNat(d)) #
-        " decimals, smallest position " # Nat.toText(a.minPosition) # " units, blocks read through " # how # was)
+        " decimals, smallest position " # Nat.toText(a.minPosition) # " units, blocks read through " # how # ", module " # mh # " (" # mn # ")" # was)
     } catch (e) { #Err("the ledger did not answer: " # Error.message(e)) }
   };
   public shared ({ caller }) func dao_list_token(a : ListArg) : async () {
@@ -2547,6 +2851,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     };
     let ?t = Map.get(tokens, Principal.compare, a.ledger) else Runtime.trap("not listed");
     t.breaker := a.on; t.breakerReason := if (a.on) a.reason else "";
+    // clearing the breaker lets repeats after doubt go to this ledger again; each one reads its module first
+    if (not a.on) Map.remove(noRepeat, Principal.compare, a.ledger);
   };
 
   // the launch ledger module: the DAO approves its hash, its size and the hash of each piece; anyone uploads the
@@ -2577,13 +2883,73 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     if (a.pieces.size() != want) return #err("pieces: a module of " # Nat.toText(a.size) # " bytes is cut every 1000000 bytes into " # Nat.toText(want) # " pieces, and " # Nat.toText(a.pieces.size()) # " are listed");
     for (h in a.pieces.values()) { if (h.size() != 32) return #err("pieces: each is a 32-byte SHA-256") };
     if (?a.sha256 == launchWasmHash) return #err("this module is already the launch ledger");
+    let entry = switch (onList(a.sha256)) {
+      case (?n) n;
+      case null return #err("the launch module " # hex(a.sha256) # " is not on ledgerModules; add it through dao_fee_settings first");
+    };
     var list = "";
     var i = 0;
     for (h in a.pieces.values()) { i += 1; list #= " Piece " # Nat.toText(i) # ": " # hex(h) # "." };
     #ok("Approve the launch ledger module with SHA-256 " # hex(a.sha256) # " and " # Nat.toText(a.size) #
       " bytes, cut every 1000000 bytes into " # Nat.toText(want) # " pieces." # list #
       " Anyone may upload the pieces, in any order; the exchange keeps a piece only if its SHA-256 is listed here, and puts the module in use only if the joined pieces match the module's SHA-256. Launches already being built keep the module they started with." #
-      (switch (launchWasmHash) { case (?h) " Now in use: " # hex(h) # "."; case null " No module is in use now." }))
+      (switch (launchWasmHash) { case (?h) " Now in use: " # hex(h) # "."; case null " No module is in use now." }) #
+      " The module is on ledgerModules as \"" # entry # "\"" # (if (pendingModules != null) ", in the money-settings change waiting." else "."))
+  };
+
+  /// The ledgerModules list that will be current: the one a waiting money-settings change sets, else the list now.
+  func modulesNext() : [S.LedgerModule] { switch (pendingModules) { case (?v) v; case null ledgerModules } };
+  /// The name of the entry with hash `h` on that list.
+  func onList(h : Blob) : ?Text {
+    for (m in modulesNext().values()) { if (m.hash == h) return ?m.name };
+    null
+  };
+
+  /// The module each launch ledger runs, by launch id, recorded when the exchange checks the ledger.
+  let launchModules = Map.empty<Nat, Blob>();
+  /// The modules in use, each with what uses it: the launch module in use, the approved one, the one waiting to go
+  /// in use, and the module each launch ledger runs (every launch with a ledger that has not failed).
+  func modulesInUse() : [(Blob, Text)] {
+    let out = List.empty<(Blob, Text)>();
+    switch (launchWasmHash) { case (?h) List.add(out, (h, "the launch module in use")); case null {} };
+    switch (wasmApproved) { case (?a) List.add(out, (a.sha256, "the approved launch module")); case null {} };
+    switch (wasmReady) { case (?(_, h)) List.add(out, (h, "the launch module waiting to go in use")); case null {} };
+    for (l in Map.values(launches)) {
+      switch (l.stage, l.ledger, Map.get(launchModules, Nat.compare, l.id)) {
+        case (#failed _, _, _) {};
+        case (_, ?_, ?h) List.add(out, (h, "the ledger of launch " # Nat.toText(l.id)));
+        case _ {};
+      };
+    };
+    List.toArray(out)
+  };
+  /// A ledgerModules list that leaves out a module in use is refused, naming the module and what uses it.
+  func modulesRemovalRefusal(v : [S.LedgerModule]) : ?Text {
+    for ((h, what) in modulesInUse().values()) {
+      var kept = false;
+      for (m in v.values()) { if (m.hash == h) kept := true };
+      if (not kept) return ?("ledgerModules leaves out " # hex(h) # ", " # what # "; a module in use stays on the list");
+    };
+    null
+  };
+  /// Before a change of ledgerModules is judged: reads, through canister_info, the module of each launch ledger an
+  /// earlier build checked without recording it. A ledger whose module cannot be read refuses the change.
+  func readLaunchModules(c : S.Change) : async* ?Text {
+    if (not S.modulesChanged(c)) return null;
+    let unread = List.empty<(Nat, Principal)>();
+    for (l in Map.values(launches)) {
+      switch (l.stage, l.ledger, Map.get(launchModules, Nat.compare, l.id)) {
+        case (#failed _, _, _) {};
+        case (_, ?led, null) List.add(unread, (l.id, led));
+        case _ {};
+      };
+    };
+    for ((id, led) in List.values(unread)) {
+      let h = try { (await ic00.canister_info({ canister_id = led; num_requested_changes = null })).module_hash }
+        catch (e) { return ?("the module of launch " # Nat.toText(id) # "'s ledger could not be read: " # Error.message(e)) };
+      switch h { case (?b) Map.add(launchModules, Nat.compare, id, b); case null {} };
+    };
+    null
   };
   public shared func validate_dao_launch_wasm(a : WasmArg) : async Validation { if (not B.amount(a.size)) return #Err(B.AMOUNT_MSG); val(wasmPlain(a)) };
   public shared ({ caller }) func dao_launch_wasm(a : WasmArg) : async () {
@@ -2904,9 +3270,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   // ── Timer: finish what is open ─────────────────────────────────────────────────────
 
   var sweepingUntil : Nat64 = 0;
+  /// Counts sweeps, so a sweep knows whether the lease is still its own.
+  transient var sweepEpoch : Nat = 0;
   func sweep() : async () {
     if (sweepingUntil > now()) return;
     sweepingUntil := now() + 900_000_000_000;
+    sweepEpoch += 1;
+    let mine = sweepEpoch;
     ignore activateDue();
     ignore switchWasm();
     pruneSearches();
@@ -2978,10 +3348,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
         };
       };
       legCursor := if (started < SWEEP_LEGS) legNext else cursor;
+      if (Map.size(watches) > 0) List.add(tasks, watchTask());
       for (f in List.values(tasks)) { try { await f } catch (_) {} };
     } catch (_) {};
     compactSweep();
-    sweepingUntil := 0;
+    // a sweep that outlasted its lease leaves the lease of the sweep that started after it in place
+    if (sweepEpoch == mine) sweepingUntil := 0;
   };
 
   // ── Journal retention ──────────────────────────────────────────────────────────────
@@ -2990,6 +3362,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   func rowFinished(r : Row) : Bool {
     switch (r.stage) { case (#done or #refused _) {}; case _ return false };
     if (r.busyUntil > now()) return false;
+    for (pid in r.pulls.values()) { if (Map.containsKey(watches, Nat.compare, pid)) return false };
+    for (lid in r.legs.values()) { if (Map.containsKey(watches, Nat.compare, lid)) return false };
     for (pid in r.pulls.values()) {
       switch (Map.get(pulls, Nat.compare, pid)) { case (?p) { switch (p.state) { case (#credited _ or #failed _) {}; case _ return false } }; case null {} };
     };
@@ -3039,6 +3413,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
       Map.remove(openLegs, Nat.compare, lid);
     };
     Map.remove(rows, Nat.compare, r.id);
+    Map.remove(standingRows, Nat.compare, r.id);
   };
 
   /// One compaction pass (run at the end of every sweep): rows held earlier first, then the scan from its
@@ -3191,11 +3566,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   };
   public query func rowCount() : async Nat { nextId };
 
-  public type CarryView = { left : Nat; out : Nat; rounds : Nat };
-  /// What is left of an order that rounds filled in part, the output it has had and the rounds it was filled in.
+  public type CarryView = { left : Nat; out : Nat; rounds : Nat; held : Nat };
+  /// What is left of an order that rounds filled in part, the output it has had, the rounds it was filled in, and
+  /// the output held for it (paid in one leg when the order ends).
   public query func getCarry(id : Nat) : async ?CarryView {
     if (not B.id(id)) return null;
-    switch (Map.get(carries, Nat.compare, id)) { case (?c) ?{ left = c.left; out = c.out; rounds = c.rounds }; case null null }
+    switch (Map.get(carries, Nat.compare, id)) { case (?c) ?{ left = c.left; out = c.out; rounds = c.rounds; held = heldOf(id) }; case null null }
   };
   public query func getRow(id : Nat) : async ?Receipt {
     if (not B.id(id)) return null;
@@ -3436,32 +3812,89 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     Iter.toArray(Iter.map<PoolRec, (Nat, Bool)>(Map.values(pools), func(x) { (x.pool.id, P.audit(x.pool).ok) }))
   };
 
-  /// Canonical text of the engine state and the books (not the journal): equal text = equal state.
+  /// Canonical text of the engine state and the books (not the journal), read in pages: equal text = equal state.
   /// Pools and positions are listed in creation order without their ids, and zero book entries are
   /// left out, so two histories that differ only by refused requests (which use up ids) compare equal.
-  /// After "|pools-reads|" come the Pools page's reads. The owner index and the basis
-  /// there name positions by id, so a comparison across such histories maps those ids by their order.
-  public query func stateText() : async Text {
+  /// Sections, each a list of items: 0 pools (each pool's tuple, then each of its ticks, then each of its
+  /// positions), 1 the books (escrow, owed, dao), 2 launches, 3 the owner index, 4 basis, 5 activity (one item per
+  /// position id, with its hour and day buckets). The first page of section 3 starts with "|pools-reads|": after it
+  /// come the Pools page's reads. The owner index and the basis name positions by id, so a
+  /// comparison across such histories maps those ids by their order.
+  /// `after` is the number of items of the section already read (null = 0); `take` is read as 1..500. `next` is the
+  /// `after` of the following page, or null at the section's end. Sections 0 to 5 read in order, every page until
+  /// `next` is null, give one canonical text. Pages read between two state changes are not one snapshot.
+  public query func stateTextPage(section : Nat, after : ?Nat, take : Nat) : async { text : Text; next : ?Nat } {
+    let skip = switch after { case (?a) a; case null 0 };
+    let n = Nat.max(1, Nat.min(take, 500));
     var s = "";
-    for (x in Map.values(pools)) {
-      let p = x.pool;
-      s #= debug_show ((x.token0, x.token1, p.fee, p.sqrtPriceX96, p.tick, p.liquidity, p.fg0, p.fg1, p.dao0, p.dao1, p.reserve0, p.reserve1, p.lpFeesPaid0, p.lpFeesPaid1));
-      for ((t, i) in Map.entries(p.ticks)) s #= debug_show ((t, i.gross, i.net, i.out0, i.out1));
-      for (q in Map.values(p.positions)) s #= debug_show ((q.lower, q.upper, q.liquidity, q.in0, q.in1, q.owed0, q.owed1));
+    var seen = 0;   // items of the section passed so far, on earlier pages or this one
+    var got = 0;    // items on this page
+    var more = false;
+    // true when the next item belongs on this page; false when it is before the page, or past it (then `more`)
+    func want() : Bool {
+      if (got >= n) { more := true; return false };
+      seen += 1;
+      if (seen <= skip) return false;
+      got += 1;
+      true
     };
-    for ((t, v) in Map.entries(escrow)) { if (v > 0) s #= debug_show (("escrow", t, v)) };
-    for ((t, v) in Map.entries(owed)) { if (v > 0) s #= debug_show (("owed", t, v)) };
-    for ((t, v) in Map.entries(daoBook)) { if (v > 0) s #= debug_show (("dao", t, v)) };
-    for (l in Map.values(launches)) s #= debug_show (("curve", l.curve.q, l.curve.t, l.curve.sold, l.openingNet, launchStage(l.stage), pricedOut(l), Map.get(sidePositions, Nat.compare, l.id)));
-    s #= "|pools-reads|";
-    for ((o, ids) in Map.entries(ownerPositions)) s #= debug_show (("owner", o, Iter.toArray(Set.values(ids))));
-    for ((id, b) in Map.entries(positionBasis)) s #= debug_show (("basis", id, b.put0, b.put1, b.back0, b.back1, b.fees0Paid, b.fees1Paid));
-    for ((id, g) in Map.entries(activity)) {
-      s #= debug_show (("activity", id, g.since));
-      for (b in g.hours.values()) { if (b.start > 0) s #= debug_show (("h", b.start, b.in0, b.in1, b.lpFee0, b.lpFee1)) };
-      for (b in g.days.values()) { if (b.start > 0) s #= debug_show (("d", b.start, b.in0, b.in1, b.lpFee0, b.lpFee1)) };
+    switch section {
+      case 0 {
+        label poolsLoop for (x in Map.values(pools)) {
+          let p = x.pool;
+          let k = 1 + Map.size(p.ticks) + Map.size(p.positions);
+          if (seen + k <= skip) { seen += k; continue poolsLoop };
+          if (want()) s #= debug_show ((x.token0, x.token1, p.fee, p.sqrtPriceX96, p.tick, p.liquidity, p.fg0, p.fg1, p.dao0, p.dao1, p.reserve0, p.reserve1, p.lpFeesPaid0, p.lpFeesPaid1));
+          if (more) break poolsLoop;
+          for ((t, i) in Map.entries(p.ticks)) {
+            if (want()) s #= debug_show ((t, i.gross, i.net, i.out0, i.out1));
+            if (more) break poolsLoop;
+          };
+          for (q in Map.values(p.positions)) {
+            if (want()) s #= debug_show ((q.lower, q.upper, q.liquidity, q.in0, q.in1, q.owed0, q.owed1));
+            if (more) break poolsLoop;
+          };
+        };
+      };
+      case 1 {
+        label booksLoop {
+          for ((t, v) in Map.entries(escrow)) { if (v > 0) { if (want()) s #= debug_show (("escrow", t, v)); if (more) break booksLoop } };
+          for ((t, v) in Map.entries(owed)) { if (v > 0) { if (want()) s #= debug_show (("owed", t, v)); if (more) break booksLoop } };
+          for ((t, v) in Map.entries(daoBook)) { if (v > 0) { if (want()) s #= debug_show (("dao", t, v)); if (more) break booksLoop } };
+        };
+      };
+      case 2 {
+        label launchesLoop for (l in Map.values(launches)) {
+          if (want()) s #= debug_show (("curve", l.curve.q, l.curve.t, l.curve.sold, l.openingNet, launchStage(l.stage), pricedOut(l), Map.get(sidePositions, Nat.compare, l.id)));
+          if (more) break launchesLoop;
+        };
+      };
+      case 3 {
+        if (skip == 0) s #= "|pools-reads|";
+        label ownersLoop for ((o, ids) in Map.entries(ownerPositions)) {
+          if (want()) s #= debug_show (("owner", o, Iter.toArray(Set.values(ids))));
+          if (more) break ownersLoop;
+        };
+      };
+      case 4 {
+        label basisLoop for ((id, b) in Map.entries(positionBasis)) {
+          if (want()) s #= debug_show (("basis", id, b.put0, b.put1, b.back0, b.back1, b.fees0Paid, b.fees1Paid));
+          if (more) break basisLoop;
+        };
+      };
+      case 5 {
+        label activityLoop for ((id, g) in Map.entries(activity)) {
+          if (want()) {
+            s #= debug_show (("activity", id, g.since));
+            for (b in g.hours.values()) { if (b.start > 0) s #= debug_show (("h", b.start, b.in0, b.in1, b.lpFee0, b.lpFee1)) };
+            for (b in g.days.values()) { if (b.start > 0) s #= debug_show (("d", b.start, b.in0, b.in1, b.lpFee0, b.lpFee1)) };
+          };
+          if (more) break activityLoop;
+        };
+      };
+      case _ {};
     };
-    s
+    { text = s; next = if (more) ?(skip + got) else null }
   };
 
   public query func meters() : async { entry : Nat64; commit : Nat64; clear : Nat64; clearMax : Nat64; entryMax : Nat64; commitMax : Nat64; lastClear : Nat64;
@@ -3490,6 +3923,850 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     switch (Map.get(tokens, Principal.compare, t)) { case (?i) ?{ fee = i.fee; breaker = i.breaker; reason = i.breakerReason; delisted = i.delisted; inFlight = i.inFlight }; case null null }
   };
 
+  // ── Standing orders ──────────────────────────────────────────────
+  // An order waits for a condition on its pool's average price, or for a time, with its whole input held in escrow
+  // from placement. When it fires it becomes an ordinary swap row, with its floor as the row's minimum. A large one
+  // joins its pool's round; a DCA slice and a scheduled swap always do.
+
+  public type StandingKind = {
+    #limit : { price : Nat };                                       // sell when the average reaches price
+    #stop : { price : Nat; slipBps : Nat };                         // sell when the average falls to price
+    #trailing : { trailBps : Nat; slipBps : Nat };                  // sell when the average falls trailBps below its high
+    #dca : { slices : Nat; intervalSec : Nat; maxDeviationBps : Nat }; // a slice every intervalSec
+    #at : { time : Nat64; maxDeviationBps : Nat };                  // once, at time (ns)
+  };
+  public type OnMiss = { #keep; #refund };
+  public type StandingState = { #pulling; #active; #fired; #executing : Nat; #stopped : Text; #ended : Text };
+  /// A firing: when, the average it read, its trigger tick, and the check (the standing timer's run number) it fired at.
+  public type Fire = { at : Nat64; avgTick : Int; triggerTick : Int; check : Nat };
+  type Standing = {
+    id : Nat; owner : Principal; from : Account; to : Account; pool : Nat; tokenIn : Principal; tokenOut : Principal;
+    z : Bool; // sells token0
+    kind : StandingKind; onMiss : OnMiss; total : Nat; created : Nat64; expires : Nat64; placeRow : Nat;
+    level : Int; above : Bool; // limit and stop: fires when the average tick is at least level (above) or at most it
+    d : Int; // trailing: the trail in ticks
+    var left : Nat; var state : StandingState; var nextAt : Nat64; var timed : Bool; var slicesDone : Nat; var seq : Nat;
+    var rows : [Nat]; var fires : [Fire]; var firings : Nat;
+    var armedCheck : Nat; // the check run before which it was last armed: it takes part from the next run on
+    var used : Nat; var fees : Nat; var returned : Nat; // input its executions used, fees taken, and what went back to `from`
+    var trailStart : ?Int; // trailing: the value it joined at when armed (null: it joins at the pool's first check with an average)
+  };
+  /// An execution row: what it took from its order (gross), its swap input (x), the fee reserve, and the fee rate.
+  type StandingRow = { order : Nat; gross : Nat; x : Nat; reserve : Nat; bps : Nat; minOut : Nat; fire : Fire; var settled : Bool;
+    var used : Nat; var fee : Nat; var kept : Nat; // when settled: input used, fee taken, and what went back into the order
+  };
+  /// Per pool: level orders by direction (up: the average rising to a level; down: falling, kept negated), the
+  /// trailing groups by direction, trailing orders waiting for the pool's first average, and the last check.
+  type PoolStanding = {
+    up : SO.Level; down : SO.Level; trUp : SO.Trail; trDown : SO.Trail;
+    var pendUp : SO.Heap; var pendDown : SO.Heap; // trailing orders armed while the pool had no average: they join at its first check with one
+    var count : Nat; var lastCheck : Nat64; var lastAvg : ?Int; var checks : Nat; var dirty : Bool;
+  };
+  type TimeKey = (Nat64, Nat);
+  func timeCompare(a : TimeKey, b : TimeKey) : { #less; #equal; #greater } {
+    switch (Nat64.compare(a.0, b.0)) { case (#equal) Nat.compare(a.1, b.1); case o o }
+  };
+
+  let standings = Map.empty<Nat, Standing>();
+  let standingByOwner = Map.empty<Principal, List.List<Nat>>(); // every order of an owner, in placement order
+  let standingOpen = Map.empty<Principal, Nat>(); // open orders per owner
+  let poolStanding = Map.empty<Nat, PoolStanding>();
+  let standingPools = Map.empty<Nat, ()>(); // pools with open orders
+  let timeIx = Map.empty<TimeKey, ()>(); // DCA and scheduled orders by their next time
+  let expiryIx = Map.empty<TimeKey, ()>();
+  let firedQ = Map.empty<Nat, Nat>(); // fired orders in fire order: sequence -> order
+  var firedSeq : Nat = 0;
+  let standingRows = Map.empty<Nat, StandingRow>();
+  /// Each pool's observations, seeded for every pool at the upgrade that adds them.
+  let rings : Map.Map<Nat, SO.Ring> = do {
+    let m = Map.empty<Nat, SO.Ring>();
+    let s = Nat64.toNat(Nat64.fromIntWrap(Time.now()) / 1_000_000_000);
+    for (id in Map.keys(pools)) Map.add(m, Nat.compare, id, SO.newRing(s));
+    m
+  };
+  var standingSet : S.Standing = S.standingDefaults();
+  var pendingStanding : ?S.Standing = null;
+  var meterStandingCheck : Nat64 = 0;
+  var meterStandingCheckMax : Nat64 = 0;
+  var meterStandingExecMax : Nat64 = 0;
+  let EXEC_WAVE = 100; // executions in flight at once
+  var sendsRefused = 0; // execution messages the IC refused to send; each order stayed fired for the next check
+  var lastRefusal = "";
+  var standingLast : { pools : Nat; fired : Nat; popped : Nat; expired : Nat } = { pools = 0; fired = 0; popped = 0; expired = 0 };
+  var standingChecks : Nat = 0;
+  /// The last fires, by fire sequence: the order fired (at most FIRE_LOG kept).
+  let fireLog = Map.empty<Nat, Nat>();
+  /// One check run: when, the pools checked, orders fired, trailing groups popped, level orders re-armed, orders
+  /// expired, and its instructions (read at the end of the check).
+  public type StandingRun = { at : Nat64; pools : Nat; fired : Nat; popped : Nat; rearmed : Nat; expired : Nat; instructions : Nat64 };
+  /// The last check runs, by run number (at most RUN_LOG kept).
+  let runLog = Map.empty<Nat, StandingRun>();
+  /// The last pool checks, by sequence: (run, pool, average tick), at most POOL_CHECK_LOG kept.
+  let poolCheckLog = Map.empty<Nat, (Nat, Nat, ?Int)>();
+  var poolCheckSeq = 0;
+  transient var standingBusy = false;
+  transient var forceRound = false;
+  transient let execStarted = Set.empty<Nat>();
+  transient let execSent = Set.empty<Nat>();
+
+  let FIRES_KEPT = 64;
+  let FIRE_LOG = 100_000;
+  let RUN_LOG = 100_000;
+  let POOL_CHECK_LOG = 200_000;
+  /// A placement is journaled as a row of kind #exit with this `what` and the order id as `position`, as the exchange's
+  /// other bookkeeping rows are (the persistent Row type keeps its kinds); a return of what is left, with the other.
+  let STANDING_PLACE = "standing order";
+  let STANDING_RETURN = "standing order return";
+  let EXPIRIES_PER_CHECK = 500;
+
+  func sec(t : Nat64) : Int { Nat64.toNat(t / 1_000_000_000) };
+  func ringOf(pid : Nat) : SO.Ring {
+    switch (Map.get(rings, Nat.compare, pid)) { case (?r) r; case null { let r = SO.newRing(sec(now())); Map.add(rings, Nat.compare, pid, r); r } }
+  };
+  /// Before a pool's price changes: the observation, and the pool marked for a check.
+  func noteMove(p : P.Pool) {
+    SO.observe(ringOf(p.id), sec(now()), p.tick);
+    switch (Map.get(poolStanding, Nat.compare, p.id)) { case (?ps) ps.dirty := true; case null {} };
+  };
+  func avgOver(pid : Nat, w : Nat) : ?Int {
+    let ?rec = Map.get(pools, Nat.compare, pid) else return null;
+    let ?r = Map.get(rings, Nat.compare, pid) else return null;
+    SO.average(r, sec(now()), w, rec.pool.tick)
+  };
+  func avgOf(pid : Nat) : ?Int { avgOver(pid, standingSet.standingAvgWindowSec) };
+
+  func psOf(pid : Nat) : PoolStanding {
+    switch (Map.get(poolStanding, Nat.compare, pid)) {
+      case (?ps) ps;
+      case null {
+        let ps : PoolStanding = {
+          up = SO.newLevel(); down = SO.newLevel(); trUp = SO.newTrail(); trDown = SO.newTrail(); var pendUp = #leaf; var pendDown = #leaf;
+          var count = 0; var lastCheck = 0; var lastAvg = null; var checks = 0; var dirty = true;
+        };
+        Map.add(poolStanding, Nat.compare, pid, ps);
+        ps
+      };
+    }
+  };
+
+  func isOpen(o : Standing) : Bool { switch (o.state) { case (#ended _) false; case _ true } };
+  func isTimeKind(o : Standing) : Bool { switch (o.kind) { case (#dca _ or #at _) true; case _ false } };
+  func openOf(p : Principal) : Nat { switch (Map.get(standingOpen, Principal.compare, p)) { case (?n) n; case null 0 } };
+
+  func levelKey(o : Standing) : SO.Key { (if (o.above) o.level else -o.level, o.id) };
+  func unlevel(o : Standing) {
+    switch (Map.get(poolStanding, Nat.compare, o.pool)) {
+      case (?ps) {
+        let l = if (o.above) ps.up else ps.down;
+        Map.remove(l.fire, SO.keyCompare, levelKey(o));
+        Map.remove(l.rearm, SO.keyCompare, levelKey(o));
+      };
+      case null {};
+    };
+  };
+  func untime(o : Standing) { if (o.timed) { Map.remove(timeIx, timeCompare, (o.nextAt, o.id)); o.timed := false } };
+  func timeAt(o : Standing, t : Nat64) { untime(o); o.nextAt := t; Map.add(timeIx, timeCompare, (t, o.id), ()); o.timed := true };
+
+  /// Ends an open order: it leaves every index and every count. Trailing orders leave their heap lazily.
+  func closeOrder(o : Standing, why : Text) {
+    if (not isOpen(o)) return;
+    o.state := #ended(why);
+    Map.add(standingOpen, Principal.compare, o.owner, openOf(o.owner) - 1 : Nat);
+    if (openOf(o.owner) == 0) Map.remove(standingOpen, Principal.compare, o.owner);
+    let ps = psOf(o.pool);
+    ps.count -= 1;
+    if (ps.count == 0) Map.remove(standingPools, Nat.compare, o.pool);
+    Map.remove(expiryIx, timeCompare, (o.expires, o.id));
+    untime(o);
+    unlevel(o);
+    if (Map.get(firedQ, Nat.compare, o.seq) == ?o.id) Map.remove(firedQ, Nat.compare, o.seq);
+  };
+
+  /// What is left of an order goes back to the account it was pulled from, through a row of its own.
+  func returnLeft(o : Standing, why : Text) : ?Row {
+    if (o.left == 0) return null;
+    let r = newRow(o.owner, #exit({ position = o.id; what = STANDING_RETURN }));
+    subFrom(escrow, o.tokenIn, o.left);
+    addLeg(r, o.tokenIn, o.owner, o.from, o.left, "standing order " # why);
+    o.returned += o.left;
+    r.result := "standing order " # Nat.toText(o.id) # " " # why # ": " # Nat.toText(o.left) # " returned";
+    r.stage := #committed;
+    o.left := 0;
+    ?r
+  };
+
+  /// A trailing order joins its direction's groups when armed (placement or a #keep return), at the average read now:
+  /// its highest value since placement starts there. With no average yet it waits in the pool's
+  /// pending heap, which joins as one merge at the first check that has an average.
+  func trailJoin(o : Standing, ps : PoolStanding) {
+    switch (avgOf(o.pool)) {
+      case (?avg) {
+        let v = if (o.z) avg else -avg;
+        o.trailStart := ?v;
+        SO.join(if (o.z) ps.trUp else ps.trDown, v, o.d, o.id);
+      };
+      case null {
+        o.trailStart := null;
+        if (o.z) ps.pendUp := SO.push(ps.pendUp, o.d, o.id) else ps.pendDown := SO.push(ps.pendDown, o.d, o.id);
+      };
+    };
+  };
+
+  /// Puts an active order in its index: by level, in its trailing groups, or by time.
+  func index(o : Standing) {
+    let ps = psOf(o.pool);
+    switch (o.kind) {
+      case (#limit _ or #stop _) Map.add((if (o.above) ps.up else ps.down).fire, SO.keyCompare, levelKey(o), ());
+      case (#trailing _) trailJoin(o, ps);
+      case (#dca _ or #at _) timeAt(o, o.nextAt);
+    };
+  };
+
+  /// After a return with #keep: the order waits for its next trigger. A level order is armed
+  /// again once the average is back across its level; a trailing order starts again from the current average;
+  /// a DCA slice that came back is tried again at its next time; a scheduled swap after standingMinIntervalSec.
+  /// A DCA order runs its slices while earlier ones are still in a round, so it may have moved on when one comes
+  /// back: if its next slice has fired and waits in the fired queue it keeps that turn (that execution schedules
+  /// the slice after it), and if it was stopped it stays stopped. Either way the slice that came back counts as not
+  /// done.
+  func rearm(o : Standing) {
+    o.armedCheck := standingChecks;
+    switch (o.kind, o.state) {
+      case (#dca _, #fired or #stopped _) { if (o.slicesDone > 0) o.slicesDone -= 1; return };
+      case _ {};
+    };
+    o.state := #active;
+    let ps = psOf(o.pool);
+    switch (o.kind) {
+      case (#limit _ or #stop _) Map.add((if (o.above) ps.up else ps.down).rearm, SO.keyCompare, levelKey(o), ());
+      case (#trailing _) trailJoin(o, ps);
+      case (#dca d) {
+        if (o.slicesDone > 0) o.slicesDone -= 1;
+        if (not o.timed and (switch (Map.get(dcaDraws, Nat.compare, o.id)) { case null true; case _ false })) drawLater(o, now() + Nat64.fromNat(d.intervalSec * 1_000_000_000));
+      };
+      case (#at _) timeAt(o, now() + Nat64.fromNat(standingSet.standingMinIntervalSec * 1_000_000_000));
+    };
+  };
+
+  /// The fee on what an execution used goes to the DAO book: reserve × (x − returned) / x, rounded in the book's
+  /// favour. Returns the rest of the reserve, which stays in escrow.
+  func settleFee(sr : StandingRow, token : Principal, returned : Nat) : Nat {
+    let back = if (sr.x == 0) sr.reserve else (sr.reserve * Nat.min(returned, sr.x)) / sr.x;
+    let fee = sr.reserve - back : Nat;
+    if (fee > 0) { subFrom(escrow, token, fee); addTo(daoBook, token, fee) };
+    sr.used := sr.x - Nat.min(returned, sr.x) : Nat;
+    sr.fee := fee;
+    back
+  };
+
+  type Back = { #none; #kept; #out : Nat };
+  /// Input an execution row returns (`left`, still in escrow): for a standing row, the fee is settled and the rest
+  /// goes back to the order (#keep, the order waits for its next trigger) or out with the order's whole rest
+  /// (#refund, the order ends). #none for every other row.
+  func standingBack(r : Row, q : SwapReq, left : Nat, why : Text) : Back {
+    let ?sr = Map.get(standingRows, Nat.compare, r.id) else return #none;
+    if (sr.settled) return #none;
+    sr.settled := true;
+    let back = settleFee(sr, q.tokenIn, left);
+    let ?o = Map.get(standings, Nat.compare, sr.order) else return #out(back);
+    o.used += sr.used;
+    o.fees += sr.fee;
+    if (isOpen(o) and o.onMiss == #keep) {
+      o.left += left + back;
+      sr.kept := left + back;
+      rearm(o);
+      return #kept;
+    };
+    let extra = back + (if (isOpen(o)) o.left else 0);
+    if (isOpen(o)) { o.left := 0; closeOrder(o, "returned: " # why) };
+    o.returned += left + extra;
+    #out(extra)
+  };
+
+  /// An execution row whose input was used, all but `unfilled` (already paid back by its leg): the fee is settled
+  /// and the order moves on.
+  func standingFilled(r : Row, unfilled : Nat) {
+    let ?sr = Map.get(standingRows, Nat.compare, r.id) else return;
+    if (sr.settled) return;
+    sr.settled := true;
+    let ?o = Map.get(standings, Nat.compare, sr.order) else return;
+    let back = settleFee(sr, o.tokenIn, unfilled);
+    o.used += sr.used;
+    o.fees += sr.fee;
+    o.returned += unfilled;
+    if (isOpen(o)) {
+      o.left += back;
+      sr.kept := back;
+      let finished = switch (o.kind) { case (#dca d) o.slicesDone >= d.slices or o.left == 0; case _ true };
+      if (finished) { ignore returnLeft(o, "finished"); closeOrder(o, "executed") };
+    } else if (back > 0) {
+      let rr = newRow(o.owner, #exit({ position = o.id; what = STANDING_RETURN }));
+      subFrom(escrow, o.tokenIn, back);
+      addLeg(rr, o.tokenIn, o.owner, o.from, back, "standing order fee reserve returned");
+      o.returned += back;
+      rr.stage := #committed;
+    };
+  };
+
+  func unfilledIn(r : Row, token : Principal) : Nat {
+    var u = 0;
+    for (lid in r.legs.values()) {
+      switch (Map.get(legs, Nat.compare, lid)) { case (?g) { if (g.token == token and g.why == "unfilled part") u += g.amount }; case null {} };
+    };
+    u
+  };
+
+  /// Where an execution row returns money: the account its order was pulled from.
+  func standingFrom(row : Nat) : ?Account {
+    switch (Map.get(standingRows, Nat.compare, row)) {
+      case (?sr) { switch (Map.get(standings, Nat.compare, sr.order)) { case (?o) ?o.from; case null null } };
+      case null null;
+    }
+  };
+
+  /// The placement row committed: its pulled input is the order's escrow from now on.
+  func commitStanding(r : Row, id : Nat, refundAll : Text -> ()) {
+    let ?o = Map.get(standings, Nat.compare, id) else return refundAll("no standing order");
+    if (o.state != #pulling) { r.stage := #committed; return }; // a return row
+    func refuse(why : Text) { refundAll(why); o.left := 0; closeOrder(o, "refused: " # why) };
+    if (paused) return refuse("trading paused");
+    let ?rec = Map.get(pools, Nat.compare, o.pool) else return refuse("no pool");
+    switch (tokenOpen(rec.token0), tokenOpen(rec.token1)) { case (null, null) {}; case (?e, _) return refuse(e); case (_, ?e) return refuse(e) };
+    switch (poolStopped(o.pool)) { case (?e) return refuse(e); case null {} };
+    if (now() >= o.expires) return refuse("expired before it was placed");
+    o.state := #active;
+    o.armedCheck := standingChecks;
+    index(o);
+    r.stage := #committed;
+    r.result := "standing order " # Nat.toText(id) # " placed";
+  };
+
+  /// The placement row was refused because its payment did not arrive.
+  func standingRefused(r : Row) {
+    switch (r.kind) {
+      case (#exit { position; what }) {
+        if (what == STANDING_PLACE) {
+          switch (Map.get(standings, Nat.compare, position)) { case (?o) { if (o.state == #pulling) { o.left := 0; closeOrder(o, "refused: payment did not arrive") } }; case null {} };
+        };
+      };
+      case _ {};
+    };
+  };
+
+  public type PlaceArgs = {
+    pool : Nat; tokenIn : Principal; amount : Nat; kind : StandingKind; onMiss : OnMiss;
+    lifeSec : ?Nat; to : ?Account; fromSubaccount : ?Blob;
+  };
+
+  /// The kind's trigger, checked: (level, above, trail ticks, first time).
+  func planKind(k : StandingKind, z : Bool, amount : Nat, expires : Nat64) : { #ok : (Int, Bool, Int, Nat64); #err : Text } {
+    let maxBps = 5_000;
+    switch k {
+      case (#limit { price }) {
+        if (not B.sqrtPrice(price)) return #err(B.PRICE_MSG);
+        let t = if (z) SO.tickUp(price) else SO.tickDown(price);
+        switch t { case (?t) #ok((t, z, 0, 0)); case null #err(B.PRICE_MSG) }
+      };
+      case (#stop { price; slipBps }) {
+        if (not B.sqrtPrice(price)) return #err(B.PRICE_MSG);
+        if (slipBps > maxBps) return #err("slipBps 0..5000");
+        let t = if (z) SO.tickDown(price) else SO.tickUp(price);
+        switch t { case (?t) #ok((t, not z, 0, 0)); case null #err(B.PRICE_MSG) }
+      };
+      case (#trailing { trailBps; slipBps }) {
+        if (trailBps < 10 or trailBps > maxBps) return #err("trailBps 10..5000");
+        if (slipBps > maxBps) return #err("slipBps 0..5000");
+        #ok((0, false, SO.trailTicks(trailBps), 0))
+      };
+      case (#dca { slices; intervalSec; maxDeviationBps }) {
+        if (slices < 2 or slices > 1_000) return #err("slices 2..1000");
+        if (intervalSec < standingSet.standingMinIntervalSec or intervalSec > standingSet.standingMaxLifeSec) return #err("intervalSec " # Nat.toText(standingSet.standingMinIntervalSec) # ".." # Nat.toText(standingSet.standingMaxLifeSec));
+        if (maxDeviationBps > maxBps) return #err("maxDeviationBps 0..5000");
+        if (amount < slices) return #err("amount below one unit a slice");
+        let last = now() + Nat64.fromNat((slices - 1 : Nat) * intervalSec * 1_000_000_000);
+        if (last >= expires) return #err("the order expires before its last slice");
+        #ok((0, false, 0, now()))
+      };
+      case (#at { time; maxDeviationBps }) {
+        if (maxDeviationBps > maxBps) return #err("maxDeviationBps 0..5000");
+        if (time <= now() or time >= expires) return #err("time must be after now and before the order expires");
+        #ok((0, false, 0, time))
+      };
+    }
+  };
+
+  public type StandingView = {
+    id : Nat; owner : Principal; from : Account; to : Account; pool : Nat; tokenIn : Principal; tokenOut : Principal;
+    kind : StandingKind; onMiss : OnMiss; total : Nat; left : Nat; state : Text; created : Nat64; expires : Nat64;
+    level : Int; above : Bool; trailTicks : Int; nextAt : ?Nat64; slicesDone : Nat; placeRow : Nat; rows : [Nat];
+    fires : [Fire]; firings : Nat; armedCheck : Nat; used : Nat; fees : Nat; returned : Nat; trailStart : ?Int;
+  };
+  func standingStateText(s : StandingState) : Text {
+    switch s { case (#pulling) "pulling"; case (#active) "active"; case (#fired) "fired"; case (#executing r) "executing in row " # Nat.toText(r); case (#stopped w) "stopped: " # w; case (#ended w) "ended: " # w }
+  };
+  func standingView(o : Standing) : StandingView {
+    {
+      id = o.id; owner = o.owner; from = o.from; to = o.to; pool = o.pool; tokenIn = o.tokenIn; tokenOut = o.tokenOut;
+      kind = o.kind; onMiss = o.onMiss; total = o.total; left = o.left; state = standingStateText(o.state); created = o.created;
+      expires = o.expires; level = o.level; above = o.above; trailTicks = o.d; nextAt = if (o.timed and not Set.contains(dcaHidden, Nat.compare, o.id)) ?o.nextAt else null;
+      slicesDone = o.slicesDone; placeRow = o.placeRow; rows = o.rows; fires = o.fires; firings = o.firings; armedCheck = o.armedCheck;
+      used = o.used; fees = o.fees; returned = o.returned; trailStart = o.trailStart;
+    }
+  };
+  func standingViewBytes(v : StandingView) : Nat { 660 + 12 * v.rows.size() + 40 * v.fires.size() + textBytes(v.state) };
+
+  /// Places a standing order: its whole input is pulled now, through the journal, and held until it executes, is
+  /// cancelled or expires.
+  public shared ({ caller }) func placeStanding(a : PlaceArgs) : async { #ok : StandingView; #err : Text } {
+    switch (B.first([(B.amount(a.amount), B.AMOUNT_MSG), (B.id(a.pool), B.ID_MSG)])) { case (?e) return #err(e); case null {} };
+    if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
+    if (paused) return #err("trading paused");
+    if (a.amount == 0) return #err("amount is zero");
+    let ?rec = Map.get(pools, Nat.compare, a.pool) else return #err("no pool");
+    let z = if (a.tokenIn == rec.token0) true else if (a.tokenIn == rec.token1) false else return #err("tokenIn is not in this pool");
+    let tokenOut = if (z) rec.token1 else rec.token0;
+    let life = switch (a.lifeSec) { case (?s) s; case null standingSet.standingMaxLifeSec };
+    if (life < 60 or life > standingSet.standingMaxLifeSec) return #err("lifeSec 60.." # Nat.toText(standingSet.standingMaxLifeSec));
+    let expires = now() + Nat64.fromNat(life * 1_000_000_000);
+    let (level, above, d, first) = switch (planKind(a.kind, z, a.amount, expires)) { case (#ok x) x; case (#err e) return #err(e) };
+    func gates() : ?Text {
+      if (paused) return ?"trading paused";
+      switch (tokenOpen(rec.token0)) { case (?e) return ?e; case null {} };
+      switch (tokenOpen(rec.token1)) { case (?e) return ?e; case null {} };
+      switch (poolStopped(a.pool)) { case (?e) return ?e; case null {} };
+      if (openOf(caller) >= standingSet.maxStandingPerOwner) return ?("at most " # Nat.toText(standingSet.maxStandingPerOwner) # " open standing orders per owner");
+      if (psOf(a.pool).count >= standingSet.maxStandingPerPool) return ?("at most " # Nat.toText(standingSet.maxStandingPerPool) # " open standing orders on this pool");
+      null
+    };
+    switch (gates()) { case (?e) return #err(e); case null {} };
+    let ?t = Map.get(tokens, Principal.compare, a.tokenIn) else return #err("token not listed");
+    if (t.inFlight >= settings.maxInFlightPerToken) return #err("token busy, try again");
+    let from = { owner = caller; subaccount = a.fromSubaccount };
+    switch (await* payable([(a.tokenIn, from, a.amount)])) { case (?e) return #err(e); case null {} };
+    switch (gates()) { case (?e) return #err(e); case null {} };
+    if (t.inFlight >= settings.maxInFlightPerToken) return #err("token busy, try again");
+    let id = newId();
+    let r = newRow(caller, #exit({ position = id; what = STANDING_PLACE }));
+    let o : Standing = {
+      id; owner = caller; from; to = switch (a.to) { case (?x) x; case null { { owner = caller; subaccount = null } } };
+      pool = a.pool; tokenIn = a.tokenIn; tokenOut; z; kind = a.kind; onMiss = a.onMiss; total = a.amount; created = now();
+      expires; placeRow = r.id; level; above; d;
+      var left = a.amount; var state = #pulling; var nextAt = first; var timed = false; var slicesDone = 0; var seq = 0;
+      var rows = []; var fires = []; var firings = 0; var armedCheck = 0; var used = 0; var fees = 0; var returned = 0; var trailStart = null;
+    };
+    Map.add(standings, Nat.compare, id, o);
+    let mine = switch (Map.get(standingByOwner, Principal.compare, caller)) { case (?l) l; case null { let l = List.empty<Nat>(); Map.add(standingByOwner, Principal.compare, caller, l); l } };
+    List.add(mine, id);
+    Map.add(standingOpen, Principal.compare, caller, openOf(caller) + 1);
+    let ps = psOf(a.pool);
+    ps.count += 1;
+    Map.add(standingPools, Nat.compare, a.pool, ());
+    Map.add(expiryIx, timeCompare, (expires, id), ());
+    ignore newPull(r, a.tokenIn, from, a.amount);
+    await* advance(r);
+    switch (notPaid(r)) { case (?e) #err(e); case null #ok(standingView(o)) }
+  };
+
+  /// Cancels an open order: what is left goes back to the account it was pulled from. Never blocked by the pause.
+  public shared ({ caller }) func cancelStanding(id : Nat) : async { #ok : StandingView; #err : Text } {
+    if (not B.id(id)) return #err(B.ID_MSG);
+    let ?o = Map.get(standings, Nat.compare, id) else return #err("no standing order");
+    if (o.owner != caller) return #err("not your order");
+    if (not isOpen(o)) return #err("the order has ended");
+    if (o.state == #pulling) return #err("the order's payment is still arriving");
+    let r = returnLeft(o, "cancelled");
+    closeOrder(o, "cancelled");
+    switch r { case (?r) await* advance(r); case null {} };
+    #ok(standingView(o))
+  };
+
+  /// Fires an order at the current check: it joins the fired queue, in fire order.
+  func fireOrder(o : Standing, avg : Int, trigger : Int) {
+    o.state := #fired;
+    o.seq := firedSeq;
+    Map.add(firedQ, Nat.compare, firedSeq, o.id);
+    firedSeq += 1;
+    Map.add(fireLog, Nat.compare, o.seq, o.id);
+    if (Map.size(fireLog) > FIRE_LOG) { switch (Map.minEntry(fireLog)) { case (?(k, _)) Map.remove(fireLog, Nat.compare, k); case null {} } };
+    let f : Fire = { at = now(); avgTick = avg; triggerTick = trigger; check = standingChecks + 1 };
+    o.fires := if (o.fires.size() < FIRES_KEPT) Array.concat<Fire>(o.fires, [f]) else Array.concat<Fire>(Array.sliceToArray<Fire>(o.fires, 1, o.fires.size()), [f]);
+    o.firings += 1;
+  };
+
+  /// One pool's check: the average once, the trailing highs, then the orders whose trigger it reaches. Returns the
+  /// orders fired, the trailing groups popped and the level orders re-armed.
+  func checkPool(pid : Nat, ps : PoolStanding) : (Nat, Nat, Nat) {
+    ps.lastCheck := now();
+    ps.checks += 1;
+    ps.dirty := false;
+    let a = avgOf(pid);
+    Map.add(poolCheckLog, Nat.compare, poolCheckSeq, (standingChecks + 1, pid, a));
+    poolCheckSeq += 1;
+    if (Map.size(poolCheckLog) > POOL_CHECK_LOG) { switch (Map.minEntry(poolCheckLog)) { case (?(k, _)) Map.remove(poolCheckLog, Nat.compare, k); case null {} } };
+    let ?avg = a else { ps.lastAvg := null; return (0, 0, 0) };
+    ps.lastAvg := ?avg;
+    let m = SO.raise(ps.trUp, avg) + SO.raise(ps.trDown, -avg);
+    SO.joinHeap(ps.trUp, avg, ps.pendUp);
+    SO.joinHeap(ps.trDown, -avg, ps.pendDown);
+    ps.pendUp := #leaf;
+    ps.pendDown := #leaf;
+    var k = 0;
+    func live(id : Nat) : Bool { switch (Map.get(standings, Nat.compare, id)) { case (?o) o.state == #active; case null false } };
+    let (upFired, upMoved) = SO.levelCheck(ps.up, avg);
+    let (downFired, downMoved) = SO.levelCheck(ps.down, -avg);
+    for (id in upFired.values()) { switch (Map.get(standings, Nat.compare, id)) { case (?o) { if (o.state == #active) { fireOrder(o, avg, o.level); k += 1 } }; case null {} } };
+    for (id in downFired.values()) { switch (Map.get(standings, Nat.compare, id)) { case (?o) { if (o.state == #active) { fireOrder(o, avg, o.level); k += 1 } }; case null {} } };
+    for ((id, h) in SO.fire(ps.trUp, avg, live).values()) { switch (Map.get(standings, Nat.compare, id)) { case (?o) { fireOrder(o, avg, h - o.d); k += 1 }; case null {} } };
+    for ((id, h) in SO.fire(ps.trDown, -avg, live).values()) { switch (Map.get(standings, Nat.compare, id)) { case (?o) { fireOrder(o, avg, -(h - o.d)); k += 1 }; case null {} } };
+    (k, m, upMoved + downMoved)
+  };
+
+  /// The check, in one message: expiries (an exit, so also while paused), then, unless paused, every pool with open
+  /// orders whose price moved or whose last check is a round old, then the due DCA and scheduled orders.
+  func standingCheckNow() {
+    var np = 0; var k = 0; var m = 0; var ex = 0; var re = 0;
+    label e loop {
+      if (ex >= EXPIRIES_PER_CHECK) break e;
+      switch (Map.minEntry(expiryIx)) {
+        case (?(key, _)) {
+          if (key.0 > now()) break e;
+          Map.remove(expiryIx, timeCompare, key);
+          switch (Map.get(standings, Nat.compare, key.1)) {
+            case (?o) {
+              if (isOpen(o) and o.state != #pulling) {
+                switch (o.state) {
+                  // an execution in flight finishes; what it returns goes out (the order has ended)
+                  case (#executing _ or #fired or #active or #stopped _) { ignore returnLeft(o, "expired"); closeOrder(o, "expired") };
+                  case _ {};
+                };
+                ex += 1;
+              };
+            };
+            case null {};
+          };
+        };
+        case null break e;
+      };
+    };
+    if (not paused) {
+      let roundNs = Nat64.fromNat(settings.roundSec * 1_000_000_000);
+      for (pid in Map.keys(standingPools)) {
+        let ps = psOf(pid);
+        // a stopped pool's orders wait for its breaker to be cleared
+        if (poolStopped(pid) == null and (ps.dirty or ps.checks == 0 or now() >= ps.lastCheck + roundNs)) { let (a, b, c) = checkPool(pid, ps); np += 1; k += a; m += b; re += c };
+      };
+      label t loop {
+        switch (Map.minEntry(timeIx)) {
+          case (?(key, _)) {
+            if (key.0 > now()) break t;
+            switch (Map.get(standings, Nat.compare, key.1)) {
+              case (?o) {
+                untime(o);
+                if (o.state == #active) {
+                  switch (avgOf(o.pool)) {
+                    case (?avg) { fireOrder(o, avg, avg); k += 1 };
+                    // no average yet: tried again after one window
+                    case null timeAt(o, now() + Nat64.fromNat(standingSet.standingAvgWindowSec * 1_000_000_000));
+                  };
+                };
+              };
+              case null Map.remove(timeIx, timeCompare, key);
+            };
+          };
+          case null break t;
+        };
+      };
+    };
+    standingChecks += 1;
+    standingLast := { pools = np; fired = k; popped = m; expired = ex };
+    meterStandingCheck := Prim.performanceCounter(0);
+    if (meterStandingCheck > meterStandingCheckMax) meterStandingCheckMax := meterStandingCheck;
+    Map.add(runLog, Nat.compare, standingChecks, { at = now(); pools = np; fired = k; popped = m; rearmed = re; expired = ex; instructions = meterStandingCheck });
+    if (Map.size(runLog) > RUN_LOG) { switch (Map.minEntry(runLog)) { case (?(k, _)) Map.remove(runLog, Nat.compare, k); case null {} } };
+  };
+
+  /// The floor of an execution with input x, from the average its order fired on.
+  func floorFor(o : Standing, x : Nat, f : Fire) : Nat {
+    switch (o.kind) {
+      case (#limit { price }) SO.floorAtPrice(x, o.z, price);
+      case (#stop { price; slipBps }) (SO.floorAtPrice(x, o.z, price) * (10_000 - slipBps : Nat)) / 10_000;
+      case (#trailing { slipBps }) SO.floorAt(x, o.z, f.triggerTick, slipBps);
+      case (#dca { maxDeviationBps }) SO.floorAt(x, o.z, f.avgTick, maxDeviationBps);
+      case (#at { maxDeviationBps }) SO.floorAt(x, o.z, f.avgTick, maxDeviationBps);
+    }
+  };
+
+  /// One execution, synchronous: the order's next slice (or all of it) becomes a swap row with its floor as minimum.
+  // ── DCA slice times drawn from raw_rand ──
+  /// A DCA whose next slice is to be drawn: its base (the previous due time, or the return time, + interval), the
+  /// slice's index, and whether a raw_rand call for it is out.
+  public type DcaDraw = { base : Nat64; slice : Nat; var inFlight : Bool };
+  let dcaDraws = Map.empty<Nat, DcaDraw>();
+  /// Each DCA execution row's due time: the order's created time for its first slice, the drawn time after.
+  let dcaDue = Map.empty<Nat, Nat64>();
+  /// Orders whose timed slice was drawn and has not fired: getStanding shows no nextAt for them.
+  let dcaHidden = Set.empty<Nat>();
+  transient let ic00rand : actor { raw_rand : () -> async Blob } = actor ("aaaaa-aa");
+
+  func drawLater(o : Standing, base : Nat64) {
+    untime(o);
+    Map.add(dcaDraws, Nat.compare, o.id, { base; slice = o.slicesDone; var inFlight = false });
+  };
+
+  func be8(n : Nat) : [Nat8] { Array.tabulate<Nat8>(8, func(k) { Nat8.fromNat((n / (256 ** (7 - k))) % 256) }) };
+
+  /// One raw_rand call for every pending draw not already out. Each draw is applied once: it is removed when its time
+  /// is set. A failed or trapped call leaves them pending (the finally clears the in-flight marks) for the next pass.
+  func drawPending() : async* () {
+    let take = List.empty<Nat>();
+    for ((id, dr) in Map.entries(dcaDraws)) { if (not dr.inFlight) { dr.inFlight := true; List.add(take, id) } };
+    if (List.size(take) == 0) return;
+    try {
+      let seed = Blob.toArray(await ic00rand.raw_rand());
+      for (id in List.values(take)) {
+        switch (Map.get(dcaDraws, Nat.compare, id)) {
+          case (?dr) {
+            Map.remove(dcaDraws, Nat.compare, id);
+            switch (Map.get(standings, Nat.compare, id)) {
+              case (?o) {
+                switch (o.kind, o.state) {
+                  case (#dca d, #active) {
+                    let j = d.intervalSec / 2;
+                    let h = Blob.toArray(Sha256.fromBlob(#sha256, Blob.fromArray(Array.concat(seed, Array.concat(be8(id), be8(dr.slice))))));
+                    var v = 0;
+                    for (k in Nat.range(0, 8)) v := v * 256 + Nat8.toNat(h[k]);
+                    let dsec = v % (j + 1);
+                    timeAt(o, Nat64.max(dr.base - Nat64.fromNat(dsec * 1_000_000_000), now()));
+                    Set.add(dcaHidden, Nat.compare, id);
+                  };
+                  case _ {};   // the order ended, or is no longer a DCA waiting for its next slice
+                };
+              };
+              case null {};
+            };
+          };
+          case null {};
+        };
+      };
+    } finally {
+      for (id in List.values(take)) { switch (Map.get(dcaDraws, Nat.compare, id)) { case (?dr) dr.inFlight := false; case null {} } };
+    };
+  };
+
+  func executeOrder(o : Standing) {
+    Map.remove(firedQ, Nat.compare, o.seq);
+    let g = switch (o.kind) {
+      case (#dca d) { let rest = d.slices - o.slicesDone : Nat; if (rest <= 1) o.left else o.left / rest };
+      case _ o.left;
+    };
+    let reserve = (g * standingSet.standingFeeBps) / 10_000;
+    let x = g - reserve : Nat;
+    let f = o.fires[o.fires.size() - 1];
+    if (x == 0) { ignore returnLeft(o, "too small to execute"); closeOrder(o, "too small to execute"); return };
+    let q : SwapReq = {
+      tokenIn = o.tokenIn; amountIn = x; route = [o.pool]; tokenOut = o.tokenOut; minOut = floorFor(o, x, f);
+      sqrtPriceLimitX96 = null; deadline = now() + Nat64.fromNat(settings.defaultDeadlineSec * 1_000_000_000); to = o.to;
+    };
+    o.left -= g;
+    let r = newRow(o.owner, #swap(q));
+    Map.add(standingRows, Nat.compare, r.id, { order = o.id; gross = g; x; reserve; bps = standingSet.standingFeeBps; minOut = q.minOut; fire = f; var settled = false; var used = 0; var fee = 0; var kept = 0 });
+    o.rows := Array.concat<Nat>(o.rows, [r.id]);
+    switch (o.kind) {
+      case (#dca d) {
+        Map.add(dcaDue, Nat.compare, r.id, o.nextAt);
+        Set.remove(dcaHidden, Nat.compare, o.id);
+        o.slicesDone += 1;
+        o.state := #active;
+        if (o.slicesDone < d.slices and o.left > 0) drawLater(o, o.nextAt + Nat64.fromNat(d.intervalSec * 1_000_000_000));
+      };
+      case _ o.state := #executing(r.id);
+    };
+    forceRound := isTimeKind(o);
+    commitSwap(r, q, func(why : Text) { returnRest(r, q, why) });
+    forceRound := false;
+    if (r.stage == #committed) standingFilled(r, unfilledIn(r, q.tokenIn));
+    r.result := "standing order " # Nat.toText(o.id) # ": " # (if (r.result == "") stageText(r.stage) else r.result);
+  };
+
+  func execReady(id : Nat) : Bool {
+    if (paused) return false;
+    switch (Map.get(standings, Nat.compare, id)) { case (?o) o.state == #fired and Map.get(firedQ, Nat.compare, o.seq) == ?id; case null false }
+  };
+
+  /// One execution, in a message of its own. Only the exchange calls it; the order must still be fired.
+  public shared ({ caller }) func execStanding(id : Nat) : async () {
+    if (caller != self_()) Runtime.trap("only the exchange executes a standing order");
+    if (not execReady(id)) return;
+    // the mark is committed at this await: a trap in the execution below undoes it and leaves the mark
+    Set.add(execStarted, Nat.compare, id);
+    try { await (async ()) } catch (e) { Set.remove(execStarted, Nat.compare, id); sendsRefused += 1; lastRefusal := Error.message(e); return };
+    if (not execReady(id)) { Set.remove(execStarted, Nat.compare, id); return };
+    switch (Map.get(standings, Nat.compare, id)) { case (?o) executeOrder(o); case null {} };
+    Set.remove(execStarted, Nat.compare, id);
+    let c = Prim.performanceCounter(0);
+    if (c > meterStandingExecMax) meterStandingExecMax := c;
+  };
+
+  /// An execution that trapped: its order alone stops, with the reason; its escrow stays and it can be cancelled.
+  func stopOrder(id : Nat, why : Text) {
+    switch (Map.get(standings, Nat.compare, id)) {
+      case (?o) { if (o.state == #fired) { Map.remove(firedQ, Nat.compare, o.seq); o.state := #stopped(why) } };
+      case null {};
+    };
+  };
+
+  /// The standing timer: the check, then at most standingExecPerCheck executions from the head of the fired queue,
+  /// each in its own message. They are sent in waves of at most EXEC_WAVE, each wave awaited before the next: an
+  /// execution holds two of the canister's queue slots to itself and its started mark two more, and the queue holds
+  /// 500. If the IC still refuses a message, the order is left fired in its place and the check sends no more; the
+  /// next check goes on from there.
+  func standingTimer() : async () {
+    if (standingBusy) return;
+    standingBusy := true;
+    try {
+      standingCheckNow();
+      if (paused) return;
+      let ready = List.empty<Nat>();
+      let stale = List.empty<Nat>();
+      label q for ((s, id) in Map.entries(firedQ)) {
+        if (List.size(ready) >= standingSet.standingExecPerCheck) break q;
+        if (Set.contains(execSent, Nat.compare, id)) continue q;
+        switch (Map.get(standings, Nat.compare, id)) {
+          case (?o) { if (o.state == #fired and o.seq == s) List.add(ready, id) else List.add(stale, s) };
+          case null List.add(stale, s);
+        };
+      };
+      for (s in List.values(stale)) Map.remove(firedQ, Nat.compare, s);
+      let ids = List.toArray(ready);
+      var i = 0;
+      var refused = false;
+      while (i < ids.size() and not refused) {
+        let tasks = List.empty<(Nat, async ())>();
+        while (i < ids.size() and List.size(tasks) < EXEC_WAVE and not refused) {
+          let id = ids[i];
+          if (execReady(id) and not Set.contains(execSent, Nat.compare, id)) {
+            let sent = try { #ok(execStanding(id)) } catch (e) { #err(Error.message(e)) };
+            switch sent {
+              case (#ok f) { Set.add(execSent, Nat.compare, id); List.add(tasks, (id, f)); i += 1 };
+              case (#err why) { sendsRefused += 1; lastRefusal := why; refused := true };
+            };
+          } else i += 1;
+        };
+        for ((id, f) in List.values(tasks)) {
+          try { await f } catch (e) { if (Set.contains(execStarted, Nat.compare, id)) { stopOrder(id, "the execution failed: " # Error.message(e)); Set.remove(execStarted, Nat.compare, id) } };
+          Set.remove(execSent, Nat.compare, id);
+        };
+      };
+      await* drawPending();
+    } finally {
+      standingBusy := false;
+    };
+  };
+
+  public query func getStanding(id : Nat) : async ?StandingView {
+    switch (Map.get(standings, Nat.compare, id)) { case (?o) ?standingView(o); case null null }
+  };
+
+  /// An owner's standing orders, a page at a time, in placement order.
+  public query func listMyStanding(owner : Principal, start : Nat, limit : Nat) : async Page<StandingView> {
+    let ?ids = Map.get(standingByOwner, Principal.compare, owner) else return { items = []; next = null; total = 0 };
+    page<Nat, StandingView>(List.values(ids), List.size(ids), start, limit, func(id) {
+      switch (Map.get(standings, Nat.compare, id)) { case (?o) ?standingView(o); case null null }
+    }, standingViewBytes)
+  };
+
+  /// A pool's average tick over `window` seconds (the setting when null, 60..3,600), and its sqrt price; null while
+  /// its observations do not reach back that far.
+  public query func getAverage(pool : Nat, window : ?Nat) : async ?{ tick : Int; sqrtPriceX96 : Nat; window : Nat } {
+    if (not B.id(pool)) return null;
+    let w = switch window { case (?w) w; case null standingSet.standingAvgWindowSec };
+    if (w < 60 or w > 3_600) return null;
+    switch (avgOver(pool, w)) { case (?t) ?{ tick = t; sqrtPriceX96 = TM.sqrtAt(t); window = w }; case null null }
+  };
+
+  /// A pool's last check, and the sizes of its indexes.
+  public query func standingCheck(pool : Nat) : async ?{ at : Nat64; avgTick : ?Int; checks : Nat; open : Nat; groupsUp : Nat; groupsDown : Nat; pending : Nat } {
+    switch (Map.get(poolStanding, Nat.compare, pool)) {
+      case (?ps) ?{ at = ps.lastCheck; avgTick = ps.lastAvg; checks = ps.checks; open = ps.count; groupsUp = SO.groupCount(ps.trUp); groupsDown = SO.groupCount(ps.trDown); pending = SO.heapIds(ps.pendUp).size() + SO.heapIds(ps.pendDown).size() };
+      case null null;
+    }
+  };
+
+  /// A pool's observations, oldest first, a page at a time (at most 1,000).
+  public query func standingRing(pool : Nat, start : Nat, limit : Nat) : async { items : [(Int, Int)]; total : Nat } {
+    let ?r = Map.get(rings, Nat.compare, pool) else return { items = []; total = 0 };
+    let all = SO.ringView(r);
+    if (start >= all.size()) return { items = []; total = all.size() };
+    { items = Array.sliceToArray<(Int, Int)>(all, start, Nat.min(all.size(), start + Nat.min(limit, 1_000))); total = all.size() }
+  };
+
+  /// A pool's trailing groups, oldest first, with their high and orders (at most 1,000 groups from start).
+  public query func standingTrail(pool : Nat, up : Bool, start : Nat) : async { groups : [(Int, [Nat])]; total : Nat } {
+    let ?ps = Map.get(poolStanding, Nat.compare, pool) else return { groups = []; total = 0 };
+    let all = SO.trailView(if (up) ps.trUp else ps.trDown);
+    if (start >= all.size()) return { groups = []; total = all.size() };
+    { groups = Array.sliceToArray<(Int, [Nat])>(all, start, Nat.min(all.size(), start + 1_000)); total = all.size() }
+  };
+
+  /// Transfers between their send and the exchange's record of the outcome: the legs and pulls in #sending, and their
+  /// amounts per token. While there are none, every transfer the ledgers applied is in the books, so books() equals
+  /// the ledger balances exactly.
+  public query func transfersSending() : async { legs : Nat; pulls : Nat; amounts : [(Principal, Nat)] } {
+    var nl = 0; var np = 0;
+    let by = Map.empty<Principal, Nat>();
+    func add(t : Principal, a : Nat) { Map.add(by, Principal.compare, t, a + (switch (Map.get(by, Principal.compare, t)) { case (?x) x; case null 0 })) };
+    for (id in Map.keys(openLegs)) { switch (Map.get(legs, Nat.compare, id)) { case (?g) { if (g.state == #sending) { nl += 1; add(g.token, g.amount) } }; case null {} } };
+    for (id in Map.keys(openPulls)) { switch (Map.get(pulls, Nat.compare, id)) { case (?p) { if (p.state == #sending) { np += 1; add(p.token, p.amount) } }; case null {} } };
+    { legs = nl; pulls = np; amounts = Map.toArray(by) }
+  };
+
+  /// The check runs from run `from`, at most 1,000.
+  public query func standingRuns(from : Nat, limit : Nat) : async [(Nat, StandingRun)] {
+    let out = List.empty<(Nat, StandingRun)>();
+    label l for ((k, v) in Map.entriesFrom(runLog, Nat.compare, from)) { if (List.size(out) >= Nat.min(limit, 1_000)) break l; List.add(out, (k, v)) };
+    List.toArray(out)
+  };
+
+  /// The pool checks from sequence `from`: (sequence, run, pool, average tick), at most 1,000.
+  public query func standingPoolChecks(from : Nat, limit : Nat) : async [(Nat, Nat, Nat, ?Int)] {
+    let out = List.empty<(Nat, Nat, Nat, ?Int)>();
+    label l for ((k, (run, pool, a)) in Map.entriesFrom(poolCheckLog, Nat.compare, from)) { if (List.size(out) >= Nat.min(limit, 1_000)) break l; List.add(out, (k, run, pool, a)) };
+    List.toArray(out)
+  };
+
+  /// The fire log from sequence `from`: (sequence, order), at most 1,000.
+  public query func standingFireLog(from : Nat, limit : Nat) : async [(Nat, Nat)] {
+    let out = List.empty<(Nat, Nat)>();
+    label l for ((k, v) in Map.entriesFrom(fireLog, Nat.compare, from)) { if (List.size(out) >= Nat.min(limit, 1_000)) break l; List.add(out, (k, v)) };
+    List.toArray(out)
+  };
+
+  /// An execution row's record: its order, what it took (gross), its input, fee reserve and rate, its minimum, and
+  /// the firing it executes.
+  public query func standingExec(row : Nat) : async ?{ order : Nat; gross : Nat; input : Nat; reserve : Nat; bps : Nat; minOut : Nat; fire : Fire; settled : Bool; used : Nat; fee : Nat; kept : Nat; due : ?Nat64 } {
+    switch (Map.get(standingRows, Nat.compare, row)) {
+      case (?x) ?{ order = x.order; gross = x.gross; input = x.x; reserve = x.reserve; bps = x.bps; minOut = x.minOut; fire = x.fire; settled = x.settled; used = x.used; fee = x.fee; kept = x.kept; due = Map.get(dcaDue, Nat.compare, row) };
+      case null null;
+    }
+  };
+
+  /// The fired queue, head first (at most 1,000).
+  public query func standingQueue() : async [Nat] {
+    let out = List.empty<Nat>();
+    label q for (id in Map.values(firedQ)) { if (List.size(out) >= 1_000) break q; List.add(out, id) };
+    List.toArray(out)
+  };
+
+  public query func standingMeters() : async { check : Nat64; checkMax : Nat64; execMax : Nat64; checks : Nat; pools : Nat; fired : Nat; popped : Nat; expired : Nat; queued : Nat; open : Nat; sendsRefused : Nat; lastRefusal : Text } {
+    {
+      check = meterStandingCheck; checkMax = meterStandingCheckMax; execMax = meterStandingExecMax; checks = standingChecks;
+      pools = standingLast.pools; fired = standingLast.fired; popped = standingLast.popped; expired = standingLast.expired;
+      queued = Map.size(firedQ); open = Map.size(standingPools); sendsRefused; lastRefusal;
+    }
+  };
+
+  public query func getStandingSettings() : async { current : S.Standing; pending : ?S.Standing } { { current = standingSet; pending = pendingStanding } };
+
   // ── After an upgrade ───────────────────────────────────────────────────────────────
   // Runs on install and on every upgrade. A ledger call that was in flight when the canister was
   // upgraded never returns to this code, so its attempt is marked unknown: the sweeper repeats it with
@@ -3509,6 +4786,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
   /// Re-armed on every install and upgrade (timers do not survive an upgrade).
   transient let _sweeper = Timer.recurringTimer<system>(#seconds 5, sweep);
   transient let _rounds = Timer.recurringTimer<system>(#seconds 1, roundTimer);
+  transient let _standing = Timer.recurringTimer<system>(#seconds 1, standingTimer);
 
   // ── Ingress gate ────────────────────────────────────────────────────────────────────────
   // A query method is not served as an ingress update (it would run replicated, paid by the exchange).
@@ -3579,7 +4857,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     #quote : () -> (Principal, Nat, [Nat], ?Nat);
     #books : () -> ();
     #audits : () -> ();
-    #stateText : () -> ();
+    #stateTextPage : () -> (Nat, ?Nat, Nat);
     #meters : () -> ();
     #poolTicks : () -> Nat;
     #openWork : () -> ();
@@ -3591,10 +4869,29 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool 
     #listTokensPage : () -> (Nat, Nat);
     #booksPage : () -> (Nat, Nat);
     #myClaimsPage : () -> (Principal, Nat, Nat);
-    #poolTicksPage : () -> (Nat, Nat, Nat)
+    #poolTicksPage : () -> (Nat, Nat, Nat);
+    #placeStanding : () -> PlaceArgs;
+    #cancelStanding : () -> Nat;
+    #execStanding : () -> Nat;
+    #getStanding : () -> Nat;
+    #listMyStanding : () -> (Principal, Nat, Nat);
+    #getAverage : () -> (Nat, ?Nat);
+    #standingCheck : () -> Nat;
+    #standingRing : () -> (Nat, Nat, Nat);
+    #standingTrail : () -> (Nat, Bool, Nat);
+    #standingQueue : () -> ();
+    #standingMeters : () -> ();
+    #getStandingSettings : () -> ();
+    #standingFireLog : () -> (Nat, Nat);
+    #standingExec : () -> Nat;
+    #standingRuns : () -> (Nat, Nat);
+    #standingPoolChecks : () -> (Nat, Nat);
+    #transfersSending : () -> ();
+    #getLedgerModules : () -> ();
+    #duplicates : () -> ()
   } }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateText _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _) false;
       case (#uploadLaunchWasm _) arg.size() <= 1_000_256;
       case _ { isGov(caller) or arg.size() <= 4_096 };
     }

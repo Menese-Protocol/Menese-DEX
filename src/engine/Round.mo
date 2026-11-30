@@ -15,11 +15,13 @@
 /// condition that both payouts fit: token B paid <= f(x) + NB, token A paid <= NA - x. The few units
 /// left over by flooring (dust) go to the pool as fees.
 ///
-/// If the pool cannot take all of side A (tick cap, price range, reserve cap), side A is filled pro
-/// rata: the unfilled part of each order and the same share of its fee come back to it.
+/// If the pool cannot take all of side A (tick cap, price range, reserve cap, the band), side A is filled in
+/// arrival order (row id), each order fully before the next: the order at the boundary
+/// takes what is left, the orders after it use nothing and come back whole, their fee with them.
 
 import Nat "mo:core/Nat";
 import Array "mo:core/Array";
+import VarArray "mo:core/VarArray";
 import P "Pool";
 import TM "../math/TickMath";
 import U "../math/U256";
@@ -49,7 +51,7 @@ module {
     feeB : Nat;
     dustA : Nat;
     dustB : Nat;
-    scaled : Bool; // side A was filled pro rata
+    scaled : Bool; // side A was larger than the pool takes, and filled in arrival order
     consistent : Bool; // the engine's plan for x equals the ladder (false: the round must not apply)
   };
 
@@ -177,12 +179,17 @@ module {
       };
     };
 
-    // per order: net used, refunds
-    let used = Array.tabulate<Nat>(orders.size(), func(k) {
+    // per order: net used, refunds. Side A, when scaled, fills in arrival order (row id), each order fully before
+    // the next (design P): an order that arrives after a large flow fills only after it
+    let byId = Array.sort<Nat>(Array.tabulate<Nat>(orders.size(), func(k) { k }), func(a, b) { Nat.compare(orders[a].id, orders[b].id) });
+    let usedV = VarArray.repeat<Nat>(0, orders.size());
+    var room = naUse;
+    for (k in byId.values()) {
       let o = orders[k];
       let net = o.gross - fees[k] : Nat;
-      if (o.zeroForOne == zeroIn and scaled) (net * naUse) / na else net
-    });
+      if (o.zeroForOne == zeroIn and scaled) { let u = Nat.min(net, room); usedV[k] := u; room -= u } else usedV[k] := net;
+    };
+    let used = Array.fromVarArray<Nat>(usedV);
     var na2 = 0;
     var k = 0;
     for (o in orders.values()) { if (o.zeroForOne == zeroIn) na2 += used[k]; k += 1 };

@@ -7,6 +7,8 @@ import Principal "mo:core/Principal";
 import Text "mo:core/Text";
 import Iter "mo:core/Iter";
 import List "mo:core/List";
+import Blob "mo:core/Blob";
+import Nat8 "mo:core/Nat8";
 
 module {
 
@@ -131,6 +133,15 @@ module {
     forwardSec : ?Nat;
     forwardMinFees : ?Nat;
     retentionSec : ?Nat; // held outside Settings (Exchange.mo, journal retention); a trading setting
+    // standing orders, held outside Settings (Standing below): standingFeeBps is a money setting, the rest trading
+    standingFeeBps : ?Nat;
+    standingAvgWindowSec : ?Nat;
+    maxStandingPerOwner : ?Nat;
+    maxStandingPerPool : ?Nat;
+    standingMinIntervalSec : ?Nat;
+    standingMaxLifeSec : ?Nat;
+    standingExecPerCheck : ?Nat;
+    ledgerModules : ?[LedgerModule]; // held outside Settings (Exchange.mo, ledgerModules); a money setting
   };
 
   public func merge(s : Settings, c : Change) : Settings = {
@@ -165,9 +176,9 @@ module {
       forwardMinFees = switch (c.forwardMinFees) { case (?v) v; case null s.forwardMinFees };
   };
 
-  public func isEmpty(c : Change) : Bool { c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null };
-  public func hasMoney(c : Change) : Bool { c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.feeSplitter != null };
-  public func hasTrading(c : Change) : Bool { c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null };
+  public func isEmpty(c : Change) : Bool { c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and not standingChanged(c) and not modulesChanged(c) };
+  public func hasMoney(c : Change) : Bool { c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.feeSplitter != null or c.standingFeeBps != null or modulesChanged(c) };
+  public func hasTrading(c : Change) : Bool { c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null or c.standingAvgWindowSec != null or c.maxStandingPerOwner != null or c.maxStandingPerPool != null or c.standingMinIntervalSec != null or c.standingMaxLifeSec != null or c.standingExecPerCheck != null };
 
   func natsText(a : [Nat]) : Text { Text.join(Iter.map<Nat, Text>(a.values(), Nat.toText), ", ") };
   func prinsText(a : [Principal]) : Text { if (a.size() == 0) "none" else Text.join(Iter.map<Principal, Text>(a.values(), Principal.toText), ", ") };
@@ -211,6 +222,115 @@ module {
   /// Journal retention: finished rows older than this are compacted. Default 7 days, bounds 1 to 90 days.
   public let RETENTION_DEFAULT : Nat = 604_800;
   public func retentionCheck(v : Nat) : ?Text { if (v < 86_400 or v > 7_776_000) ?"retentionSec 1 day..90 days" else null };
+
+
+  /// Standing orders: kept beside Settings, as retentionSec is, so the persistent Settings type
+  /// does not change. Changed through the same doors and effective after the same delay.
+  public type Standing = {
+    standingFeeBps : Nat;          // execution fee, of the executed input, to the DAO book
+    standingAvgWindowSec : Nat;    // the average price's window
+    maxStandingPerOwner : Nat;     // open standing orders per owner
+    maxStandingPerPool : Nat;      // open standing orders per pool
+    standingMinIntervalSec : Nat;  // shortest DCA interval
+    standingMaxLifeSec : Nat;      // longest life of an order
+    standingExecPerCheck : Nat;    // executions started per check
+  };
+
+  public func standingDefaults() : Standing = {
+    standingFeeBps = 10; standingAvgWindowSec = 300; maxStandingPerOwner = 50; maxStandingPerPool = 2_000;
+    standingMinIntervalSec = 3_600; standingMaxLifeSec = 7_776_000; standingExecPerCheck = 50;
+  };
+
+  /// Hard bounds of the standing settings.
+  public func standingCheck(s : Standing) : ?Text {
+    if (s.standingFeeBps > 100) return ?"standingFeeBps 0..100";
+    if (s.standingAvgWindowSec < 60 or s.standingAvgWindowSec > 3_600) return ?"standingAvgWindowSec 60..3600";
+    if (s.maxStandingPerOwner < 1 or s.maxStandingPerOwner > 500) return ?"maxStandingPerOwner 1..500";
+    if (s.maxStandingPerPool < 10 or s.maxStandingPerPool > 10_000) return ?"maxStandingPerPool 10..10000";
+    if (s.standingMinIntervalSec < 300 or s.standingMinIntervalSec > 2_592_000) return ?"standingMinIntervalSec 300..2592000";
+    if (s.standingMaxLifeSec < 86_400 or s.standingMaxLifeSec > 31_536_000) return ?"standingMaxLifeSec 1 day..365 days";
+    if (s.standingExecPerCheck < 1 or s.standingExecPerCheck > 500) return ?"standingExecPerCheck 1..500";
+    null
+  };
+
+  public func standingChanged(c : Change) : Bool {
+    c.standingFeeBps != null or c.standingAvgWindowSec != null or c.maxStandingPerOwner != null or c.maxStandingPerPool != null or c.standingMinIntervalSec != null or c.standingMaxLifeSec != null or c.standingExecPerCheck != null
+  };
+
+  public func standingMerge(s : Standing, c : Change) : Standing = {
+    standingFeeBps = switch (c.standingFeeBps) { case (?v) v; case null s.standingFeeBps };
+    standingAvgWindowSec = switch (c.standingAvgWindowSec) { case (?v) v; case null s.standingAvgWindowSec };
+    maxStandingPerOwner = switch (c.maxStandingPerOwner) { case (?v) v; case null s.maxStandingPerOwner };
+    maxStandingPerPool = switch (c.maxStandingPerPool) { case (?v) v; case null s.maxStandingPerPool };
+    standingMinIntervalSec = switch (c.standingMinIntervalSec) { case (?v) v; case null s.standingMinIntervalSec };
+    standingMaxLifeSec = switch (c.standingMaxLifeSec) { case (?v) v; case null s.standingMaxLifeSec };
+    standingExecPerCheck = switch (c.standingExecPerCheck) { case (?v) v; case null s.standingExecPerCheck };
+  };
+
+  public func standingDescribe(s : Standing, c : Change) : Text {
+    let parts = List.empty<Text>();
+    func one(name : Text, old : Nat, v : ?Nat) { switch v { case (?x) List.add(parts, name # " " # Nat.toText(old) # " -> " # Nat.toText(x)); case null {} } };
+    one("standingFeeBps", s.standingFeeBps, c.standingFeeBps);
+    one("standingAvgWindowSec", s.standingAvgWindowSec, c.standingAvgWindowSec);
+    one("maxStandingPerOwner", s.maxStandingPerOwner, c.maxStandingPerOwner);
+    one("maxStandingPerPool", s.maxStandingPerPool, c.maxStandingPerPool);
+    one("standingMinIntervalSec", s.standingMinIntervalSec, c.standingMinIntervalSec);
+    one("standingMaxLifeSec", s.standingMaxLifeSec, c.standingMaxLifeSec);
+    one("standingExecPerCheck", s.standingExecPerCheck, c.standingExecPerCheck);
+    Text.join(List.values(parts), "; ")
+  };
+
+  /// The ledger modules known to refuse a repeated transfer. A ledger is listed only when its
+  /// module hash, read through the management canister, is on this list. Kept beside Settings, as the standing
+  /// settings are; a money setting, changed through dao_fee_settings and effective after the same delay.
+  public type LedgerModule = { hash : Blob; name : Text };
+
+  /// The modules installed on 2026-11-28 on the ICP ledger, the ckBTC ledger and the ckUSDC ledger (each read from
+  /// the certified state and checked against the public dashboard), and the launch ledger module.
+  public func ledgerModulesDefault() : [LedgerModule] = [
+    { hash = "\51\f4\be\01\0f\23\06\41\37\de\fa\cd\62\7f\fb\ec\02\4c\51\33\21\0c\68\ca\3b\80\ab\8f\25\71\01\d6"; name = "ICP ledger (ryjl3, as of 2026-11-28)" },
+    { hash = "\35\4d\d6\ec\fd\c7\2b\54\09\80\5b\31\de\a2\2c\9d\b1\1d\f6\e1\40\95\a5\a6\89\24\eb\63\53\5e\6d\8a"; name = "ICRC-1 ledger (ckBTC mxzaz, as of 2026-11-28)" },
+    { hash = "\39\0e\22\37\76\40\74\8f\5a\63\fc\35\d5\06\80\d2\7a\05\d3\e9\a0\5c\1c\25\c4\06\1c\ac\eb\da\4c\56"; name = "ICRC-1 ledger (ckUSDC xevnm, as of 2026-11-28)" },
+    { hash = "\06\9f\d5\50\99\aa\d8\c7\c6\50\57\df\43\52\f6\95\84\b3\91\06\9d\42\12\22\47\ea\20\1c\ff\bc\52\4e"; name = "ICRC-ME a38c072 (launch ledgers)" },
+  ];
+
+  public let MODULES_MAX = 32;
+
+  /// Hard bounds of ledgerModules: at most 32 entries, each a 32-byte hash and a name of 1 to 64 characters, no hash
+  /// twice.
+  public func modulesCheck(l : [LedgerModule]) : ?Text {
+    if (l.size() > MODULES_MAX) return ?"ledgerModules: at most 32 entries";
+    var i = 0;
+    while (i < l.size()) {
+      if (l[i].hash.size() != 32) return ?"ledgerModules: each hash is 32 bytes (SHA-256)";
+      if (l[i].name.size() < 1 or l[i].name.size() > 64) return ?"ledgerModules: each name is 1 to 64 characters";
+      var j = i + 1;
+      while (j < l.size()) { if (l[i].hash == l[j].hash) return ?"ledgerModules: a hash repeats"; j += 1 };
+      i += 1;
+    };
+    null
+  };
+
+  public func modulesChanged(c : Change) : Bool { switch (c.ledgerModules) { case (?_) true; case null false } };
+
+  public func hexOf(b : Blob) : Text {
+    let d = "0123456789abcdef".chars() |> Iter.toArray(_);
+    var s = "";
+    for (x in Blob.toArray(b).values()) { let n = Nat8.toNat(x); s #= Text.fromChar(d[n / 16]) # Text.fromChar(d[n % 16]) };
+    s
+  };
+
+  /// The whole new list in plain words, for the proposal's validation text.
+  public func modulesDescribe(old : [LedgerModule], c : Change) : Text {
+    switch (c.ledgerModules) {
+      case null "";
+      case (?v) {
+        let parts = List.empty<Text>();
+        for (m in v.values()) List.add(parts, m.name # " " # hexOf(m.hash));
+        "ledgerModules " # Nat.toText(old.size()) # " entries -> " # Nat.toText(v.size()) # " entries: " # Text.join(List.values(parts), "; ")
+      };
+    }
+  };
 
   public func hasTier(s : Settings, fee : Nat) : Bool { Array.find<Nat>(s.feeTiers, func(f) { f == fee }) != null };
 };
