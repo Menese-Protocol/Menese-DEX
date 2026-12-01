@@ -409,11 +409,16 @@ type Exchange =
                         nat;
                         bool;
                       }) query;
+   /// The route an unrouted swap of this size would take now, with the shortlist the search planned. complete is
+   /// false when the query's budget stopped the search; a swap's own search has the larger update budget.
    bestRoute: (tokenIn: principal, amountIn: nat, tokenOut: principal) ->
-    (opt record {
-           out: nat;
-           route: vec nat;
-         }) query;
+    (opt
+      record {
+        complete: bool;
+        out: nat;
+        route: vec nat;
+        shortlist: vec vec nat;
+      }) query;
    books: () -> (vec Book) query;
    /// books, a page at a time (one book per listed token, in the order of books).
    booksPage: (start: nat, limit: nat) -> (Page_6) query;
@@ -510,6 +515,14 @@ type Exchange =
    getPosition: (id: nat) -> (opt PositionView) query;
    getPulls: (row: nat) -> (vec PullView) query;
    getRound: (pid: nat) -> (opt RoundView) query;
+   /// The route search's settings: the plan count, its pending value, and the two budgets.
+   getRouteSettings: () ->
+    (record {
+       budget: nat64;
+       pending: opt nat;
+       queryBudget: nat64;
+       routePlans: nat;
+     }) query;
    getRow: (id: nat) -> (opt Receipt) query;
    getSettings: () -> (Settings) query;
    getStanding: (id: nat) -> (opt StandingView) query;
@@ -645,6 +658,7 @@ type Exchange =
     (opt
       record {
         bps: nat;
+        due: opt nat64;
         fee: nat;
         fire: Fire;
         gross: nat;
@@ -829,6 +843,7 @@ type Change =
    openingSec: opt nat;
    retentionSec: opt nat;
    roundSec: opt nat;
+   routePlans: opt nat;
    settingsDelaySec: opt nat;
    standingAvgWindowSec: opt nat;
    standingExecPerCheck: opt nat;
