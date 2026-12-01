@@ -385,7 +385,7 @@ def sandwich(seed):
     e.p.advance_time(16 * 10 ** 9); e.run(4); e.settle()
     got1 = e.bal(t1, att) - b0[1]
     waited = 0
-    while got1 <= 0 and waited < 3:                     # an order held for the next round: sell back once it is paid
+    while got1 <= 0 and waited < 3:                     # an order held for a later round: sell back once it is paid
         e.p.advance_time(16 * 10 ** 9); e.run(4); e.settle(); waited += 1
         got1 = e.bal(t1, att) - b0[1]
     release(e, att, att_rows)                          # under carry: what is left of the attacker's orders comes back first
@@ -602,7 +602,7 @@ def large_sandwich(seed, setup=None, size=(200, 600)):
     e.p.advance_time(16 * 10 ** 9); e.run(4); e.settle()
     got1 = e.bal(t1, att) - b0[1]
     waited = 0
-    while got1 <= 0 and not filled(e, att_row) and waited < 3:   # A2: a fill, not a payout                     # an order held for the next round: sell back once it is paid
+    while got1 <= 0 and not filled(e, att_row) and waited < 3:   # A2: a fill, not a payout                     # an order held for a later round: sell back once it is paid
         e.p.advance_time(16 * 10 ** 9); e.run(4); e.settle(); waited += 1
         got1 = e.bal(t1, att) - b0[1]
     release(e, att, [att_row])                         # under carry: what is left of the attacker's order comes back first

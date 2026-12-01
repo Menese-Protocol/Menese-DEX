@@ -5,7 +5,7 @@
 
 reject: at least one payout trace is rejected. For every rejected trace, the first line it rejects is the leg's
   re-queue: state "queued", applied >= 1, at least W - M seconds after the trace's first line (the window path),
-  following a line that was not "queued". A subsequent line of the same trace shows applied >= 2 (the second payout the
+  following a line that was not "queued". A later line of the same trace shows applied >= 2 (the second payout the
   re-queue leads to). R7 is red.
 accept: nothing rejected, at least one trace accepted, no errors; R7 is green."""
 import json, os, re, sys
@@ -33,8 +33,8 @@ if res is not None:
             prev = lines[k - 1][1] if k > 0 else None
             if st != 'queued' or applied < 1 or t - lines[0][0] < w - mg or prev == 'queued':
                 findings.append(f'{key}: first rejected line {k + 1} is {lines[k]} (previous {prev}), not the re-queue with a block held')
-            if not any(l[2] >= 2 for l in lines[k + 1:]): findings.append(f'{key}: no subsequent line with applied 2')
-            print(f'{key}: rejected at line {k + 1} of {len(lines)}: {lines[k]}; subsequent lines {lines[k + 1:]}')
+            if not any(l[2] >= 2 for l in lines[k + 1:]): findings.append(f'{key}: no later line with applied 2')
+            print(f'{key}: rejected at line {k + 1} of {len(lines)}: {lines[k]}; later lines {lines[k + 1:]}')
         if r7 is not False: findings.append(f'R7 not red: {r7}')
     else:
         if rej: findings.append(f'{len(rej)} rejected')

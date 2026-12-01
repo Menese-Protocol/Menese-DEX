@@ -112,7 +112,7 @@ class GEnv(LEnv):
                             openingSec=G7.OPEN_SEC, launchFee=E)
         w = open(ME_WASM, 'rb').read()
         self.me_wasm, self.me_sha = w, hashlib.sha256(w).digest()
-        # journal retention: rows are saved before time moves, so blockcheck can read the ones compacted afterwards
+        # journal retention: rows are saved before time moves, so blockcheck can read the ones compacted later
         self.saved, self.saved_at = {}, 0
         adv, st = self.p.advance_time, self.p.set_time
         def advance_time(ns): self.save_rows(self.now() + ns); return adv(ns)

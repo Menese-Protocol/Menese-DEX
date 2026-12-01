@@ -56,7 +56,7 @@ def main():
     for i in range(0, len(acc), 100):
         pic.p.set_anonymous_sender()
         mo += [bytes(x) for x in dec(pic.query(cid, 'ids', enc(arg(acc[i:i + 100]))))]
-    # the CRC table is read now: the ICP ledger queries below take minutes, past the PocketIC server's idle limit
+    # the CRC table is read now: the mainnet queries below take minutes, past the PocketIC server's idle limit
     pic.p.set_anonymous_sender()
     tab = dec(pic.query(cid, 'table', enc()))
     py = [py_id(o, s) for o, s in acc]
