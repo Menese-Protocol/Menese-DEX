@@ -2,7 +2,7 @@
 ///
 /// v3-core runs on 256-bit EVM words. Where its code relies on checked arithmetic (revert) these
 /// functions return null; where it relies on unchecked wrap-around they reduce modulo 2^bits explicitly.
-/// Every function here is compared byte for byte with v3-core (oracle/, gate 2).
+/// Every function here is checked byte for byte against v3-core's Solidity in the differential tests (oracle/).
 
 import Int "mo:core/Int";
 
@@ -23,7 +23,7 @@ module {
   public func mulDiv(a : Nat, b : Nat, d : Nat) : ?Nat {
     if (d == 0) return null;
     let r = (a * b) / d;
-    if (r > MAX_U256) null else ?r
+    if (r > MAX_U256) null else ?r;
   };
 
   /// FullMath.mulDivRoundingUp: mulDiv, plus one when there is a remainder (reverts if that overflows).
@@ -32,22 +32,22 @@ module {
       case null null;
       case (?r) {
         if ((a * b) % d > 0) {
-          if (r >= MAX_U256) null else ?(r + 1)
-        } else ?r
+          if (r >= MAX_U256) null else ?(r + 1);
+        } else ?r;
       };
-    }
+    };
   };
 
   /// UnsafeMath.divRoundingUp: EVM semantics, division by zero gives 0 and never reverts.
   public func divRoundingUp(x : Nat, y : Nat) : Nat {
     if (y == 0) return 0;
-    x / y + (if (x % y > 0) 1 else 0)
+    x / y + (if (x % y > 0) 1 else 0);
   };
 
   /// LowGasSafeMath.add on uint256.
   public func checkedAdd(x : Nat, y : Nat) : ?Nat {
     let z = x + y;
-    if (z > MAX_U256) null else ?z
+    if (z > MAX_U256) null else ?z;
   };
 
   /// SafeCast.toUint160.
@@ -64,12 +64,12 @@ module {
   /// Euclidean remainder (always in [0, m)).
   public func mod(x : Int, m : Nat) : Nat {
     let r = x % m;
-    if (r < 0) { Int.abs(r + m) } else { Int.abs(r) }
+    if (r < 0) { Int.abs(r + m) } else { Int.abs(r) };
   };
 
   /// Floor division by a positive divisor (Solidity's arithmetic right shift on int256).
   public func floorDiv(x : Int, d : Nat) : Int {
-    if (x >= 0) { x / d } else { -((-x + d - 1) / d) }
+    if (x >= 0) { x / d } else { -((-x + d - 1) / d) };
   };
 
   /// uint256(x) for an int256 x (two's complement).

@@ -16,7 +16,7 @@
 /// left over by flooring (dust) go to the pool as fees.
 ///
 /// If the pool cannot take all of side A (tick cap, price range, reserve cap, the band), side A is filled in
-/// arrival order (row id), each order fully before the next: the order at the boundary
+/// arrival order (row id), each order fully before the next (arrival priority): the order at the boundary
 /// takes what is left, the orders after it use nothing and come back whole, their fee with them.
 
 import Nat "mo:core/Nat";
@@ -69,7 +69,7 @@ module {
     if (resIn + x + feesIn >= P.RESERVE_CAP) return null;
     let ?o = P.ladderOut(lad, x) else return null;
     let resOut = if (zeroIn) p.reserve1 else p.reserve0;
-    if (o > resOut) null else ?o
+    if (o > resOut) null else ?o;
   };
 
   /// Largest x in [0, hi] the pool can take (feasibility is monotone in x).
@@ -81,7 +81,7 @@ module {
       let m = (lo + top) / 2;
       if (out(p, lad, zeroIn, m, feesIn) != null) lo := m else top := m;
     };
-    lo
+    lo;
   };
 
   /// Largest x in [0, hi] with the pool able to take it and g(x) >= 0.
@@ -90,7 +90,7 @@ module {
       switch (out(p, lad, zeroIn, x, feesIn)) {
         case null false;
         case (?f) { (f + nb) * (na - x : Nat) >= nb * na };
-      }
+      };
     };
     if (ok(hi)) return hi;
     var lo = 0;
@@ -99,7 +99,7 @@ module {
       let m = (lo + top) / 2;
       if (ok(m)) lo := m else top := m;
     };
-    lo
+    lo;
   };
 
   /// What one order alone gets in the instant lane on pool state p, for `input` of its input token
@@ -112,19 +112,18 @@ module {
         if (pl.capped or P.planIn(pl) != input) return null;
         let resIn = if (zeroForOne) p.reserve0 else p.reserve1;
         let resOut = if (zeroForOne) p.reserve1 else p.reserve0;
-        if (resIn + input >= P.RESERVE_CAP or P.planOut(pl) > resOut) null else ?P.planOut(pl)
+        if (resIn + input >= P.RESERVE_CAP or P.planOut(pl) > resOut) null else ?P.planOut(pl);
       };
       case (#err _) null;
-    }
+    };
   };
-
 
   func isqrt(n : Nat) : Nat {
     if (n < 2) return n;
     var x = n;
     var y = (x + 1) / 2;
     while (y < x) { x := y; y := (x + n / x) / 2 };
-    x
+    x;
   };
 
   /// Design A: the band. Price may move by at most 3 x the fee level in one round (fee 3000 pips: 90 bps).
@@ -136,7 +135,10 @@ module {
     let s2 = p.sqrtPriceX96 * p.sqrtPriceX96;
     let b = bandBps(p.fee);
     let lim = if (zeroIn) isqrt(s2 * (10_000 - b) / 10_000) + 1 else isqrt(s2 * (10_000 + b) / 10_000);
-    switch (P.planSwapFee(p, zeroIn, na, lim, tickCap, 0)) { case (#ok pl) P.planIn(pl); case (#err _) 0 }
+    switch (P.planSwapFee(p, zeroIn, na, lim, tickCap, 0)) {
+      case (#ok pl) P.planIn(pl);
+      case (#err _) 0;
+    };
   };
 
   /// Clears a round. `orders` must be in increasing id order and non-empty.
@@ -150,7 +152,7 @@ module {
       if (o.zeroForOne) n0 += net else n1 += net;
       i += 1;
     };
-    // side A = token whose value exceeds the other side's at the opening price: n0 * P >= n1
+    // Side A = token whose value exceeds the other side's at the opening price: n0 * P >= n1.
     let sp = p.sqrtPriceX96;
     let zeroIn = n0 * sp * sp >= n1 * U.Q96 * U.Q96;
     let na = if (zeroIn) n0 else n1;
@@ -159,28 +161,31 @@ module {
     i := 0;
     for (o in orders.values()) { if (o.zeroForOne == zeroIn) feeIn += fees[i]; i += 1 };
 
-    // one walk of the pool; every quote below reads it
+    // One walk of the pool; every quote below reads it.
     let lad = P.ladder(p, zeroIn, tickCap, na);
-    // can the pool take what side A needs to put in?
+    // Can the pool take what side A needs to put in?
     let xmax = Nat.min(maxInput(p, lad, zeroIn, na, feeIn), bandInput(p, zeroIn, na, tickCap));
     var naUse = na;
     var scaled = false;
     let x0 = root(p, lad, zeroIn, na, nb, Nat.min(na, xmax), feeIn);
     if (x0 == xmax and xmax < na) {
-      // g(xmax) > 0 means side A is larger than the pool and side B together can absorb
-      let fmax = switch (out(p, lad, zeroIn, xmax, feeIn)) { case (?f) f; case null 0 };
+      // g(xmax) > 0 means side A is larger than the pool and side B together can absorb.
+      let fmax = switch (out(p, lad, zeroIn, xmax, feeIn)) {
+        case (?f) f;
+        case null 0;
+      };
       if ((fmax + nb) * (na - xmax : Nat) > nb * na) {
-        // side A amount that balances exactly at xmax: xmax + nb * xmax / f(xmax) (pool price when f = 0)
+        // Side A amount that balances exactly at xmax: xmax + nb * xmax / f(xmax) (pool price when f = 0).
         let cap = if (fmax > 0) xmax + (nb * xmax) / fmax else {
-          if (zeroIn) (nb * U.Q96 * U.Q96) / (sp * sp) else (nb * sp * sp) / (U.Q96 * U.Q96)
+          if (zeroIn) (nb * U.Q96 * U.Q96) / (sp * sp) else (nb * sp * sp) / (U.Q96 * U.Q96);
         };
         naUse := Nat.min(cap, na);
         scaled := naUse < na;
       };
     };
 
-    // per order: net used, refunds. Side A, when scaled, fills in arrival order (row id), each order fully before
-    // the next (design P): an order that arrives after a large flow fills only after it
+    // Per order: net used, refunds. Side A, when scaled, fills in arrival order (row id), each order fully before
+    // the next (design P): an order that arrives after a large flow fills only after it.
     let byId = Array.sort<Nat>(Array.tabulate<Nat>(orders.size(), func(k) { k }), func(a, b) { Nat.compare(orders[a].id, orders[b].id) });
     let usedV = VarArray.repeat<Nat>(0, orders.size());
     var room = naUse;
@@ -193,47 +198,70 @@ module {
     var na2 = 0;
     var k = 0;
     for (o in orders.values()) { if (o.zeroForOne == zeroIn) na2 += used[k]; k += 1 };
-    let kept = Array.tabulate<Nat>(orders.size(), func(j) {
-      let o = orders[j];
-      let net = o.gross - fees[j] : Nat;
-      if (net == 0 or used[j] == net) fees[j] else {
-        let back = (fees[j] * (net - used[j] : Nat)) / net;
-        fees[j] - back : Nat
-      }
-    });
+    let kept = Array.tabulate<Nat>(
+      orders.size(),
+      func(j) {
+        let o = orders[j];
+        let net = o.gross - fees[j] : Nat;
+        if (net == 0 or used[j] == net) fees[j] else {
+          let back = (fees[j] * (net - used[j] : Nat)) / net;
+          fees[j] - back : Nat;
+        };
+      },
+    );
     var feeA = 0;
     var feeB = 0;
     k := 0;
     for (o in orders.values()) { if (o.zeroForOne == zeroIn) feeA += kept[k] else feeB += kept[k]; k += 1 };
 
     let x = if (scaled) root(p, lad, zeroIn, na2, nb, Nat.min(na2, xmax), feeA) else x0;
-    let f = switch (out(p, lad, zeroIn, x, feeA)) { case (?v) v; case null 0 };
-    // the pool leg itself, planned by the engine; it must agree with the ladder
+    let f = switch (out(p, lad, zeroIn, x, feeA)) {
+      case (?v) v;
+      case null 0;
+    };
+    // The pool leg itself, planned by the engine; it must agree with the ladder.
     var consistent = true;
     let plan : ?P.Plan = if (x == 0) null else {
       switch (P.planSwapFee(p, zeroIn, x, extreme(zeroIn), tickCap, 0)) {
         case (#ok pl) { if (pl.capped or P.planIn(pl) != x or P.planOut(pl) != f) consistent := false; ?pl };
         case (#err _) { consistent := false; null };
-      }
+      };
     };
     let rNum = f + nb;
     let rDen = na2;
     var paidB = 0; // token B paid to side A
     var paidA = 0; // token A paid to side B
-    let fills = Array.tabulate<Fill>(orders.size(), func(j) {
-      let o = orders[j];
-      let a = o.zeroForOne == zeroIn;
-      let even = if (a) { if (rDen == 0) 0 else (used[j] * rNum) / rDen } else { if (rNum == 0) 0 else (used[j] * rDen) / rNum };
-      // never more than the same order alone would get at once (the cut stays in the pool, in the dust)
-      let got = switch (instantOut(p, o.zeroForOne, used[j] + kept[j], tickCap)) { case (?q) Nat.min(even, q); case null even };
-      if (a) paidB += got else paidA += got;
-      { id = o.id; sideA = a; fee = kept[j]; refund = o.gross - kept[j] - used[j] : Nat; used = used[j]; out = got }
-    });
+    let fills = Array.tabulate<Fill>(
+      orders.size(),
+      func(j) {
+        let o = orders[j];
+        let a = o.zeroForOne == zeroIn;
+        let even = if (a) { if (rDen == 0) 0 else (used[j] * rNum) / rDen } else {
+          if (rNum == 0) 0 else (used[j] * rDen) / rNum;
+        };
+        // Never more than the same order alone would get at once (the cut stays in the pool, in the dust).
+        let got = switch (instantOut(p, o.zeroForOne, used[j] + kept[j], tickCap)) {
+          case (?q) Nat.min(even, q);
+          case null even;
+        };
+        if (a) paidB += got else paidA += got;
+        { id = o.id; sideA = a; fee = kept[j]; refund = o.gross - kept[j] - used[j] : Nat; used = used[j]; out = got };
+      },
+    );
     {
-      zeroIn; x; f; rNum; rDen; plan; fills; feeA; feeB;
+      zeroIn;
+      x;
+      f;
+      rNum;
+      rDen;
+      plan;
+      fills;
+      feeA;
+      feeB;
       dustA = (na2 - x : Nat) - paidA : Nat;
       dustB = rNum - paidB : Nat;
-      scaled; consistent;
-    }
+      scaled;
+      consistent;
+    };
   };
 };

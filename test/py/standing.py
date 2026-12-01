@@ -344,6 +344,15 @@ def replay(w, wk, avg_pool, avg_time, start_of):
         return s_[0] * 10 ** 9 if s_ and s_[0] else None
     def next_due(oid, after):
         return next((d_ for d_ in dues.get(oid, []) if d_ > after), None)
+    def due_fired_after(oid, check):
+        # the due of the order's first execution fired after this check: a slice that fired and came back (#keep)
+        # within the re-arm's own second is not the re-armed one
+        ds = []
+        for x in wk.xrows.values():
+            if x['order'] != oid or not x.get('fire') or x['fire'].get('check', -1) <= check: continue
+            d_ = x.get('due'); d_ = d_[0] if isinstance(d_, list) and d_ else (d_ if isinstance(d_, int) else None)
+            if d_ is not None: ds.append(d_)
+        return min(ds) if ds else None
     pred, popped, rearmed = {}, {}, {}
     ai = ei = 0
     minint = w.st['standingMinIntervalSec'] * 10 ** 9
@@ -365,7 +374,7 @@ def replay(w, wk, avg_pool, avg_time, start_of):
                     if a['id'] in timed: continue
                     # drawn slice times: after a #keep return at r the next due is drawn in [r + I - j, r + I]
                     I_ = k['intervalSec'] * 10 ** 9; j_ = (k['intervalSec'] // 2) * 10 ** 9
-                    nd = next_due(a['id'], lo - 1)
+                    nd = due_fired_after(a['id'], a['check'])
                     if nd is not None and not (lo + I_ - j_ <= nd < hi + I_): notes.append(f'order {a["id"]}: re-armed due {nd}, the draw gives [{lo + I_ - j_}, {hi + I_})')
                     if nd is not None: timed[a['id']] = nd
                     continue

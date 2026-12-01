@@ -26,8 +26,9 @@ module {
     if (exactIn) {
       let rem : Nat = Int.abs(amountRemaining);
       let ?lessFee = U.mulDiv(rem, feeComplement, 1_000_000) else return null;
-      let ?inMax = (if (zeroForOne) S.getAmount0Delta(target, cur, liquidity, true)
-                    else S.getAmount1Delta(cur, target, liquidity, true)) else return null;
+      let ?inMax = (
+        if (zeroForOne) S.getAmount0Delta(target, cur, liquidity, true) else S.getAmount1Delta(cur, target, liquidity, true)
+      ) else return null;
       amountIn := inMax;
       if (lessFee >= inMax) { next := target } else {
         let ?n = S.getNextSqrtPriceFromInput(cur, liquidity, lessFee, zeroForOne) else return null;
@@ -35,8 +36,9 @@ module {
       };
     } else {
       let want = U.negToU256(amountRemaining);
-      let ?outMax = (if (zeroForOne) S.getAmount1Delta(target, cur, liquidity, false)
-                     else S.getAmount0Delta(cur, target, liquidity, false)) else return null;
+      let ?outMax = (
+        if (zeroForOne) S.getAmount1Delta(target, cur, liquidity, false) else S.getAmount0Delta(cur, target, liquidity, false)
+      ) else return null;
       amountOut := outMax;
       if (want >= outMax) { next := target } else {
         let ?n = S.getNextSqrtPriceFromOutput(cur, liquidity, want, zeroForOne) else return null;
@@ -47,17 +49,21 @@ module {
     let max = target == next;
     if (zeroForOne) {
       if (not (max and exactIn)) {
-        let ?v = S.getAmount0Delta(next, cur, liquidity, true) else return null; amountIn := v;
+        let ?v = S.getAmount0Delta(next, cur, liquidity, true) else return null;
+        amountIn := v;
       };
       if (not (max and not exactIn)) {
-        let ?v = S.getAmount1Delta(next, cur, liquidity, false) else return null; amountOut := v;
+        let ?v = S.getAmount1Delta(next, cur, liquidity, false) else return null;
+        amountOut := v;
       };
     } else {
       if (not (max and exactIn)) {
-        let ?v = S.getAmount1Delta(cur, next, liquidity, true) else return null; amountIn := v;
+        let ?v = S.getAmount1Delta(cur, next, liquidity, true) else return null;
+        amountIn := v;
       };
       if (not (max and not exactIn)) {
-        let ?v = S.getAmount0Delta(cur, next, liquidity, false) else return null; amountOut := v;
+        let ?v = S.getAmount0Delta(cur, next, liquidity, false) else return null;
+        amountOut := v;
       };
     };
 
@@ -67,12 +73,12 @@ module {
     };
 
     let feeAmount : Nat = if (exactIn and next != target) {
-      U.wrap256(Int.abs(amountRemaining) - amountIn)
+      U.wrap256(Int.abs(amountRemaining) - amountIn);
     } else {
       let ?f = U.mulDivRoundingUp(amountIn, feePips, feeComplement) else return null;
-      f
+      f;
     };
 
-    ?{ sqrtRatioNextX96 = next; amountIn; amountOut; feeAmount }
+    ?{ sqrtRatioNextX96 = next; amountIn; amountOut; feeAmount };
   };
 };

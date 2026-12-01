@@ -28,49 +28,50 @@ module {
       switch (U.checkedAdd(numerator1 / sqrtPX96, amount)) {
         case null null;
         case (?d) ?U.wrap160(U.divRoundingUp(numerator1, d));
-      }
+      };
     } else {
       if (not noOverflow or numerator1 <= product) return null;
       let denominator : Nat = numerator1 - product;
       switch (U.mulDivRoundingUp(numerator1, sqrtPX96, denominator)) {
         case null null;
         case (?v) U.toU160(v);
-      }
-    }
+      };
+    };
   };
 
   public func getNextSqrtPriceFromAmount1RoundingDown(sqrtPX96 : Nat, liquidity : Nat, amount : Nat, add : Bool) : ?Nat {
     if (add) {
       let q : ?Nat = if (amount <= U.MAX_U160) {
-        if (liquidity == 0) null else ?((amount * Q96) / liquidity)
+        if (liquidity == 0) null else ?((amount * Q96) / liquidity);
       } else U.mulDiv(amount, Q96, liquidity);
       switch (q) {
         case null null;
         case (?quotient) {
-          switch (U.checkedAdd(sqrtPX96, quotient)) { case null null; case (?s) U.toU160(s) }
+          switch (U.checkedAdd(sqrtPX96, quotient)) {
+            case null null;
+            case (?s) U.toU160(s);
+          };
         };
-      }
+      };
     } else {
       let q : ?Nat = if (amount <= U.MAX_U160) {
-        ?U.divRoundingUp(amount * Q96, liquidity)
+        ?U.divRoundingUp(amount * Q96, liquidity);
       } else U.mulDivRoundingUp(amount, Q96, liquidity);
       switch (q) {
         case null null;
         case (?quotient) { if (sqrtPX96 > quotient) ?U.wrap160(sqrtPX96 - quotient) else null };
-      }
-    }
+      };
+    };
   };
 
   public func getNextSqrtPriceFromInput(sqrtPX96 : Nat, liquidity : Nat, amountIn : Nat, zeroForOne : Bool) : ?Nat {
     if (sqrtPX96 == 0 or liquidity == 0) return null;
-    if (zeroForOne) getNextSqrtPriceFromAmount0RoundingUp(sqrtPX96, liquidity, amountIn, true)
-    else getNextSqrtPriceFromAmount1RoundingDown(sqrtPX96, liquidity, amountIn, true)
+    if (zeroForOne) getNextSqrtPriceFromAmount0RoundingUp(sqrtPX96, liquidity, amountIn, true) else getNextSqrtPriceFromAmount1RoundingDown(sqrtPX96, liquidity, amountIn, true);
   };
 
   public func getNextSqrtPriceFromOutput(sqrtPX96 : Nat, liquidity : Nat, amountOut : Nat, zeroForOne : Bool) : ?Nat {
     if (sqrtPX96 == 0 or liquidity == 0) return null;
-    if (zeroForOne) getNextSqrtPriceFromAmount1RoundingDown(sqrtPX96, liquidity, amountOut, false)
-    else getNextSqrtPriceFromAmount0RoundingUp(sqrtPX96, liquidity, amountOut, false)
+    if (zeroForOne) getNextSqrtPriceFromAmount1RoundingDown(sqrtPX96, liquidity, amountOut, false) else getNextSqrtPriceFromAmount0RoundingUp(sqrtPX96, liquidity, amountOut, false);
   };
 
   public func getAmount0Delta(a : Nat, b : Nat, liquidity : Nat, roundUp : Bool) : ?Nat {
@@ -82,40 +83,43 @@ module {
       switch (U.mulDivRoundingUp(numerator1, numerator2, hi)) {
         case null null;
         case (?v) ?U.divRoundingUp(v, lo);
-      }
+      };
     } else {
       switch (U.mulDiv(numerator1, numerator2, hi)) {
         case null null;
         case (?v) ?(v / lo);
-      }
-    }
+      };
+    };
   };
 
   public func getAmount1Delta(a : Nat, b : Nat, liquidity : Nat, roundUp : Bool) : ?Nat {
     let (lo, hi) = if (a > b) (b, a) else (a, b);
-    if (roundUp) U.mulDivRoundingUp(liquidity, hi - lo, Q96) else U.mulDiv(liquidity, hi - lo, Q96)
+    if (roundUp) U.mulDivRoundingUp(liquidity, hi - lo, Q96) else U.mulDiv(liquidity, hi - lo, Q96);
   };
 
   /// Signed variants: negative liquidity rounds down and negates; positive rounds up.
   public func getAmount0DeltaSigned(a : Nat, b : Nat, liquidity : Int) : ?Int {
-    signed(liquidity, func(l : Nat, up : Bool) : ?Nat = getAmount0Delta(a, b, l, up))
+    signed(liquidity, func(l : Nat, up : Bool) : ?Nat = getAmount0Delta(a, b, l, up));
   };
 
   public func getAmount1DeltaSigned(a : Nat, b : Nat, liquidity : Int) : ?Int {
-    signed(liquidity, func(l : Nat, up : Bool) : ?Nat = getAmount1Delta(a, b, l, up))
+    signed(liquidity, func(l : Nat, up : Bool) : ?Nat = getAmount1Delta(a, b, l, up));
   };
 
   func signed(liquidity : Int, f : (Nat, Bool) -> ?Nat) : ?Int {
     if (liquidity < 0) {
       switch (f(U.wrap128(-liquidity), false)) {
         case null null;
-        case (?v) { switch (U.toI256(v)) { case null null; case (?s) ?(-s) } };
-      }
+        case (?v) { switch (U.toI256(v)) {
+          case null null;
+          case (?s) ?(-s);
+        } };
+      };
     } else {
       switch (f(Int.abs(liquidity), true)) {
         case null null;
         case (?v) U.toI256(v);
-      }
-    }
+      };
+    };
   };
 };

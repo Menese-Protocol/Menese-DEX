@@ -35,6 +35,7 @@ getPool
 getPosition
 getPulls
 getRound
+getRouteSettings
 getRow
 getSettings
 getStanding

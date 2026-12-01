@@ -23,22 +23,34 @@ module {
   public let DEADLINE_MSG = "deadline too long";
 
   public func amount(n : Nat) : Bool { n <= MAX_AMOUNT };
-  public func optAmount(n : ?Nat) : Bool { switch n { case (?x) x <= MAX_AMOUNT; case null true } };
+  public func optAmount(n : ?Nat) : Bool { switch n {
+    case (?x) x <= MAX_AMOUNT;
+    case null true;
+  } };
   public func amounts(v : [Nat]) : Bool { for (x in v.vals()) { if (x > MAX_AMOUNT) return false }; true };
   public func id(n : Nat) : Bool { n < ID_LIMIT };
-  public func optId(n : ?Nat) : Bool { switch n { case (?x) x < ID_LIMIT; case null true } };
+  public func optId(n : ?Nat) : Bool { switch n {
+    case (?x) x < ID_LIMIT;
+    case null true;
+  } };
   public func ids(v : [Nat]) : Bool { for (x in v.vals()) { if (x >= ID_LIMIT) return false }; true };
   /// A tick: within -887,272 .. 887,272 (v3-core TickMath).
   public func tick(t : Int) : Bool { t >= T.MIN_TICK and t <= T.MAX_TICK };
   /// A sqrt price (Q64.96): within MIN_SQRT_RATIO .. MAX_SQRT_RATIO. The pool math then answers as v3-core does
   /// at the edges (a limit must lie strictly inside for the direction; a pool price must be below the maximum).
   public func sqrtPrice(p : Nat) : Bool { p >= T.MIN_SQRT_RATIO and p <= T.MAX_SQRT_RATIO };
-  public func optSqrtPrice(p : ?Nat) : Bool { switch p { case (?x) sqrtPrice(x); case null true } };
-  public func deadline(d : ?Nat) : Bool { switch d { case (?x) x <= MAX_DEADLINE_SEC; case null true } };
+  public func optSqrtPrice(p : ?Nat) : Bool { switch p {
+    case (?x) sqrtPrice(x);
+    case null true;
+  } };
+  public func deadline(d : ?Nat) : Bool { switch d {
+    case (?x) x <= MAX_DEADLINE_SEC;
+    case null true;
+  } };
 
   /// The first refusal for a list of checks, as the method's error text: null when every check holds.
   public func first(checks : [(Bool, Text)]) : ?Text {
     for ((ok, why) in checks.vals()) { if (not ok) return ?why };
-    null
+    null;
   };
 };

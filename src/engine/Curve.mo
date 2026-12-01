@@ -20,7 +20,7 @@ module {
   };
 
   public func new(q0 : Nat, t0 : Nat, s : Nat, feeBps : Nat) : Curve {
-    { q0; t0; s; feeBps; var q = q0; var t = t0; var sold = 0 }
+    { q0; t0; s; feeBps; var q = q0; var t = t0; var sold = 0 };
   };
 
   /// Share of the supply sold on the curve, in basis points (the published pump.fun shape).
@@ -32,7 +32,7 @@ module {
     let s = (n * SHARE_BPS) / 10_000;
     let t0 = (s * s) / (2 * s - n : Nat);
     let q0 = (r * (t0 - s : Nat)) / s;
-    (q0, t0, s)
+    (q0, t0, s);
   };
 
   /// floor(sqrt(n)) (Newton's method from a power of two above the root).
@@ -47,7 +47,7 @@ module {
       if (y >= x) break newton;
       x := y;
     };
-    x
+    x;
   };
 
   /// sqrtPriceX96 of the graduation pool: floor(sqrt(a1 * 2^192 / a0)), price = token1 per token0.
@@ -87,7 +87,7 @@ module {
       if (tokensFor(c, m - fm) >= left) hi := m else lo := m;
     };
     let fu = Nat.min(fee(c, hi), hi);
-    { out = left; used = hi; back = gross - hi; fee = fu; graduates = true }
+    { out = left; used = hi; back = gross - hi; fee = fu; graduates = true };
   };
 
   public func applyBuy(c : Curve, b : Buy) { c.q += b.used - b.fee; c.t -= b.out; c.sold += b.out };
@@ -99,14 +99,22 @@ module {
     if (n > c.sold) return null;
     let gross = c.q - ceilDiv(k(c), c.t + n) : Nat;
     let f = Nat.min(fee(c, gross), gross);
-    ?{ gross; out = gross - f; fee = f }
+    ?{ gross; out = gross - f; fee = f };
   };
 
   public func applySell(c : Curve, n : Nat, s : Sell) { c.q -= s.gross; c.t += n; c.sold -= n };
 
   /// fills: (id, tokens, fee). The round's rate is `rateQuote` quote per `rateTokens` tokens. `pricedOut` is X minus
   /// the tokens delivered: moved off the curve, held for the graduation pool.
-  public type Opening = { fills : [(Nat, Nat, Nat)]; net : Nat; tokens : Nat; delivered : Nat; pricedOut : Nat; rateQuote : Nat; rateTokens : Nat };
+  public type Opening = {
+    fills : [(Nat, Nat, Nat)];
+    net : Nat;
+    tokens : Nat;
+    delivered : Nat;
+    pricedOut : Nat;
+    rateQuote : Nat;
+    rateTokens : Nat;
+  };
 
   /// The opening round's rate for a round total b (after fees): (X, rateQuote, rateTokens). X is the tokens b buys
   /// (capped at S). The rate is the curve's price after the round, q1 / t1 with q1 = q + b and t1 = t - X, unless
@@ -116,7 +124,7 @@ module {
     let x = Nat.min(tokensFor(c, b), c.s - c.sold : Nat);
     let q1 = c.q + b;
     let t1 = c.t - x : Nat;
-    if (b * t1 <= x * q1) (x, q1, t1) else (x, b, x)
+    if (b * t1 <= x * q1) (x, q1, t1) else (x, b, x);
   };
 
   /// Opening round: every buy (id, gross) at one rate (openingRate).
@@ -126,7 +134,7 @@ module {
     let (x, rq, rt) = openingRate(c, b);
     var d = 0;
     let fills = Array.map<(Nat, Nat, Nat), (Nat, Nat, Nat)>(nets, func((id, n, f)) { let got = if (rq == 0) 0 else (n * rt) / rq; d += got; (id, got, f) });
-    { fills; net = b; tokens = x; delivered = d; pricedOut = x - d : Nat; rateQuote = rq; rateTokens = rt }
+    { fills; net = b; tokens = x; delivered = d; pricedOut = x - d : Nat; rateQuote = rq; rateTokens = rt };
   };
 
   /// What a buy of `gross` gets in the opening round when the round already holds `roundNet` and no other buy
@@ -135,7 +143,7 @@ module {
     let f = Nat.min(fee(c, gross), gross);
     let n = gross - f : Nat;
     let (_, rq, rt) = openingRate(c, roundNet + n);
-    (if (rq == 0) 0 else (n * rt) / rq, f)
+    (if (rq == 0) 0 else (n * rt) / rq, f);
   };
 
   /// The curve moves as one buy of the round's total: q += B, t -= X, sold += X. The tokens X counts beyond
