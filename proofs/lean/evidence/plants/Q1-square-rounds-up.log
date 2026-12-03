@@ -1,0 +1,5 @@
+BUILD-EXIT 1
+FAILED M6.sqStep_spec
+M6CHECK ratio lookups 1774545, tick lookups 5523635, differ 0
+
+--- stderr ---

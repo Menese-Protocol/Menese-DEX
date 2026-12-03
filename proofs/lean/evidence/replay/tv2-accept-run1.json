@@ -1,0 +1,57 @@
+{
+ "run": "tv2-accept-run1",
+ "rows": [
+  {
+   "key": "1372cd9c56a776b6",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    251
+   ],
+   "same": true,
+   "constants_from": "bounds"
+  },
+  {
+   "key": "648ac6538021cb0b",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     90006,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    572
+   ],
+   "same": true,
+   "constants_from": "bounds"
+  }
+ ],
+ "stderr": ""
+}

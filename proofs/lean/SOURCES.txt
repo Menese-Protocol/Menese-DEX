@@ -1,0 +1,7 @@
+# <path from the repository root> <sha256> [<code hash: Motoko and TLA+>]   -- what reads it
+proofs/tla/Journal.tla 3c2735eae9a5b40c1bf7cd43b0754d22a79a65ec6ef8a51a2e5304f7bad08a10 532676f44610071dfd2b1866d9f780d05a8b024787e6da4d5d1a2ab17b50061f   # the model transcribed in Exchange/Journal/Model.lean; agree/run.sh runs TLC on it
+proofs/tla/JournalTrace.tla b17c979d28be99bb023a7963dabfe50356919f6be7273a49f0c972004c06ddf3 3cbda583c6bcd5f6aa85367aa1a0282a1260268626ebc29e2e9792eb2aae769e   # the trace rule transcribed in Main/Replay.lean
+src/math/TickMath.mo 51ad16ea442ba6d36281b934e945153e29949f1f35324c9d65414960719a9e15 d1d2c9a453db3bd4f275e66eb4f1e2c9f0e3e2041fd3319cfd788e4f76bd9261   # transcribed in Exchange/M6/TickMath.lean
+src/math/U256.mo 0a4e1e244ddf80cc22964c804f01eaef923c94b0d2f2706e4a65bc44880b7996 4a68cf2024b3d2403022c274b97882756077a91af2fd6a503f6f9237e602143b   # floorDiv, transcribed in Exchange/M6/TickMath.lean
+test/py/v3ref.py b224ea7690e13e37b432883d1532eacc2ea479b0ea5e3a46de1e7ed6863bee81   # the reference values of m6check/vectors.py
+test/py/tracecheck.py fe12fac184753243ac1ef9921bb3b8df28e49d10c56642ffc7d97506bb57c992   # the trace cutting and keying rule copied into replay/replay.py

@@ -1,0 +1,3 @@
+Finished computing initial states: 2 distinct states generated at 2026-12-03 14:14:28.
+Progress(17) at 2026-12-03 14:14:31: 265,769 states generated (265,769 s/min), 83,855 distinct states found (83,855 ds/min), 15,480 states left on queue.
+526986 states generated, 139624 distinct states found, 0 states left on queue.

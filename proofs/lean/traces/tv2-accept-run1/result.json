@@ -1,0 +1,64 @@
+{
+ "bounds": {
+  "faults": 2,
+  "upgrades": 1,
+  "retakes": 1,
+  "traps": false,
+  "W": 86400,
+  "M": 600
+ },
+ "timeout_assumed_120s_for": [],
+ "items": 4,
+ "distinct": 2,
+ "outside_model_ends": {},
+ "accepted": 2,
+ "rejected": {},
+ "errors": {},
+ "items_of": {
+  "1372cd9c56a776b6": [
+   "trace-2457019-0.jsonl:pull:2",
+   "trace-2457019-0.jsonl:pull:3",
+   "trace-2457019-0.jsonl:pull:7"
+  ],
+  "648ac6538021cb0b": [
+   "trace-2457019-0.jsonl:leg:8"
+  ]
+ },
+ "traces": {
+  "1372cd9c56a776b6": {
+   "verdict": "accepted",
+   "matched": 1,
+   "of": 1,
+   "states": "151",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "648ac6538021cb0b": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "361",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     90006,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  }
+ }
+}

@@ -1,0 +1,2170 @@
+✔ [1521/1631] Built Exchange.M6.TickMath (250ms)
+⚠ [4574/4598] Built Exchange.Journal.Model (1.5s)
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Finset.Image` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Fintype.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4575/4598] Ran Exchange.Journal.Model:irArts
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Finset.Image` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Fintype.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4576/4598] Built Exchange.M6.Consts (2.1s)
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.Complex.ExponentialBounds` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.SpecialFunctions.Log.Deriv` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4577/4598] Built Exchange.Exec.Graph (3.3s)
+warning: Exchange/Exec/Graph.lean: imports `Mathlib.Data.Finset.Lattice.Fold` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4578/4598] Ran Exchange.Exec.Graph:irArts
+warning: Exchange/Exec/Graph.lean: imports `Mathlib.Data.Finset.Lattice.Fold` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4579/4598] Ran Exchange.M6.Consts:irArts
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.Complex.ExponentialBounds` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.SpecialFunctions.Log.Deriv` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4580/4598] Built Exchange.Journal.Lemmas (7.9s)
+warning: Exchange/Journal/Lemmas.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4581/4598] Ran Exchange.Journal.Lemmas:irArts
+warning: Exchange/Journal/Lemmas.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4582/4598] Built Exchange.M6.Ratio (6.3s)
+warning: Exchange/M6/Ratio.lean:56:60: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Ratio.lean:126:14: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Ratio.lean:161:14: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Ratio.lean:217:21: Unused tactic linter: `push_cast` does not change the goal.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/M6/Ratio.lean:307:42: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Ratio.lean:307:62: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Ratio.lean:318:42: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Ratio.lean:318:63: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+⚠ [4584/4598] Built Exchange.Journal.Safety (3.1s)
+warning: Exchange/Journal/Safety.lean:157:73: This simp argument is unused:
+  h
+
+Hint: Omit it from the simp argument list.
+  [apply] simp [*]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+⚠ [4586/4598] Built Exchange.Journal.Window (12s)
+warning: Exchange/Journal/Window.lean:51:19: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:58:41: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:66:41: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:74:41: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:99:25: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:107:20: Variable name `α` is not explicitly referenced.
+
+Hint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:
+  [apply] _α
+
+Note: This linter can be disabled with `set_option linter.unusedVariables false`
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:182:46: This simp argument is unused:
+  if_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [setI, abs, ite_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:213:12: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:213:25: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:219:12: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:219:23: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:219:34: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:224:10: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:224:21: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:224:32: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:229:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:231:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:231:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:231:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:231:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:240:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:243:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:243:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:243:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:243:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:252:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:255:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:255:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:255:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:255:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:264:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:266:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:266:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:266:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:266:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:275:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:278:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:278:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:278:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:278:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:291:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:294:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:294:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:294:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:294:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:294:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:294:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:304:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:309:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:317:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:320:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:322:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:322:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:322:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:322:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:325:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:327:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:327:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:327:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:327:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:336:53: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/Journal/Window.lean:338:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:338:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:338:59: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:338:67: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:229:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg,
+    abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg,
+    abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg,
+    abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:229:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, inWin_abs P hp hmt, abs_st, abs_msg, abs_searched, hns]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:37: This simp argument is unused:
+  hg
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:62: This simp argument is unused:
+  and_self
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:230:92: This simp argument is unused:
+  not_false_eq_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:231:59: This simp argument is unused:
+  if_pos
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:231:67: This simp argument is unused:
+  if_neg
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:231:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:237:85: This simp argument is unused:
+  hrl
+
+Hint: Omit it from the simp argument list.
+  [apply] simp [abs, h, Function.update_of_ne, hnow]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:240:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:242:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:242:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:242:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:242:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:243:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    Pm_maxFaults, abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    Pm_maxFaults, abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T, Pm_maxFaults,
+    abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T, Pm_maxFaults,
+    abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    Pm_maxFaults, abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T, Pm_maxFaults,
+    abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T, Pm_maxFaults,
+    abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    Pm_maxFaults, abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:252:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, abs_sentAt, abs_sentCreated, hle, Pm_T,
+    Pm_maxFaults, abs_faults, normal_abs U P hp hmt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:254:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:254:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:254:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:254:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:255:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:264:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, abs_sentAt, hge, Pm_T]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:265:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:265:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:265:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:265:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:266:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA, Bool.false_eq_true,
+    and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA, Bool.false_eq_true,
+    and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA, Bool.false_eq_true,
+    and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA, Bool.false_eq_true,
+    and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:275:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, abs_replySet U P hp]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:37: This simp argument is unused:
+  hg
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:62: This simp argument is unused:
+  and_self
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:277:92: This simp argument is unused:
+  not_false_eq_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:278:59: This simp argument is unused:
+  if_pos
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:278:67: This simp argument is unused:
+  if_neg
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:278:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA, Bool.false_eq_true,
+    and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA, Bool.false_eq_true,
+    and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:291:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, Pm_lateApply, Pn_lateApply, hLA,
+    Bool.false_eq_true, and_false, Pm_traps, Pm_maxFaults, Pm_trapFinally, abs_faults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:37: This simp argument is unused:
+  hg
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:62: This simp argument is unused:
+  and_self
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:293:92: This simp argument is unused:
+  not_false_eq_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:294:59: This simp argument is unused:
+  if_pos
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:294:67: This simp argument is unused:
+  if_neg
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:294:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt,
+    readFound_abs, abs_defin, abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt,
+    readFound_abs, abs_defin, abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt,
+    readFound_abs, abs_defin, abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs, abs_defin,
+    abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs, abs_defin,
+    abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs, abs_defin,
+    abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs,
+    abs_defin, abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs, abs_defin,
+    abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs, abs_defin,
+    abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs,
+    abs_defin, abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:304:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, abs_st, inWin_abs P hp hmt, readFound_abs,
+    abs_defin, abs_doubt]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns,
+    readFound_abs, abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns,
+    readFound_abs, abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns,
+    readFound_abs, abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns, readFound_abs,
+    abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns, readFound_abs,
+    abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns, readFound_abs,
+    abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns, readFound_abs,
+    abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns, readFound_abs,
+    abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns, readFound_abs,
+    abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_msg, abs_st, inWin_abs P hp hmt, hns,
+    readFound_abs, abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:309:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_msg, abs_st, inWin_abs P hp hmt, hns,
+    readFound_abs, abs_defin, abs_doubt, abs_searched]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:317:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_tripped, hw]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:320:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_upgrades, abs_msg, Pm_maxUpgrades]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:321:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:321:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:321:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:321:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:81: This simp argument is unused:
+  Pn_maxFaults
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxUpgrades, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:325:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_st, abs_retakes, Pm_maxRetakes]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:326:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:326:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:326:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:326:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:327:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:333:85: This simp argument is unused:
+  hrl
+
+Hint: Omit it from the simp argument list.
+  [apply] simp [abs, h, Function.update_of_ne, hnow]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:63: This simp argument is unused:
+  Pn_T
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:69: This simp argument is unused:
+  Pn_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:75: This simp argument is unused:
+  Pn_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:95: This simp argument is unused:
+  Pn_maxUpgrades
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxRetakes,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:111: This simp argument is unused:
+  Pn_maxRetakes
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:126: This simp argument is unused:
+  Pn_traps
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_trapFinally, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:136: This simp argument is unused:
+  Pn_trapFinally
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_lateApply, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:152: This simp argument is unused:
+  Pn_lateApply
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pm_W, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:166: This simp argument is unused:
+  Pm_W
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_M, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:336:172: This simp argument is unused:
+  Pm_M
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [next, kNext, reduceCtorEq, false_and, if_false, Pn_T, Pn_W, Pn_M, Pn_maxFaults, Pn_maxUpgrades,
+    Pn_maxRetakes, Pn_traps, Pn_trapFinally, Pn_lateApply, Pm_W, abs_faults, abs_funds, Pm_maxFaults]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:337:41: This simp argument is unused:
+  ite_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:337:51: This simp argument is unused:
+  ite_false
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, and_self, true_and, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:337:72: This simp argument is unused:
+  true_and
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, and_true, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:337:82: This simp argument is unused:
+  and_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, not_false_eq_true, Option.map_some, Option.map_none,
+    Option.some.injEq, if_pos, if_neg, implies_true]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:338:75: This simp argument is unused:
+  implies_true
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [hg, ite_true, ite_false, and_self, true_and, and_true, not_false_eq_true, Option.map_some,
+    Option.map_none, Option.some.injEq, if_pos, if_neg]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:226:81: Unused tactic linter: `<;>` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:226:85: Unused tactic linter: `omega` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:232:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:236:8: Unused tactic linter: `exact (abs_addBlock U P mt k s i _ _).symm` does not change the goal.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:238:8: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:244:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:249:8: Unused tactic linter: `(funext j;
+  by_cases h : j = i <;> simp [abs, h, Function.update_of_ne, hnow, hrl])` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:250:8: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:256:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:261:8: Unused tactic linter: `(funext j;
+  by_cases h : j = i <;> simp [abs, h, Function.update_of_ne, hnow, hrl])` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:262:8: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:267:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:271:8: Unused tactic linter: `exact (abs_addBlock U P mt k s i _ _).symm` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:272:8: Unused tactic linter: `(funext j;
+  by_cases h : j = i <;> simp [abs, h, Function.update_of_ne, hnow, hrl])` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:273:8: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:279:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:287:8: Unused tactic linter: `exact (abs_addBlock U P mt k s i _ _).symm` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:288:8: Unused tactic linter: `(funext j;
+  by_cases h : j = i <;> simp [abs, h, Function.update_of_ne, hnow, hrl])` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:289:8: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:300:10: Unused tactic linter: `exact (abs_addBlock U P mt k s i _ _).symm` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:301:10: Unused tactic linter: `(funext j;
+  by_cases h : j = i <;> simp [abs, h, Function.update_of_ne, hnow, hrl])` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:302:10: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:323:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:328:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:332:8: Unused tactic linter: `exact (abs_addBlock U P mt k s i _ _).symm` does not change the goal.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:334:8: Unused tactic linter: `simp [abs, hrl]` is never executed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:339:4: Unused tactic linter: `all_goals` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:226:85: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:238:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:249:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:250:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:261:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:262:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:271:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:272:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:273:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:287:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:288:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:289:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:300:10: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:301:10: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:302:10: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:334:8: this tactic is never executed
+
+Note: This linter can be disabled with `set_option linter.unreachableTactic false`
+warning: Exchange/Journal/Window.lean:357:38: This simp argument is unused:
+  replySet_late
+
+Hint: Omit it from the simp argument list.
+  [apply] simp_all [shift, setI]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:356:44: Unused tactic linter: `try` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:362:91: This simp argument is unused:
+  setI
+
+Hint: Omit it from the simp argument list.
+  [apply] simp [replySet_now]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Window.lean:361:41: Unused tactic linter: `try` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:362:77: Unused tactic linter: there are no goals left for `done`.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Window.lean:369:25: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/Journal/Window.lean:372:12: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/Journal/Window.lean:373:12: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:374:10: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/Journal/Window.lean:375:19: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+⚠ [4587/4598] Built Exchange.Journal.Plants (17s)
+warning: Exchange/Journal/Plants.lean:126:106: This simp argument is unused:
+  hkW
+
+Hint: Omit it from the simp argument list.
+  [apply] simp [s0, init, runActs, next, inWin, readFound, setI, replySet, normal, addBlock, hi, hLA, hkT, hkM,
+    Nat.not_lt.2 hkW]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Exchange/Journal/Plants.lean:131:104: This simp argument is unused:
+  hkW
+
+Hint: Omit it from the simp argument list.
+  [apply] simp [s0, init, runActs, next, inWin, readFound, setI, replySet, normal, addBlock, hi, hLA, hkT, hkM,
+    Nat.not_lt.2 hkW] at h2
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+⚠ [4588/4598] Built Exchange.Journal.Books (10s)
+warning: Exchange/Journal/Books.lean: imports `Mathlib.Algebra.BigOperators.Group.Finset.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Books.lean: imports `Mathlib.Algebra.BigOperators.Group.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Books.lean:63:44: Unused tactic linter: `try` can be removed.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Books.lean:68:23: Unused tactic linter: `exact ih t b (by simpa [setI] using hb)` does not change the goal.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/Journal/Books.lean:90:8: `ite_cond_eq_false` has been deprecated: Use `ite_eq_right_of_eq_false` instead
+
+Hint: Replace the deprecated name:
+  i̵t̵e̵_̵c̵o̵n̵d̵_̵e̵q̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲_̲o̲f̲_̲e̲q̲_̲f̲a̲l̲s̲e̲
+⚠ [4589/4598] Ran Exchange.Journal.Books:irArts
+warning: Exchange/Journal/Books.lean: imports `Mathlib.Algebra.BigOperators.Group.Finset.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Books.lean: imports `Mathlib.Algebra.BigOperators.Group.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+✖ [4592/4598] Building Exchange.M6.Log2 (316s)
+trace: .> LEAN_PATH=.lake/packages/Cli/.lake/build/lib/lean:.lake/packages/batteries/.lake/build/lib/lean:.lake/packages/Qq/.lake/build/lib/lean:.lake/packages/aesop/.lake/build/lib/lean:.lake/packages/proofwidgets/.lake/build/lib/lean:.lake/packages/importGraph/.lake/build/lib/lean:.lake/packages/LeanSearchClient/.lake/build/lib/lean:.lake/packages/plausible/.lake/build/lib/lean:.lake/packages/mathlib/.lake/build/lib/lean:<copy>/.lake/build/lib/lean ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean -j 2 <copy>/Exchange/M6/Log2.lean -o <copy>/.lake/build/lib/lean/Exchange/M6/Log2.olean -i <copy>/.lake/build/lib/lean/Exchange/M6/Log2.ilean -c <copy>/.lake/build/ir/Exchange/M6/Log2.c --setup <copy>/.lake/build/ir/Exchange/M6/Log2.setup.json --json
+warning: Exchange/M6/Log2.lean:48:8: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Log2.lean:58:8: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+error: Exchange/M6/Log2.lean:143:83: unsolved goals
+r : ℕ
+h1 : 2 ^ 127 ≤ r
+h2 : r < 2 ^ 128
+hrr : 0 < ↑r
+hsq1 : 2 ^ 127 * 2 ^ 127 ≤ r * r
+hsq2 : r * r < 2 ^ 129 * 2 ^ 127
+r1 : ℕ := r * r / 2 ^ 127
+hr1 : r1 = r * r / 2 ^ 127
+r1lo : 2 ^ 127 ≤ r1
+r1hi : r1 < 2 ^ 129
+a1 : 2 * log ↑r - 127 * log 2 - 1 / 2 ^ 126 ≤ log ↑r1
+a2 : log ↑r1 ≤ 2 * log ↑r - 127 * log 2
+hlrr : log ↑(r * r) = 2 * log ↑r
+⊢ (if (r * r + 2 ^ 127 - 1) / 2 ^ 127 / Q128 = 1 then ((r * r + 2 ^ 127 - 1) / 2 ^ 127 / 2, true)
+    else ((r * r + 2 ^ 127 - 1) / 2 ^ 127, false)) =
+    if r * r / 2 ^ 127 / Q128 = 1 then (r * r / 2 ^ 127 / 2, true) else (r * r / 2 ^ 127, false)
+warning: Exchange/M6/Log2.lean:147:8: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Log2.lean:156:17: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:159:17: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:160:8: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Log2.lean:167:37: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:170:37: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+info: stderr:
+INTERNAL PANIC: out of memory
+Some required targets logged failures:
+- Exchange.M6.Log2
+error: build failed

@@ -1,0 +1,10 @@
+--- a/Exchange/Journal/Model.lean
++++ b/Exchange/Journal/Model.lean
+@@ -302,7 +302,6 @@
+   | .window i ok, s =>
+       if (s.st i = .queued ∨ s.st i = .unknown) ∧ s.msg i = .none ∧ inWin P s i = true then
+         if !ok then some s
+-        else if readFound U s i then some (setI s i (credit U i) false (s.defin i) (s.doubt i))
+         else if U.isPull i then some (setI s i .failed false (s.defin i) (s.doubt i))
+         else some (setI s i .queued true .none false)
+       else none

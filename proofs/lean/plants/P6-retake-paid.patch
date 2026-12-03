@@ -1,0 +1,11 @@
+--- a/Exchange/Journal/Model.lean
++++ b/Exchange/Journal/Model.lean
+@@ -328,7 +328,7 @@
+       else none
+   -- Retake(i) (271-277)
+   | .retake i, s =>
+-      if U.isPull i = false ∧ s.st i = .claim ∧ under s.retakes P.maxRetakes = true then
++      if U.isPull i = false ∧ (s.st i = .claim ∨ s.st i = .paid) ∧ under s.retakes P.maxRetakes = true then
+         some { s with
+           retakes := s.retakes + 1
+           st := Function.update s.st i .queued

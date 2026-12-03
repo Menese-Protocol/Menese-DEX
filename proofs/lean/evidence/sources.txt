@@ -1,0 +1,7 @@
+SOURCE OK proofs/tla/Journal.tla: sha256 3c2735eae9a5b40c
+SOURCE OK proofs/tla/JournalTrace.tla: sha256 b17c979d28be99bb
+SOURCE OK src/math/TickMath.mo: sha256 51ad16ea442ba6d3
+SOURCE OK src/math/U256.mo: sha256 0a4e1e244ddf80cc
+SOURCE OK test/py/v3ref.py: sha256 b224ea7690e13e37
+SOURCE OK test/py/tracecheck.py: sha256 fe12fac184753243
+SOURCES OK: SOURCES.txt against the repository

@@ -1,0 +1,10 @@
+source tree 849a733ab959ddf925216ac41fd2bcaf8145a1fe8cdb6bd5e341a04b2790d30e
+test/py/tracecheck.py fe12fac184753243ac1ef9921bb3b8df28e49d10c56642ffc7d97506bb57c992
+tv1-exit10-run1: Journal.tla not kept
+tv1-exit10-run2: Journal.tla not kept
+tv1-faults-run1: Journal.tla not kept
+tv1-regress-run1: Journal.tla not kept
+tv1-upgrade-run1: Journal.tla not kept
+tv2-accept-run1: Journal.tla not kept
+tv2-gap-run1: Journal.tla not kept
+tv2-line2-run1: Journal.tla not kept

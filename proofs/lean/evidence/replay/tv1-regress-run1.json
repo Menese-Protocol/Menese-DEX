@@ -1,0 +1,136 @@
+{
+ "run": "tv1-regress-run1",
+ "rows": [
+  {
+   "key": "1372cd9c56a776b6",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    228
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "e53f07947d7a0a94",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    54
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "c557b7264e992356",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    524
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "648ac6538021cb0b",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     90006,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    228
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "1166c3dbc274412a",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     300,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    196
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  }
+ ],
+ "stderr": ""
+}

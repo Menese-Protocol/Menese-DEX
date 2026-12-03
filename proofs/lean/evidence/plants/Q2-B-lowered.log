@@ -1,0 +1,6 @@
+BUILD-EXIT 1
+FAILED M6.m6
+M6CHECK ratio lookups 1774545, tick lookups 5523635, differ 220587; first Q 4296417406: lean (some -887267) ref -887266
+M6CHECK build failed
+
+--- stderr ---

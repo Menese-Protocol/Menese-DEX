@@ -1,0 +1,13 @@
+diff --git a/Exchange/Journal/Model.lean b/Exchange/Journal/Model.lean
+index 35810ba..169fe87 100644
+--- a/Exchange/Journal/Model.lean
++++ b/Exchange/Journal/Model.lean
+@@ -311,7 +311,7 @@ def next : Act ι → State ι τ → Option (State ι τ)
+       if needSearch P s i = true ∧ s.searched i = false ∧
+           (s.st i = .queued ∨ s.st i = .unknown) ∧ s.msg i = .none ∧ inWin P s i = false then
+         if !ok then some s
+-        else if readFound U s i then some (setI s i (credit U i) false (s.defin i) (s.doubt i))
++        else if !readFound U s i then some (setI s i (credit U i) false (s.defin i) (s.doubt i))
+         else some { s with searched := Function.update s.searched i true }
+       else none
+   -- Watch (258-261)

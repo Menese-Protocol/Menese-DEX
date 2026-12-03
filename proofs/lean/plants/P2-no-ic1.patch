@@ -1,0 +1,11 @@
+--- a/Exchange/Journal/Model.lean
++++ b/Exchange/Journal/Model.lean
+@@ -284,7 +284,7 @@
+         let s1 := replySet U P s i ok
+         some { s1 with
+           msg := Function.update s.msg i .none
+-          late := if s.msg i = .timedout ∧ P.lateApply = true
++          late := if s.msg i = .timedout
+                   then Function.update s.late i (insert (s.sentCreated i) (s.late i)) else s.late }
+       else none
+   -- Reply(i, FALSE), the continuation traps (214-219)

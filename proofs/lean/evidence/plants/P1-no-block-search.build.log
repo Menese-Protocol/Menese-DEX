@@ -1,0 +1,314 @@
+✔ [1521/1585] Built Exchange.M6.TickMath (1.6s)
+⚠ [3592/3767] Built Exchange.Journal.Model (3.4s)
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Finset.Image` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Fintype.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [3593/3767] Ran Exchange.Journal.Model:irArts
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Finset.Image` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Model.lean: imports `Mathlib.Data.Fintype.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [3740/4007] Built Exchange.Exec.Graph (3.3s)
+warning: Exchange/Exec/Graph.lean: imports `Mathlib.Data.Finset.Lattice.Fold` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [3741/4007] Ran Exchange.Exec.Graph:irArts
+warning: Exchange/Exec/Graph.lean: imports `Mathlib.Data.Finset.Lattice.Fold` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+✖ [4578/4598] Building Exchange.Journal.Lemmas (5.8s)
+warning: Exchange/Journal/Lemmas.lean: imports `Mathlib.Data.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+trace: .> LEAN_PATH=.lake/packages/Cli/.lake/build/lib/lean:.lake/packages/batteries/.lake/build/lib/lean:.lake/packages/Qq/.lake/build/lib/lean:.lake/packages/aesop/.lake/build/lib/lean:.lake/packages/proofwidgets/.lake/build/lib/lean:.lake/packages/importGraph/.lake/build/lib/lean:.lake/packages/LeanSearchClient/.lake/build/lib/lean:.lake/packages/plausible/.lake/build/lib/lean:.lake/packages/mathlib/.lake/build/lib/lean:<copy>/.lake/build/lib/lean ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean -j 2 <copy>/Exchange/Journal/Lemmas.lean -o <copy>/.lake/build/lib/lean/Exchange/Journal/Lemmas.olean -i <copy>/.lake/build/lib/lean/Exchange/Journal/Lemmas.ilean -c <copy>/.lake/build/ir/Exchange/Journal/Lemmas.c --setup <copy>/.lake/build/ir/Exchange/Journal/Lemmas.setup.json --json
+error: Exchange/Journal/Lemmas.lean:57:22: unsolved goals
+case pos
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.none
+h✝⁴ : s.defin i = Rep.none
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = true
+⊢ readFound U s i = false
+
+case neg
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.none
+h✝⁴ : s.defin i = Rep.none
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = false
+⊢ readFound U s i = false
+
+case neg
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.tooold
+h✝⁴ : s.defin i = Rep.tooold
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = false
+⊢ readFound U s i = false
+
+case neg
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.tooold
+h✝⁴ : s.defin i = Rep.tooold
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = false
+⊢ readFound U s i = false
+
+case pos
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.insuf
+h✝⁴ : s.defin i = Rep.insuf
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = true
+⊢ readFound U s i = false
+
+case neg
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.insuf
+h✝⁴ : s.defin i = Rep.insuf
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = false
+⊢ readFound U s i = false
+
+case pos
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.generic
+h✝⁴ : s.defin i = Rep.generic
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = true
+⊢ readFound U s i = false
+
+case neg
+ι τ : Type
+inst✝³ : DecidableEq ι
+inst✝² : DecidableEq τ
+inst✝¹ : Fintype ι
+inst✝ : Fintype τ
+U : Universe ι τ
+P : Params
+s : State ι τ
+i : ι
+ok : Bool
+hr : s.reply i = Rep.generic
+h✝⁴ : s.defin i = Rep.generic
+h✝³ : s.doubt i = false
+h✝² : P.noProofRule = false
+h✝¹ : ok = true
+h✝ : U.isPull i = false
+⊢ readFound U s i = false
+⚠ [4582/4598] Ran Exchange.Journal.Books
+warning: Exchange/Journal/Books.lean: imports `Mathlib.Algebra.BigOperators.Group.Finset.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/Journal/Books.lean: imports `Mathlib.Algebra.BigOperators.Group.List.Basic` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4588/4598] Built Exchange.M6.Consts (2.8s)
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.Complex.ExponentialBounds` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.SpecialFunctions.Log.Deriv` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4589/4598] Ran Exchange.M6.Consts:irArts
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.Complex.ExponentialBounds` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+warning: Exchange/M6/Consts.lean: imports `Mathlib.Analysis.SpecialFunctions.Log.Deriv` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+⚠ [4590/4598] Built Exchange.M6.Ratio (6.4s)
+warning: Exchange/M6/Ratio.lean:56:60: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Ratio.lean:126:14: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Ratio.lean:161:14: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Ratio.lean:217:21: Unused tactic linter: `push_cast` does not change the goal.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+warning: Exchange/M6/Ratio.lean:307:42: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Ratio.lean:307:62: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Ratio.lean:318:42: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Ratio.lean:318:63: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+⚠ [4592/4598] Built Exchange.M6.Log2 (6.6s)
+warning: Exchange/M6/Log2.lean:48:8: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Log2.lean:58:8: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Log2.lean:147:8: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Log2.lean:156:17: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:159:17: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:160:8: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Log2.lean:167:37: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:170:37: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:215:60: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:215:70: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:215:60: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:215:70: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:223:60: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:223:70: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:223:60: `if_false` has been deprecated: Use `ite_false` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵f̵a̵l̵s̵e̵i̲t̲e̲_̲f̲a̲l̲s̲e̲
+warning: Exchange/M6/Log2.lean:223:70: `if_true` has been deprecated: Use `ite_true` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵t̵r̵u̵e̵i̲t̲e̲_̲t̲r̲u̲e̲
+warning: Exchange/M6/Log2.lean:234:8: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Log2.lean:244:8: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+⚠ [4594/4598] Built Exchange.M6.Proof (13s)
+warning: Exchange/M6/Proof.lean:53:6: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Proof.lean:195:8: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Proof.lean:195:35: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Proof.lean:201:10: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Proof.lean:201:37: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+warning: Exchange/M6/Proof.lean:204:10: `if_pos` has been deprecated: Use `ite_eq_left` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵p̵o̵s̵i̲t̲e̲_̲e̲q̲_̲l̲e̲f̲t̲
+warning: Exchange/M6/Proof.lean:211:10: `if_neg` has been deprecated: Use `ite_eq_right` instead
+
+Hint: Replace the deprecated name:
+  i̵f̵_̵n̵e̵g̵i̲t̲e̲_̲e̲q̲_̲r̲i̲g̲h̲t̲
+Some required targets logged failures:
+- Exchange.Journal.Lemmas
+error: build failed

@@ -1,0 +1,1041 @@
+{
+ "run": "tv1-faults-run1",
+ "rows": [
+  {
+   "key": "1372cd9c56a776b6",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    228
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "e53f07947d7a0a94",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    54
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "8b48cd5f4bd8d3b4",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "e7cc5f8a37989c9d",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "f98fbaf92e301a20",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     3,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    196
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d9e4448e78aa3a1c",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    2314
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "1e60f94bc28067cc",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     3,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    653
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "0f7b90dc86c6be9c",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "9cddfb38c6b5016a",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     6,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    196
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "c97fe71f9752ea6b",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "failed",
+     0
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    2187
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "f885af00bf4b61fc",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    653
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "fdf7cb360bd9f13c",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    2919
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "cc647e5c8ceeeb3a",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    2919
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "4a9b28300f10b07b",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "unknown",
+     1
+    ],
+    [
+     24,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    2919
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "94ac3019239dfae5",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "3501b706d0cb021b",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "eb940bc7fb4bdeb5",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    2314
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "4a10c87a1a8684b5",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    2314
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "9248fd2d2d5a8da3",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "c145f5e5fc561630",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     21,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "573e58f6abdfcc26",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "3a855debb7039e21",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    2314
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "4b70d68e50dcdb66",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "unknown",
+     1
+    ],
+    [
+     18,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    2919
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "96944fe5fe4d7438",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     24,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    712
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "0ca145ebc0ff072f",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "unknown",
+     1
+    ],
+    [
+     18,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "68941775b722c8d7",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     21,
+     "unknown",
+     1
+    ],
+    [
+     24,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "43555ac799f90d01",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "b82987099e4e1ecd",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    196
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d01d42e02d1e884c",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    2919
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "1b5ce8f66643ccf3",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d5dd202e536bf95d",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "unknown",
+     1
+    ],
+    [
+     18,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1062
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "302c46b1dd72b868",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    2314
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d83c77ccd98f4197",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    653
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "457e7b23bdf259f4",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     21,
+     "unknown",
+     1
+    ],
+    [
+     24,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    2919
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "e63adc2f3cc9bc2f",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    196
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  }
+ ],
+ "stderr": ""
+}

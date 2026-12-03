@@ -1,0 +1,9 @@
+P1-no-block-search Journal.replySet_spec Journal.inv_step Journal.safety
+P2-no-ic1 Journal.inv_step Journal.late_empty
+P3-window-no-read Journal.inv_step
+P4-no-dedup Journal.apply_empty
+P5-ok-no-verify Journal.replySet_spec
+P6-retake-paid Journal.inv_step Journal.claim_kept
+Q1-square-rounds-up M6.sqStep_spec
+Q2-B-lowered M6.m6
+Q3-mags7-digit M6.mags_nearest

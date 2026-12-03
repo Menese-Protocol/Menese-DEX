@@ -1,0 +1,285 @@
+{
+ "run": "tv1-upgrade-run1",
+ "rows": [
+  {
+   "key": "1372cd9c56a776b6",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    317
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "9b858d8ac226d074",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     1
+    ],
+    [
+     128,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    4
+   ],
+   "lean": [
+    "accepted",
+    4,
+    4,
+    8469
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "e53f07947d7a0a94",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    83
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "3494cd377e59a5cd",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "sending",
+     1
+    ],
+    [
+     122,
+     "unknown",
+     1
+    ],
+    [
+     128,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1934
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "f3401115d3bb400c",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     1
+    ],
+    [
+     128,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    4
+   ],
+   "lean": [
+    "accepted",
+    4,
+    4,
+    2941
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d8380a6beb097e65",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     1
+    ],
+    [
+     122,
+     "unknown",
+     1
+    ],
+    [
+     128,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    715
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "7ab0034fc34f8e3a",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "claim",
+     0
+    ],
+    [
+     12,
+     "unknown",
+     0
+    ],
+    [
+     18,
+     "claim",
+     0
+    ],
+    [
+     24,
+     "unknown",
+     0
+    ],
+    [
+     30,
+     "claim",
+     0
+    ],
+    [
+     36,
+     "unknown",
+     0
+    ],
+    [
+     42,
+     "claim",
+     0
+    ],
+    [
+     242,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "rejected",
+    2
+   ],
+   "lean": [
+    "rejected",
+    2,
+    9,
+    1828
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "65a6c4a0d3679b80",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "queued",
+     0
+    ],
+    [
+     122,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    357
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  }
+ ],
+ "stderr": ""
+}

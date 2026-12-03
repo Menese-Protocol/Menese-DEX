@@ -96,6 +96,7 @@ release compiler from upstream Motoko 1.4.1 and the patches in `compiler/`.
 | `oracle/` | Uniswap v3-core in Foundry, the reference for the maths |
 | `proofs/smt/` | SMT proofs (Z3) of the arithmetic |
 | `proofs/tla/` | a TLA+ model of the payment journal, and trace validation against the code |
+| `proofs/lean/` | Lean 4 proofs: the payment journal's safety for every finite world, and getTickAtSqrtRatio correct for every price (`proofs/lean/README.md`) |
 | `dao/` | the SNS proposals that install and configure the exchange |
 | `compiler/` | the release compiler: Motoko 1.4.1, three patches, and the script that rebuilds it to its SHA-256 |
 | `BUILD.md`, `build.sh` | how to build the canister and check its hash |

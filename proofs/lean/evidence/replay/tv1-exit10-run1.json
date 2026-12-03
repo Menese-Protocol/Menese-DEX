@@ -1,0 +1,354 @@
+{
+ "run": "tv1-exit10-run1",
+ "rows": [
+  {
+   "key": "1372cd9c56a776b6",
+   "kind": "pull",
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    228
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "e53f07947d7a0a94",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    54
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d86f2531c890db62",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "claim",
+     0
+    ],
+    [
+     385,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    926
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "972fbb4367c9ee14",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "claim",
+     0
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    733
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "20783702ab6d6739",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "claim",
+     0
+    ],
+    [
+     873,
+     "sending",
+     0
+    ],
+    [
+     995,
+     "unknown",
+     0
+    ],
+    [
+     1481,
+     "unknown",
+     1
+    ],
+    [
+     1487,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    6
+   ],
+   "lean": [
+    "accepted",
+    6,
+    6,
+    1146
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "ae1d01426aed93ed",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ],
+    [
+     980,
+     "unknown",
+     1
+    ],
+    [
+     986,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    4
+   ],
+   "lean": [
+    "accepted",
+    4,
+    4,
+    2344
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "3b3c3f965f0e677b",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ],
+    [
+     856,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1748
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "05fbb731da871d68",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ],
+    [
+     732,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    3
+   ],
+   "lean": [
+    "accepted",
+    3,
+    3,
+    1748
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "3b8c45a7942a40fb",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ],
+    [
+     484,
+     "unknown",
+     1
+    ],
+    [
+     490,
+     "paid",
+     1
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    4
+   ],
+   "lean": [
+    "accepted",
+    4,
+    4,
+    2344
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "38bf06dd73eb354e",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ],
+    [
+     122,
+     "unknown",
+     0
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    2
+   ],
+   "lean": [
+    "accepted",
+    2,
+    2,
+    232
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  },
+  {
+   "key": "d5ce74ace92e802d",
+   "kind": "leg",
+   "lines": [
+    [
+     0,
+     "sending",
+     0
+    ]
+   ],
+   "tlc": [
+    "accepted",
+    1
+   ],
+   "lean": [
+    "accepted",
+    1,
+    1,
+    22
+   ],
+   "same": true,
+   "constants_from": "cfg"
+  }
+ ],
+ "stderr": ""
+}

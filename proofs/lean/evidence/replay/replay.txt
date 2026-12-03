@@ -1,0 +1,8 @@
+TRACES tv1-exit10-run1: distinct 11, Lean = TLC on 11, accepted 11, rejected 0 (at lines []) -> PASS
+TRACES tv1-exit10-run2: distinct 9, Lean = TLC on 9, accepted 9, rejected 0 (at lines []) -> PASS
+TRACES tv1-faults-run1: distinct 35, Lean = TLC on 35, accepted 35, rejected 0 (at lines []) -> PASS
+TRACES tv1-regress-run1: distinct 5, Lean = TLC on 5, accepted 5, rejected 0 (at lines []) -> PASS
+TRACES tv1-upgrade-run1: distinct 8, Lean = TLC on 8, accepted 7, rejected 1 (at lines [3]) -> PASS
+TRACES tv2-accept-run1: distinct 2, Lean = TLC on 2, accepted 2, rejected 0 (at lines []) -> PASS
+TRACES tv2-gap-run1: distinct 2, Lean = TLC on 2, accepted 1, rejected 1 (at lines [2]) -> PASS
+TRACES tv2-line2-run1: distinct 2, Lean = TLC on 2, accepted 2, rejected 0 (at lines []) -> PASS

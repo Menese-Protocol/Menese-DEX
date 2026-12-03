@@ -1,0 +1,10 @@
+--- a/Exchange/Journal/Model.lean
++++ b/Exchange/Journal/Model.lean
+@@ -216,7 +216,6 @@
+       else if s.doubt i then setI s i .unknown false r true
+       else if P.noProofRule then setI s i (absent U i r).1 (absent U i r).2 r (s.doubt i)
+       else if !ok then setI s i .unknown false r (s.doubt i)
+-      else if readFound U s i then setI s i (credit U i) false r (s.doubt i)
+       else setI s i (absent U i r).1 (absent U i r).2 r (s.doubt i)
+ 
+ /-- `Back(x)` (124) for the window `mt` -/

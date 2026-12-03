@@ -1,0 +1,9 @@
+PLANT P1-no-block-search: build exit 1, failing ['Journal.replySet_spec'], expected one of ['Journal.replySet_spec', 'Journal.inv_step', 'Journal.safety'] -> RED AS REQUIRED
+PLANT P2-no-ic1: build exit 1, failing ['Journal.inv_step'], expected one of ['Journal.inv_step', 'Journal.late_empty'] -> RED AS REQUIRED
+PLANT P3-window-no-read: build exit 1, failing ['Journal.inv_step'], expected one of ['Journal.inv_step'] -> RED AS REQUIRED
+PLANT P4-no-dedup: build exit 1, failing ['Journal.apply_empty'], expected one of ['Journal.apply_empty'] -> RED AS REQUIRED
+PLANT P5-ok-no-verify: build exit 1, failing ['Journal.replySet_spec'], expected one of ['Journal.replySet_spec'] -> RED AS REQUIRED
+PLANT P6-retake-paid: build exit 1, failing ['Journal.inv_step'], expected one of ['Journal.inv_step', 'Journal.claim_kept'] -> RED AS REQUIRED
+PLANT Q1-square-rounds-up: build exit 1, failing ['M6.sqStep_spec'], expected one of ['M6.sqStep_spec']; M6CHECK ratio lookups 1774545, tick lookups 5523635, differ 0 -> RED AS REQUIRED
+PLANT Q2-B-lowered: build exit 1, failing ['M6.m6'], expected one of ['M6.m6']; M6CHECK ratio lookups 1774545, tick lookups 5523635, differ 220587; first Q 4296417406: lean (some -887267) ref -887266 -> RED AS REQUIRED
+PLANT Q3-mags7-digit: build exit 1, failing ['M6.mags_nearest'], expected one of ['M6.mags_nearest']; M6CHECK ratio lookups 1774545, tick lookups 5523635, differ 198; first R 147166: lean (some 124276466637391102172721875120678) ref 124276466637391102172721875120679 -> RED AS REQUIRED

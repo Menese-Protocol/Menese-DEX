@@ -1,0 +1,6 @@
+BUILD-EXIT 1
+FAILED M6.mags_nearest
+M6CHECK ratio lookups 1774545, tick lookups 5523635, differ 198; first R 147166: lean (some 124276466637391102172721875120678) ref 124276466637391102172721875120679
+M6CHECK build failed
+
+--- stderr ---

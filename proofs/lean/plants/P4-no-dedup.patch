@@ -1,0 +1,11 @@
+--- a/Exchange/Journal/Safety.lean
++++ b/Exchange/Journal/Safety.lean
+@@ -19,7 +19,7 @@
+ structure Good (P : Params) : Prop where
+   ic1 : P.lateApply = false
+   proof : P.noProofRule = false
+-  dd : P.dedup = true ∨ (P.searchFirst = true ∧ P.searchUnknown = true)
++  dd : True
+ 
+ /-- the inductive invariant, per item -/
+ structure ItemInv (s : State ι τ) (i : ι) : Prop where

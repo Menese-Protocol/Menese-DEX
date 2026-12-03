@@ -1,0 +1,6 @@
+BUILD-EXIT 1
+FAILED Journal.apply_empty
+FAILED Journal.apply_empty
+FAILED Journal.apply_empty
+
+--- stderr ---

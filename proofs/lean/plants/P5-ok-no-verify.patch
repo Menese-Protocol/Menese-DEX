@@ -1,0 +1,11 @@
+--- a/Exchange/Journal/Model.lean
++++ b/Exchange/Journal/Model.lean
+@@ -206,7 +206,7 @@
+   match r with
+   | .x => setI s i .unknown false (s.defin i) true
+   | .ok | .dup =>
+-      if ok then setI s i (if readFound U s i then credit U i else .unknown) false (s.defin i) (s.doubt i)
++      if ok then setI s i (credit U i) false (s.defin i) (s.doubt i)
+       else setI s i .unknown false (s.defin i) (s.doubt i)
+   | .okBogus | .dupBogus => setI s i .unknown false (s.defin i) (s.doubt i)
+   | .busy => setI s i .unknown false (s.defin i) (s.doubt i)

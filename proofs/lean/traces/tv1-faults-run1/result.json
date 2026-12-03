@@ -1,0 +1,1125 @@
+{
+ "bounds": {
+  "faults": 2,
+  "upgrades": 1,
+  "retakes": 1,
+  "traps": false,
+  "W": 86400,
+  "M": 600
+ },
+ "timeout_assumed_120s_for": [],
+ "items": 2491,
+ "distinct": 35,
+ "outside_model_ends": {},
+ "accepted": 35,
+ "rejected": {},
+ "errors": {},
+ "items_of": {
+  "1372cd9c56a776b6": [
+   "trace-2439034-0.jsonl:pull:2",
+   "trace-2439034-0.jsonl:pull:3",
+   "trace-2439034-0.jsonl:pull:7",
+   "trace-2439034-0.jsonl:pull:8",
+   "trace-2439034-0.jsonl:pull:12",
+   "trace-2439034-0.jsonl:pull:13",
+   "trace-2439034-0.jsonl:pull:17",
+   "trace-2439034-0.jsonl:pull:18",
+   "trace-2439034-0.jsonl:pull:22",
+   "trace-2439034-0.jsonl:pull:23",
+   "trace-2439034-0.jsonl:pull:27",
+   "trace-2439034-0.jsonl:pull:28",
+   "trace-2439034-0.jsonl:pull:32",
+   "trace-2439034-0.jsonl:pull:35",
+   "trace-2439034-0.jsonl:pull:38",
+   "trace-2439034-0.jsonl:pull:41",
+   "trace-2439034-0.jsonl:pull:44",
+   "trace-2439034-0.jsonl:pull:47",
+   "trace-2439034-0.jsonl:pull:50",
+   "trace-2439034-0.jsonl:pull:53"
+  ],
+  "e53f07947d7a0a94": [
+   "trace-2439034-0.jsonl:leg:10",
+   "trace-2439034-0.jsonl:leg:15",
+   "trace-2439034-0.jsonl:leg:20",
+   "trace-2439034-0.jsonl:leg:25",
+   "trace-2439034-0.jsonl:leg:30",
+   "trace-2439034-0.jsonl:leg:33",
+   "trace-2439034-0.jsonl:leg:36",
+   "trace-2439034-0.jsonl:leg:39",
+   "trace-2439034-0.jsonl:leg:42",
+   "trace-2439034-0.jsonl:leg:45",
+   "trace-2439034-0.jsonl:leg:48",
+   "trace-2439034-0.jsonl:leg:51",
+   "trace-2439034-0.jsonl:leg:54",
+   "trace-2439034-0.jsonl:leg:56",
+   "trace-2439034-0.jsonl:leg:57",
+   "trace-2439034-0.jsonl:leg:59",
+   "trace-2439034-0.jsonl:leg:60",
+   "trace-2439034-0.jsonl:leg:65",
+   "trace-2439034-0.jsonl:leg:66",
+   "trace-2439034-0.jsonl:leg:69"
+  ],
+  "8b48cd5f4bd8d3b4": [
+   "trace-2439034-0.jsonl:leg:62",
+   "trace-2439034-0.jsonl:leg:127",
+   "trace-2439034-10.jsonl:leg:134",
+   "trace-2439034-10.jsonl:leg:129",
+   "trace-2439034-12.jsonl:leg:59",
+   "trace-2439034-12.jsonl:leg:135",
+   "trace-2439034-13.jsonl:leg:132",
+   "trace-2439034-16.jsonl:leg:57",
+   "trace-2439034-16.jsonl:leg:59",
+   "trace-2439034-17.jsonl:leg:138",
+   "trace-2439034-18.jsonl:leg:138",
+   "trace-2439034-2.jsonl:leg:60",
+   "trace-2439034-22.jsonl:leg:122",
+   "trace-2439034-22.jsonl:leg:137",
+   "trace-2439034-23.jsonl:leg:130",
+   "trace-2439034-24.jsonl:leg:133",
+   "trace-2439034-27.jsonl:leg:66",
+   "trace-2439034-28.jsonl:leg:60",
+   "trace-2439034-29.jsonl:leg:130",
+   "trace-2439034-7.jsonl:leg:134"
+  ],
+  "e7cc5f8a37989c9d": [
+   "trace-2439034-0.jsonl:leg:63",
+   "trace-2439034-0.jsonl:leg:120",
+   "trace-2439034-1.jsonl:leg:59",
+   "trace-2439034-10.jsonl:leg:68",
+   "trace-2439034-10.jsonl:leg:122",
+   "trace-2439034-11.jsonl:leg:57",
+   "trace-2439034-12.jsonl:leg:122",
+   "trace-2439034-12.jsonl:leg:123",
+   "trace-2439034-12.jsonl:leg:124",
+   "trace-2439034-12.jsonl:leg:134",
+   "trace-2439034-13.jsonl:leg:56",
+   "trace-2439034-13.jsonl:leg:68",
+   "trace-2439034-14.jsonl:leg:68",
+   "trace-2439034-14.jsonl:leg:132",
+   "trace-2439034-14.jsonl:leg:127",
+   "trace-2439034-15.jsonl:leg:60",
+   "trace-2439034-15.jsonl:leg:121",
+   "trace-2439034-15.jsonl:leg:124",
+   "trace-2439034-15.jsonl:leg:129",
+   "trace-2439034-16.jsonl:leg:121"
+  ],
+  "f98fbaf92e301a20": [
+   "trace-2439034-0.jsonl:leg:68",
+   "trace-2439034-0.jsonl:leg:129",
+   "trace-2439034-0.jsonl:leg:133",
+   "trace-2439034-0.jsonl:leg:126",
+   "trace-2439034-1.jsonl:leg:56",
+   "trace-2439034-1.jsonl:leg:65",
+   "trace-2439034-1.jsonl:leg:123",
+   "trace-2439034-1.jsonl:leg:135",
+   "trace-2439034-10.jsonl:leg:63",
+   "trace-2439034-10.jsonl:leg:125",
+   "trace-2439034-11.jsonl:leg:65",
+   "trace-2439034-11.jsonl:leg:66",
+   "trace-2439034-12.jsonl:leg:62",
+   "trace-2439034-12.jsonl:leg:63",
+   "trace-2439034-12.jsonl:leg:65",
+   "trace-2439034-15.jsonl:leg:57",
+   "trace-2439034-15.jsonl:leg:59",
+   "trace-2439034-16.jsonl:leg:60",
+   "trace-2439034-16.jsonl:leg:69",
+   "trace-2439034-16.jsonl:leg:127"
+  ],
+  "d9e4448e78aa3a1c": [
+   "trace-2439034-0.jsonl:pull:73",
+   "trace-2439034-0.jsonl:pull:79",
+   "trace-2439034-0.jsonl:pull:81",
+   "trace-2439034-0.jsonl:pull:104",
+   "trace-2439034-0.jsonl:pull:110",
+   "trace-2439034-1.jsonl:pull:91",
+   "trace-2439034-1.jsonl:pull:100",
+   "trace-2439034-10.jsonl:pull:71",
+   "trace-2439034-10.jsonl:pull:77",
+   "trace-2439034-10.jsonl:pull:79",
+   "trace-2439034-10.jsonl:pull:83",
+   "trace-2439034-10.jsonl:pull:89",
+   "trace-2439034-10.jsonl:pull:105",
+   "trace-2439034-11.jsonl:pull:75",
+   "trace-2439034-11.jsonl:pull:111",
+   "trace-2439034-13.jsonl:pull:96",
+   "trace-2439034-13.jsonl:pull:102",
+   "trace-2439034-14.jsonl:pull:87",
+   "trace-2439034-14.jsonl:pull:94",
+   "trace-2439034-14.jsonl:pull:107"
+  ],
+  "1e60f94bc28067cc": [
+   "trace-2439034-0.jsonl:pull:82",
+   "trace-2439034-0.jsonl:pull:86",
+   "trace-2439034-0.jsonl:pull:119",
+   "trace-2439034-1.jsonl:pull:93",
+   "trace-2439034-1.jsonl:pull:98",
+   "trace-2439034-10.jsonl:pull:73",
+   "trace-2439034-10.jsonl:pull:91",
+   "trace-2439034-10.jsonl:pull:95",
+   "trace-2439034-10.jsonl:pull:103",
+   "trace-2439034-10.jsonl:pull:110",
+   "trace-2439034-10.jsonl:pull:112",
+   "trace-2439034-11.jsonl:pull:89",
+   "trace-2439034-12.jsonl:pull:80",
+   "trace-2439034-12.jsonl:pull:86",
+   "trace-2439034-13.jsonl:pull:80",
+   "trace-2439034-13.jsonl:pull:100",
+   "trace-2439034-13.jsonl:pull:117",
+   "trace-2439034-14.jsonl:pull:81",
+   "trace-2439034-14.jsonl:pull:85",
+   "trace-2439034-14.jsonl:pull:96"
+  ],
+  "0f7b90dc86c6be9c": [
+   "trace-2439034-0.jsonl:leg:122",
+   "trace-2439034-0.jsonl:leg:136",
+   "trace-2439034-1.jsonl:leg:63",
+   "trace-2439034-1.jsonl:leg:121",
+   "trace-2439034-11.jsonl:leg:59",
+   "trace-2439034-14.jsonl:leg:59",
+   "trace-2439034-16.jsonl:leg:56",
+   "trace-2439034-18.jsonl:leg:121",
+   "trace-2439034-18.jsonl:leg:136",
+   "trace-2439034-2.jsonl:leg:135",
+   "trace-2439034-20.jsonl:leg:66",
+   "trace-2439034-24.jsonl:leg:121",
+   "trace-2439034-25.jsonl:leg:121",
+   "trace-2439034-26.jsonl:leg:120",
+   "trace-2439034-28.jsonl:leg:57",
+   "trace-2439034-5.jsonl:leg:135",
+   "trace-2439034-8.jsonl:leg:135",
+   "trace-2439034-9.jsonl:leg:60"
+  ],
+  "9cddfb38c6b5016a": [
+   "trace-2439034-0.jsonl:leg:138",
+   "trace-2439034-0.jsonl:leg:137",
+   "trace-2439034-10.jsonl:leg:132",
+   "trace-2439034-19.jsonl:leg:132",
+   "trace-2439034-23.jsonl:leg:131",
+   "trace-2439034-7.jsonl:leg:128",
+   "trace-2439034-8.jsonl:leg:131"
+  ],
+  "c97fe71f9752ea6b": [
+   "trace-2439034-1.jsonl:pull:75"
+  ],
+  "f885af00bf4b61fc": [
+   "trace-2439034-1.jsonl:pull:82",
+   "trace-2439034-12.jsonl:pull:76",
+   "trace-2439034-14.jsonl:pull:116",
+   "trace-2439034-14.jsonl:pull:119",
+   "trace-2439034-17.jsonl:pull:79",
+   "trace-2439034-20.jsonl:pull:92",
+   "trace-2439034-25.jsonl:pull:93",
+   "trace-2439034-28.jsonl:pull:103",
+   "trace-2439034-5.jsonl:pull:91"
+  ],
+  "fdf7cb360bd9f13c": [
+   "trace-2439034-1.jsonl:pull:95",
+   "trace-2439034-11.jsonl:pull:83",
+   "trace-2439034-12.jsonl:pull:78",
+   "trace-2439034-12.jsonl:pull:102",
+   "trace-2439034-23.jsonl:pull:99",
+   "trace-2439034-24.jsonl:pull:97",
+   "trace-2439034-3.jsonl:pull:89"
+  ],
+  "cc647e5c8ceeeb3a": [
+   "trace-2439034-1.jsonl:pull:106",
+   "trace-2439034-17.jsonl:pull:107",
+   "trace-2439034-25.jsonl:pull:95"
+  ],
+  "4a9b28300f10b07b": [
+   "trace-2439034-1.jsonl:pull:119"
+  ],
+  "94ac3019239dfae5": [
+   "trace-2439034-10.jsonl:leg:56",
+   "trace-2439034-13.jsonl:leg:127",
+   "trace-2439034-16.jsonl:leg:63",
+   "trace-2439034-17.jsonl:leg:123",
+   "trace-2439034-25.jsonl:leg:137",
+   "trace-2439034-29.jsonl:leg:63",
+   "trace-2439034-3.jsonl:leg:123"
+  ],
+  "3501b706d0cb021b": [
+   "trace-2439034-10.jsonl:leg:69",
+   "trace-2439034-17.jsonl:leg:65",
+   "trace-2439034-18.jsonl:leg:62",
+   "trace-2439034-21.jsonl:leg:124",
+   "trace-2439034-3.jsonl:leg:133",
+   "trace-2439034-9.jsonl:leg:68"
+  ],
+  "eb940bc7fb4bdeb5": [
+   "trace-2439034-10.jsonl:pull:85",
+   "trace-2439034-10.jsonl:pull:116",
+   "trace-2439034-11.jsonl:pull:71",
+   "trace-2439034-12.jsonl:pull:118",
+   "trace-2439034-18.jsonl:pull:81",
+   "trace-2439034-18.jsonl:pull:109",
+   "trace-2439034-20.jsonl:pull:79",
+   "trace-2439034-20.jsonl:pull:110",
+   "trace-2439034-24.jsonl:pull:81",
+   "trace-2439034-24.jsonl:pull:109",
+   "trace-2439034-5.jsonl:pull:85",
+   "trace-2439034-8.jsonl:pull:119",
+   "trace-2439034-9.jsonl:pull:83"
+  ],
+  "4a10c87a1a8684b5": [
+   "trace-2439034-11.jsonl:pull:109",
+   "trace-2439034-12.jsonl:pull:70",
+   "trace-2439034-12.jsonl:pull:106",
+   "trace-2439034-15.jsonl:pull:110",
+   "trace-2439034-17.jsonl:pull:73",
+   "trace-2439034-17.jsonl:pull:75",
+   "trace-2439034-18.jsonl:pull:100",
+   "trace-2439034-18.jsonl:pull:102",
+   "trace-2439034-19.jsonl:pull:82",
+   "trace-2439034-22.jsonl:pull:91",
+   "trace-2439034-26.jsonl:pull:110",
+   "trace-2439034-28.jsonl:pull:118",
+   "trace-2439034-29.jsonl:pull:118",
+   "trace-2439034-4.jsonl:pull:99",
+   "trace-2439034-6.jsonl:pull:78",
+   "trace-2439034-6.jsonl:pull:115",
+   "trace-2439034-8.jsonl:pull:112"
+  ],
+  "9248fd2d2d5a8da3": [
+   "trace-2439034-11.jsonl:leg:128",
+   "trace-2439034-14.jsonl:leg:60",
+   "trace-2439034-21.jsonl:leg:120",
+   "trace-2439034-26.jsonl:leg:68",
+   "trace-2439034-27.jsonl:leg:127",
+   "trace-2439034-27.jsonl:leg:133",
+   "trace-2439034-4.jsonl:leg:59"
+  ],
+  "c145f5e5fc561630": [
+   "trace-2439034-12.jsonl:leg:56"
+  ],
+  "573e58f6abdfcc26": [
+   "trace-2439034-12.jsonl:leg:57",
+   "trace-2439034-9.jsonl:leg:66"
+  ],
+  "3a855debb7039e21": [
+   "trace-2439034-12.jsonl:pull:109",
+   "trace-2439034-13.jsonl:pull:108",
+   "trace-2439034-16.jsonl:pull:113",
+   "trace-2439034-19.jsonl:pull:90",
+   "trace-2439034-21.jsonl:pull:86",
+   "trace-2439034-21.jsonl:pull:110",
+   "trace-2439034-22.jsonl:pull:83",
+   "trace-2439034-22.jsonl:pull:109",
+   "trace-2439034-23.jsonl:pull:107",
+   "trace-2439034-24.jsonl:pull:95",
+   "trace-2439034-27.jsonl:pull:106",
+   "trace-2439034-28.jsonl:pull:89",
+   "trace-2439034-3.jsonl:pull:97",
+   "trace-2439034-4.jsonl:pull:75",
+   "trace-2439034-6.jsonl:pull:82",
+   "trace-2439034-7.jsonl:pull:108",
+   "trace-2439034-8.jsonl:pull:75"
+  ],
+  "4b70d68e50dcdb66": [
+   "trace-2439034-12.jsonl:pull:115"
+  ],
+  "96944fe5fe4d7438": [
+   "trace-2439034-15.jsonl:leg:69"
+  ],
+  "0ca145ebc0ff072f": [
+   "trace-2439034-15.jsonl:leg:125"
+  ],
+  "68941775b722c8d7": [
+   "trace-2439034-17.jsonl:leg:136"
+  ],
+  "43555ac799f90d01": [
+   "trace-2439034-18.jsonl:leg:57",
+   "trace-2439034-5.jsonl:leg:56"
+  ],
+  "b82987099e4e1ecd": [
+   "trace-2439034-18.jsonl:leg:132",
+   "trace-2439034-2.jsonl:leg:120",
+   "trace-2439034-26.jsonl:leg:134",
+   "trace-2439034-27.jsonl:leg:68"
+  ],
+  "d01d42e02d1e884c": [
+   "trace-2439034-19.jsonl:pull:92",
+   "trace-2439034-3.jsonl:pull:118",
+   "trace-2439034-5.jsonl:pull:75",
+   "trace-2439034-6.jsonl:pull:86"
+  ],
+  "1b5ce8f66643ccf3": [
+   "trace-2439034-2.jsonl:leg:65"
+  ],
+  "d5dd202e536bf95d": [
+   "trace-2439034-20.jsonl:leg:135",
+   "trace-2439034-27.jsonl:leg:63"
+  ],
+  "302c46b1dd72b868": [
+   "trace-2439034-23.jsonl:pull:91",
+   "trace-2439034-29.jsonl:pull:93"
+  ],
+  "d83c77ccd98f4197": [
+   "trace-2439034-23.jsonl:pull:110"
+  ],
+  "457e7b23bdf259f4": [
+   "trace-2439034-28.jsonl:pull:75"
+  ],
+  "e63adc2f3cc9bc2f": [
+   "trace-2439034-6.jsonl:leg:64",
+   "trace-2439034-8.jsonl:leg:69"
+  ]
+ },
+ "traces": {
+  "1372cd9c56a776b6": {
+   "verdict": "accepted",
+   "matched": 1,
+   "of": 1,
+   "states": "150",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "e53f07947d7a0a94": {
+   "verdict": "accepted",
+   "matched": 1,
+   "of": 1,
+   "states": "39",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "8b48cd5f4bd8d3b4": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "e7cc5f8a37989c9d": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "f98fbaf92e301a20": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "141",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     3,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "d9e4448e78aa3a1c": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "1995",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "1e60f94bc28067cc": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "515",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     3,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "0f7b90dc86c6be9c": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "9cddfb38c6b5016a": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "141",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     6,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "c97fe71f9752ea6b": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "1793",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "failed",
+     0
+    ]
+   ],
+   "kind": "pull"
+  },
+  "f885af00bf4b61fc": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "515",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "fdf7cb360bd9f13c": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "2795",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "cc647e5c8ceeeb3a": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "2795",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "4a9b28300f10b07b": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "2795",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "unknown",
+     1
+    ],
+    [
+     24,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "94ac3019239dfae5": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     3,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "3501b706d0cb021b": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "eb940bc7fb4bdeb5": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "1995",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "4a10c87a1a8684b5": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "1995",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "9248fd2d2d5a8da3": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "c145f5e5fc561630": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     21,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "573e58f6abdfcc26": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "3a855debb7039e21": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "1995",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "4b70d68e50dcdb66": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "2795",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "unknown",
+     1
+    ],
+    [
+     18,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "96944fe5fe4d7438": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "595",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     24,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "0ca145ebc0ff072f": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     12,
+     "unknown",
+     1
+    ],
+    [
+     18,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "68941775b722c8d7": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     21,
+     "unknown",
+     1
+    ],
+    [
+     24,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "43555ac799f90d01": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     9,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "b82987099e4e1ecd": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "141",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "d01d42e02d1e884c": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "2795",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "unknown",
+     1
+    ],
+    [
+     9,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "1b5ce8f66643ccf3": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     6,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "d5dd202e536bf95d": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "979",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "unknown",
+     1
+    ],
+    [
+     18,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  },
+  "302c46b1dd72b868": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "1995",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     15,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "d83c77ccd98f4197": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "515",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "457e7b23bdf259f4": {
+   "verdict": "accepted",
+   "matched": 3,
+   "of": 3,
+   "states": "2795",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     0
+    ],
+    [
+     21,
+     "unknown",
+     1
+    ],
+    [
+     24,
+     "credited",
+     1
+    ]
+   ],
+   "kind": "pull"
+  },
+  "e63adc2f3cc9bc2f": {
+   "verdict": "accepted",
+   "matched": 2,
+   "of": 2,
+   "states": "141",
+   "tlc_tail": null,
+   "lines": [
+    [
+     0,
+     "unknown",
+     1
+    ],
+    [
+     12,
+     "paid",
+     1
+    ]
+   ],
+   "kind": "leg"
+  }
+ }
+}
