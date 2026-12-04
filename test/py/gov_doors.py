@@ -56,6 +56,8 @@ def main():
     t = time.time()
     w = os.environ.get('XC_WASM') or os.path.join(ROOT, '.build/exchange.wasm')
     p1, p2 = [], []
+    import inspect_lint as IL
+    p3 = IL.lint(w)['findings']   # proof 3: every update method has its own inspect arm
     got = methods(w)
     want = [x.split('#')[0].strip() for x in open(EXPECTED) if x.split('#')[0].strip()]
     back = [m for m in REMOVED if m in got]
@@ -100,7 +102,7 @@ def main():
     # dao_pay: a launch's fee goes to the DAO book; governance pays part of it out
     lr = e.launch(C, 'Door pay', 'DP', 10_000)
     for _ in range(60):
-        if e.view(lr['ok']['id'])['stage'] != 'paying': break
+        if e.view(lr['ok']['id'])['stage'] not in ('paying', 'creating', 'installing', 'verifying', 'handing over'): break  # the sweep builds it (N-2)
         e.p.advance_time(2 * 10 ** 9); e.run(3)
     book = dict((pstr(x), v) for x, v in e.q(e.x, 'daoBookView')).get(quote, 0)
     amt = book // 2
@@ -114,11 +116,12 @@ def main():
     for d, ok in doors.items():
         if ok is not True: p2.append(f'{d} by governance did not do what it says: {ok}')
     if not e.books_ok(): p2.append(f'books differ {e.books_check()}')
-    out = {'methods': len(got), 'removed_present': back, 'added': extra, 'missing': missing, 'doors': doors, 'proof1': p1, 'proof2': p2}
+    out = {'methods': len(got), 'removed_present': back, 'added': extra, 'missing': missing, 'doors': doors, 'proof1': p1, 'proof2': p2, 'proof3': p3}
     json.dump(out, open(os.path.join(run_dir, 'gov_doors.json'), 'w'), indent=1, default=str)
     for x in p1: print('FAIL proof 1:', x)
     for x in p2: print('FAIL proof 2:', x)
-    print(f'RESULT {"PASS" if not p1 and not p2 else "FAIL"}: governance doors, {len(got)} methods, {len(doors)} doors; '
+    for x in p3: print('FAIL proof 3 (inspect lint):', x)
+    print(f'RESULT {"PASS" if not p1 and not p2 and not p3 else "FAIL"}: governance doors, {len(got)} methods, {len(doors)} doors; '
           f'proof 1 {len(p1)} findings, proof 2 {len(p2)}  ({time.time() - t:.0f}s)')
 
 

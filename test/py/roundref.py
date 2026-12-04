@@ -6,8 +6,12 @@ rule, not from Round.mo. Uses PoolSim (v3pool.py) for the pool leg.
   f(x)   = pool output for x of A with fee 0, or None when the pool cannot take all of x
            (tick cap, price range, the input reserve with the fees reaching 2^127, output above reserve)
   x      = the largest x in [0, min(NA, Xmax)] with (f(x)+NB)*(NA-x) >= NB*NA
-  if side A is more than the pool and side B absorb at Xmax, side A is filled pro rata to
+  if f(Xmax) = 0, or side A is more than the pool and side B absorb at Xmax, side A is filled pro rata to
      NA' = Xmax + NB*Xmax // f(Xmax) (or NB at the pool price when f = 0), each order's fee refunded in proportion
+  band edges (b = 3 x fee level in bps, at the opening price P): lo(net) = net * rate * (1e4 - b) / 1e4 and
+     hi(net) = net * rate * 1e4 / (1e4 - b), rate = P for token0 in, 1/P for token1 in; a fill with no instant
+     quote is paid at most hi(used); a fill whose output at the round's rate (before the instant cap) is below
+     lo(used) is below its floor
   rate   = (f(x) + NB) / NA ; side A gets floor(net * rNum / rDen) ; side B gets floor(net * rDen / rNum)
   an order whose output is below its floor leaves (the newest first) and the round is solved again."""
 from v3pool import PoolSim, extreme, RESERVE_CAP
@@ -85,7 +89,7 @@ def solve(pool, orders, cap):
     na_use, scaled = na, False
     if x0 == xmax and xmax < na:
         fmax = f_of(pool, zin, xmax, cap, fee_in) or 0
-        if (fmax + nb) * (na - xmax) > nb * na:
+        if fmax == 0 or (fmax + nb) * (na - xmax) > nb * na:
             capv = xmax + (nb * xmax) // fmax if fmax > 0 else ((nb * Q192) // (sp * sp) if zin else (nb * sp * sp) // Q192)
             na_use = min(capv, na)
             scaled = na_use < na
@@ -106,16 +110,21 @@ def solve(pool, orders, cap):
     r = leg(pool, zin, x, cap, feeA) if x > 0 else None
     f = r['out'] if r else 0
     rnum, rden = f + nb, na2
+    b = 3 * pool.fee // 100
+    s2 = sp * sp
+    lo = lambda z, u: (u * s2 * (10_000 - b)) // (Q192 * 10_000) if z else (u * Q192 * (10_000 - b)) // (s2 * 10_000)
+    hi = lambda z, u: (u * s2 * 10_000) // (Q192 * (10_000 - b)) if z else (u * Q192 * 10_000) // (s2 * (10_000 - b))
     fills = []
     paidA = paidB = 0
     for (oid, z, g), k, u in zip(orders, kept, used):
         a = z == zin
         got = ((u * rnum) // rden if rden else 0) if a else ((u * rden) // rnum if rnum else 0)
         q = instant_out(pool, z, u + k, cap)       # option B rounding: never more than alone at once
-        if q is not None: got = min(got, q)
+        got = min(got, q) if q is not None else min(got, hi(z, u))
         if a: paidB += got
         else: paidA += got
-        fills.append({'id': oid, 'sideA': a, 'fee': k, 'refund': g - k - u, 'used': u, 'out': got})
+        even = ((u * rnum) // rden if rden else 0) if a else ((u * rden) // rnum if rnum else 0)
+        fills.append({'id': oid, 'sideA': a, 'fee': k, 'refund': g - k - u, 'used': u, 'out': got, 'bandFloor': lo(z, u), 'atRate': even})
     return {'zeroIn': zin, 'x': x, 'f': f, 'rNum': rnum, 'rDen': rden, 'leg': r, 'fills': fills, 'feeA': feeA, 'feeB': feeB,
             'dustA': (na2 - x) - paidA, 'dustB': rnum - paidB, 'scaled': scaled}
 
@@ -138,7 +147,7 @@ def clear(pool, orders, cap, prorate=False):
         sol = solve(pool, [(o['id'], o['z'], o['gross']) for o in live], cap)
         # design P: an order that gets nothing only because earlier orders took the band waits whole: not a miss
         fail = [o['id'] for o, fl in zip(live, sol['fills'])
-                if not (fl['sideA'] and sol['scaled'] and fl['used'] == 0) and fl['out'] < max(floor_of(o, fl, prorate), 1)]
+                if not (fl['sideA'] and sol['scaled'] and fl['used'] == 0) and (fl['out'] < max(floor_of(o, fl, prorate), 1) or fl['atRate'] < fl['bandFloor'])]
         if not fail: return sol, removed
         v = max(fail)
         removed.append(v)

@@ -50,8 +50,44 @@ def out_of(rcpt):
     return int(m.group(1)) if m else None
 
 
-def leg_sum(rcpt, token, why):
-    return sum(g['amount'] for g in rcpt['legs'] if pstr(g['token']) == token.to_str() and g['why'] == why)
+def leg_sum(rcpt, token, why, into=None):
+    """the legs' sum; with `into` (folded_into), each leg's own amount: its amount less the below-fee claims folded
+    into it"""
+    into = into or {}
+    return sum(g['amount'] - into.get(g['id'], 0) for g in rcpt['legs'] if pstr(g['token']) == token.to_str() and g['why'] == why)
+
+
+# a below-fee claim kept by E-01 is folded into its owner's next payout in that token
+#. Every leg gate 3 sees comes from one of its own receipts; LEG_ROW maps each leg to its row, so
+# the state of a claim after an operation ("merged into N") names the leg it joined.
+LEG_ROW = {}
+FOLD = os.environ.get('GATE3_NO_FOLD') != '1'
+FOLDED = []          # (operation, leg, amount folded in): information
+
+
+def note_legs(rcpt):
+    for g in rcpt.get('legs', []): LEG_ROW[g['id']] = rcpt['row']
+
+
+def dust(e, u):
+    """the user's claims kept below the ledger fee: {leg id: amount}"""
+    if not FOLD: return {}
+    return {l['id']: l['amount'] for l in e.q(e.x, 'myClaims', (Prin, u.to_str())) if l['state'].startswith('claim') and 'ledger fee' in l['state']}
+
+
+def folded_into(e, before, where):
+    """{leg id: amount folded into it} for the claims in `before` that this operation folded"""
+    into = {}
+    for lid, amt in before.items():
+        row = LEG_ROW.get(lid)
+        if row is None: f1(f'{where}: below-fee claim {lid} of unknown row'); continue
+        v = e.q(e.x, 'getRow', (Nat, row))
+        st = next((g['state'] for g in (v[0]['legs'] if v else []) if g['id'] == lid), '')
+        m = re.match(r'merged into (\d+)', st)
+        if m:
+            into[int(m.group(1))] = into.get(int(m.group(1)), 0) + amt
+            FOLDED.append((where, int(m.group(1)), amt))
+    return into
 
 
 def check_step(e, where):
@@ -77,6 +113,7 @@ def setup(seed):
         a, b = T[2 * k], T[2 * k + 1]
         tick0 = rng.randint(-20000, 20000) // sp * sp + rng.choice([0, sp // 2])
         sqrtP = R.getSqrtRatioAtTick(tick0)
+        pre = dust(e, lp)
         r = e.call(lp, e.x, 'addLiquidity', (AddArgs, {'pool': [], 'open': [{'tokenA': a.to_str(), 'tokenB': b.to_str(), 'fee': fee, 'sqrtPriceX96': sqrtP}],
                                                        'lower': -(887272 // sp * sp), 'upper': 887272 // sp * sp, 'amount0': 10 ** 27, 'amount1': 10 ** 27,
                                                        'minLiquidity': 0, 'deadlineSec': [], 'fromSubaccount': []}))
@@ -85,24 +122,33 @@ def setup(seed):
         pv = e.pool(pid)
         book = Book(fee, pv['sqrtPriceX96'])
         pool = {'pid': pid, 'fee': fee, 'sp': sp, 't0': a, 't1': b, 'book': book, 'ticks': {-(887272 // sp * sp), 887272 // sp * sp}}
-        log_add(e, pool, r['ok'], -(887272 // sp * sp), 887272 // sp * sp, 10 ** 27, 10 ** 27)
+        if not re.match(r'position (\d+) liquidity (\d+)', r['ok'].get('result', '')):
+            e.settle(); v = e.q(e.x, 'getRow', (Nat, r['ok']['row'])); r = {'ok': v[0]} if v else r
+        note_legs(r['ok'])
+        log_add(e, pool, r['ok'], -(887272 // sp * sp), 887272 // sp * sp, 10 ** 27, 10 ** 27, folded_into(e, pre, f'setup open {fee}'))
         for j in range(20):
             lo = (pv['tick'] // sp + rng.randint(-400, 0)) * sp; hi = (pv['tick'] // sp + rng.randint(1, 400)) * sp
+            pre = dust(e, lp)
             r = e.add(lp, pid, lo, hi, 10 ** 24, 10 ** 24)
-            if 'ok' in r: log_add(e, pool, r['ok'], lo, hi, 10 ** 24, 10 ** 24); pool['ticks'] |= {lo, hi}
+            if 'ok' in r:
+                if not re.match(r'position (\d+) liquidity (\d+)', r['ok'].get('result', '')):
+                    e.settle(); v = e.q(e.x, 'getRow', (Nat, r['ok']['row'])); r = {'ok': v[0]} if v else r
+                note_legs(r['ok'])
+                log_add(e, pool, r['ok'], lo, hi, 10 ** 24, 10 ** 24, folded_into(e, pre, f'setup add {fee}')); pool['ticks'] |= {lo, hi}
         pools.append(pool)
     e.settle()
     return e, users, pools, rng
 
 
-def log_add(e, pool, rcpt, lo, hi, a0, a1):
+def log_add(e, pool, rcpt, lo, hi, a0, a1, into=None):
     m = re.match(r'position (\d+) liquidity (\d+)', rcpt.get('result', ''))
     if not m:
         e.settle(); v = e.q(e.x, 'getRow', (Nat, rcpt['row'])); rcpt = v[0] if v else rcpt
         m = re.match(r'position (\d+) liquidity (\d+)', rcpt.get('result', ''))
     if not m: raise AssertionError(f'add result {rcpt}')
     pos, L = int(m.group(1)), int(m.group(2))
-    taken0 = a0 - leg_sum(rcpt, pool['t0'], 'unused deposit'); taken1 = a1 - leg_sum(rcpt, pool['t1'], 'unused deposit')
+    note_legs(rcpt)
+    taken0 = a0 - leg_sum(rcpt, pool['t0'], 'unused deposit', into); taken1 = a1 - leg_sum(rcpt, pool['t1'], 'unused deposit', into)
     pool['book'].add((0, pos, lo, hi, L, 0, 0), ('mint', taken0, taken1), ex_state(e, pool['pid'], pos))
     return pos, L, taken0, taken1
 
@@ -137,15 +183,22 @@ def pair(e, u, pool, rng):
     lo, hi = edge_range(rng, pool)
     a0, a1 = amount(rng), amount(rng)
     pending = [(pool['t0'], a0), (pool['t1'], a1)]
+    pre = dust(e, u)
     r = e.add(u, pool['pid'], lo, hi, a0, a1)
     if 'ok' in r:
         for tok, amt in pending: note_allowance(e, u, tok, amt, r['ok']['row'])
     if 'ok' not in r: return False   # refused at entry (nothing taken): not a pair
-    pos, L, k0, k1 = log_add(e, pool, r['ok'], lo, hi, a0, a1)
+    if 'result' in r['ok'] and not re.match(r'position (\d+) liquidity (\d+)', r['ok'].get('result', '')):
+        e.settle(); v = e.q(e.x, 'getRow', (Nat, r['ok']['row'])); r = {'ok': v[0]} if v else r
+    note_legs(r['ok'])
+    pos, L, k0, k1 = log_add(e, pool, r['ok'], lo, hi, a0, a1, folded_into(e, pre, f'add row {r["ok"]["row"]}'))
     check_step(e, f'add {pos}')
+    pre = dust(e, u)
     rr = e.remove(u, pos)
     if 'ok' not in rr: f1(f'remove {pos}: {rr}'); return True
-    b0, b1 = leg_sum(rr['ok'], pool['t0'], 'withdrawal'), leg_sum(rr['ok'], pool['t1'], 'withdrawal')
+    note_legs(rr['ok'])
+    into = folded_into(e, pre, f'remove row {rr["ok"]["row"]}')
+    b0, b1 = leg_sum(rr['ok'], pool['t0'], 'withdrawal', into), leg_sum(rr['ok'], pool['t1'], 'withdrawal', into)
     pool['book'].add((1, pos, lo, hi, L, 0, 0), None)
     pool['book'].add((2, pos, lo, hi, 0, MAX128, MAX128), ('collect', b0, b1), ex_state(e, pool['pid'], pos))
     if b0 > k0 or b1 > k1: f1(f'pair {pos} on fee {pool["fee"]}: took ({k0}, {k1}), paid back ({b0}, {b1})')
@@ -174,18 +227,36 @@ def split(e, u, pool, rng, large_bps):
     lim = R.MIN_SQRT_RATIO + 1 if z else R.MAX_SQRT_RATIO - 1
     pool['book'].add((4, int(z), 0, 0, amt, lim, 0), ('swap', whole))
     k = rng.randint(2, 10)
-    # k - 1 distinct cut points in 1..amt-1 (amounts reach 10^29, past what random.sample can index)
-    if amt > k:
-        cut_set = set()
-        while len(cut_set) < k - 1: cut_set.add(rng.randint(1, amt - 1))
-        cuts = sorted(cut_set)
-    else:
-        cuts = list(range(1, k))
-    parts = [b - a for a, b in zip([0] + cuts, cuts + [amt])]
+    # every part and its quoted output above the ledger fee. A part's quoted output is the quote
+    # of its cumulative amount less the quote of the amount before it, on the state before the split; up to 100 draws
+    fee_in = e.q(tin, 'icrc1_fee'); fee_out = e.q(tout, 'icrc1_fee')
+    qcache = {}
+    def qout(a):
+        if a == 0: return 0
+        if a not in qcache:
+            qq = e.q(e.x, 'quote', (Prin, tin.to_str()), (Nat, a), (Vec(Nat), [pool['pid']]), (Opt(Nat), []))
+            qcache[a] = qq['ok']['out'] if 'ok' in qq else -1
+        return qcache[a]
+    parts = None
+    for _ in range(100):
+        # k - 1 distinct cut points in 1..amt-1 (amounts reach 10^29, past what random.sample can index)
+        if amt > k:
+            cut_set = set()
+            while len(cut_set) < k - 1: cut_set.add(rng.randint(1, amt - 1))
+            cuts = sorted(cut_set)
+        else:
+            cuts = list(range(1, k))
+        ends = cuts + [amt]
+        cand = [b - a for a, b in zip([0] + cuts, ends)]
+        if all(p > fee_in for p in cand) and all(qout(b) - qout(a) > fee_out for a, b in zip([0] + cuts, ends)):
+            parts = cand
+            break
+    if parts is None: return False
     got = 0
     for part in parts:
         r = e.swap(u, tin, part, [pool['pid']], tout)
         if 'ok' not in r: f1(f'part swap refused: {r}'); return True
+        note_legs(r['ok'])
         o = out_of(r['ok'])
         if o is None: f1(f'part swap not instant: {r["ok"]["stage"]} {r["ok"]["result"]}'); return True
         got += o

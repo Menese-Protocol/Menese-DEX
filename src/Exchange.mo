@@ -32,6 +32,7 @@ import Array "mo:core/Array";
 import Blob "mo:core/Blob";
 import Iter "mo:core/Iter";
 import Runtime "mo:core/Runtime";
+import Cycles "mo:core/Cycles";
 import Prim "mo:⛔";
 
 import P "engine/Pool";
@@ -41,6 +42,7 @@ import U "math/U256";
 import L "Ledger";
 import I "IcpBlocks";
 import S "Settings";
+import RF "ReadFees";
 import R "engine/Round";
 import C "engine/Curve";
 import B "engine/Bounds";
@@ -169,6 +171,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   var pendingModules : ?[S.LedgerModule] = null;
   var nextId : Nat = 1;
+  /// The upgrade guard: preupgrade marks the heap; postupgrade refuses an unmarked one.
+  var markedForUpgrade : Bool = false;
+  var guardArmed : Bool = false;
   let tokens = Map.empty<Principal, TokenInfo>();
   let pools = Map.empty<Nat, PoolRec>();
   let pairs = Map.empty<Text, Nat>();
@@ -329,6 +334,49 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   // The route search's plan count (a trading setting) and its pending value, effective with the pending settings.
   var routePlans : Nat = S.ROUTE_PLANS_DEFAULT;
   var pendingRoutePlans : ?Nat = null;
+  /// The cycles floor: no launch takes the balance under launchCycles + cyclesReserve.
+  var cyclesReserve : Nat = S.CYCLES_RESERVE_DEFAULT;
+  var pendingCyclesReserve : ?Nat = null;
+  /// The standing check's work budget, and the pool its next check starts from.
+  var standingCheckBudget : Nat = S.STANDING_CHECK_BUDGET_DEFAULT;
+  var pendingStandingCheckBudget : ?Nat = null;
+  /// The exchange's SNS root: when set, the default launchController. A money setting.
+  var snsRoot : ?Principal = null;
+  var pendingSnsRoot : ??Principal = null;
+  /// Per launch: the principal its ledger was handed to, and whether that principal was snsRoot then.
+  let launchHanded = Map.empty<Nat, (Principal, Bool)>();
+  /// Per launch handed to a root: listed among that root's registered dapps, the ledger's cycles, and when root was read.
+  let launchRootRead = Map.empty<Nat, { registered : Bool; cycles : ?Nat; at : Nat64 }>();
+  var rootReadNext : Nat64 = 0;
+  let ROOT_READ_NS : Nat64 = 600_000_000_000;
+  var standingPoolCursor : Nat = 0;
+  var meterStandingUnitMax : Nat64 = 0;
+  var cyclesSpentByLaunches : Nat = 0;
+  var cyclesLowSince : ?Nat64 = null;
+  /// Launches waiting at a build step, with the reason their view shows.
+  let launchWaiting = Map.empty<Nat, Text>();
+  /// Launches whose build is running: a second buildLaunch on the same launch returns at once.
+  /// Transient on purpose: a stop waits for every outstanding management call, so no build runs across an upgrade.
+  transient let launchBuilding = Set.empty<Nat>();
+  /// The create_canister record per launch, written ahead: calls sent (counted before the call, so the count is
+  /// committed with it), answers seen (ok or refused, counted in the continuation), and the canister the answer made.
+  let launchCreatesSent = Map.empty<Nat, Nat>();
+  let launchCreatesAnswered = Map.empty<Nat, Nat>();
+  let launchCreated = Map.empty<Nat, Principal>();
+  func launchCount(m : Map.Map<Nat, Nat>, id : Nat) : Nat { switch (Map.get(m, Nat.compare, id)) { case (?n) n; case null 0 } };
+  func launchCountUp(m : Map.Map<Nat, Nat>, id : Nat) { Map.add(m, Nat.compare, id, launchCount(m, id) + 1) };
+  /// create_canister calls of launch l whose answer was never seen: each may have left a canister, with its
+  /// launchCycles, that the exchange controls and does not use. The IC has no call that lists a controller's
+  /// canisters, so the count is shown in the launch's view for the DAO to look up and reclaim.
+  func launchCreatesLost(l : LaunchRec) : Nat {
+    let sent = launchCount(launchCreatesSent, l.id);
+    let seen = launchCount(launchCreatesAnswered, l.id);
+    let open = switch (l.stage) {
+      case (#creating) if (Set.contains(launchBuilding, Nat.compare, l.id)) 1 else 0;
+      case _ 0;
+    };
+    if (sent > seen + open) sent - seen - open else 0;
+  };
   var compactedCount : Nat = 0;
   var compactedChain : Blob = "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00";
   public type CompactedBatch = { lo : Nat; hi : Nat; first : Nat; ids : [Nat] };
@@ -366,7 +414,32 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// Moves the batches of an earlier build into the segment index, in chain order, once, on the upgrade that
   /// brings the index.
+  /// Marks the heap as carried over by this module's own upgrade. It does nothing else, so it cannot trap on any state.
+  system func preupgrade() { markedForUpgrade := true };
+
   system func postupgrade() {
+    // An upgrade with skip_pre_upgrade starts from a reset heap: every field at its initial value. It is refused here,
+    // and the trap fails install_code, so the running module and its state stay as they were. A heap that arrives
+    // unmarked is accepted once, from a module without this guard, only while it holds rows (a reset heap holds none).
+    if (not markedForUpgrade and (guardArmed or nextId == 1)) {
+      Runtime.trap("upgrade refused: the heap was not carried over by preupgrade (an upgrade with skip_pre_upgrade resets the exchange's state)");
+    };
+    guardArmed := true;
+    markedForUpgrade := false;
+    Map.clear(dustLegs);
+    for ((lid, _) in Map.entries(openLegs)) {
+      switch (Map.get(legs, Nat.compare, lid)) {
+        case (?g) {
+          if (dustOpen(g)) {
+            switch (Map.get(dustLegs, Principal.compare, g.owner)) {
+              case (?l) List.add(l, lid);
+              case null { let l = List.empty<Nat>(); List.add(l, lid); Map.add(dustLegs, Principal.compare, g.owner, l) };
+            };
+          };
+        };
+        case null {};
+      };
+    };
     for (b in List.values(compactedBatches)) {
       var k = 0;
       while (k < b.ids.size()) {
@@ -407,6 +480,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   transient var settleStarted : ?Nat = null;
 
   func self_() : Principal { Principal.fromActor(self) };
+
+  /// The governance principal must be one that signs its own calls: not the anonymous principal
+  /// (the sender of every unsigned call), not the management canister (it sends no calls of its own), not the exchange
+  /// itself (every self-call would be governance). Transient, so it runs at install and at every upgrade, where the
+  /// class argument is read again; its trap fails install_code and leaves a running exchange as it was.
+  transient let governanceChecked : Bool = do {
+    let g = init.governance;
+    if (Principal.isAnonymous(g)) Runtime.trap("governance may not be the anonymous principal");
+    if (g == Principal.fromText("aaaaa-aa")) Runtime.trap("governance may not be the management canister");
+    if (g == Principal.fromActor(self)) Runtime.trap("governance may not be the exchange itself");
+    true;
+  };
   func main() : Account { { owner = self_(); subaccount = null } };
   func now() : Nat64 { Nat64.fromIntWrap(Time.now()) };
   func newId() : Nat { let i = nextId; nextId += 1; i };
@@ -425,6 +510,115 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   func timeoutSec() : Nat32 { Nat32.fromNat(settings.callTimeoutSec) };
 
   func isGov(p : Principal) : Bool { p == init.governance };
+  /// Replicated reads: a read whose reply is not paged has no bound below the replicated
+  /// instruction limit, so another canister may not call it; it uses the paged twin. In a query the check is false.
+  /// The exchange itself, governance and the controllers are exempt.
+  let UNPAGED_REPLICATED_MSG = "this read is not paged and is not served to canister calls: use its paged twin";
+  /// A heavy read answers a replicated call only for the exchange itself, governance and the
+  /// controllers; another canister buys it through paidRead. In a query the check is false.
+  let HEAVY_REPLICATED_MSG = "this read is sold to canister calls through paidRead, with its fee attached";
+  func heavyRead(caller : Principal) {
+    if (Prim.isReplicatedExecution() and caller != self_() and not isGov(caller) and not Principal.isController(caller)) {
+      Runtime.trap(HEAVY_REPLICATED_MSG);
+    };
+  };
+  public type PaidRead = {
+    #bestRoute : (Principal, Nat, Principal);
+    #quote : (Principal, Nat, [Nat], ?Nat);
+    #stateTextPage : (Nat, ?Nat, Nat);
+    #listPoolsPage : (Nat, Nat);
+    #routeCandidates : (Principal, Principal);
+    #launchQuoteBuy : (Nat, Nat);
+    #listMyStanding : (Principal, Nat, Nat);
+    #myPositions : (Principal, ?Nat, Nat);
+    #booksPage : (Nat, Nat);
+    #poolTicksPage : (Nat, Nat, Nat);
+    #standingMeters;
+    #myClaimsPage : (Principal, Nat, Nat);
+  };
+  public type PaidReply = {
+    #bestRoute : ?{
+    route : [Nat];
+    out : Nat;
+    shortlist : [[Nat]];
+    complete : Bool;
+  };
+    #quote : {
+    #ok : Quote;
+    #err : Text;
+  };
+    #stateTextPage : { text : Text; next : ?Nat };
+    #listPoolsPage : Page<PoolView>;
+    #routeCandidates : [[Nat]];
+    #launchQuoteBuy : ?C.Buy;
+    #listMyStanding : Page<StandingView>;
+    #myPositions : [PositionView];
+    #booksPage : Page<Book>;
+    #poolTicksPage : Page<(Int, Int)>;
+    #standingMeters : {
+    check : Nat64;
+    checkMax : Nat64;
+    execMax : Nat64;
+    checks : Nat;
+    pools : Nat;
+    fired : Nat;
+    popped : Nat;
+    expired : Nat;
+    queued : Nat;
+    open : Nat;
+    sendsRefused : Nat;
+    lastRefusal : Text;
+    budget : Nat;
+    pendingBudget : ?Nat;
+    unitMax : Nat64;
+    backlog : { expiries : Nat; pools : Nat; timed : Nat };
+  };
+    #myClaimsPage : Page<LegView>;
+  };
+  func readFee(r : PaidRead) : Nat {
+    switch r {
+      case (#bestRoute _) RF.BEST_ROUTE;
+      case (#quote _) RF.QUOTE;
+      case (#stateTextPage _) RF.STATE_TEXT_PAGE;
+      case (#listPoolsPage _) RF.LIST_POOLS_PAGE;
+      case (#routeCandidates _) RF.ROUTE_CANDIDATES;
+      case (#launchQuoteBuy _) RF.LAUNCH_QUOTE_BUY;
+      case (#listMyStanding _) RF.LIST_MY_STANDING;
+      case (#myPositions _) RF.MY_POSITIONS;
+      case (#booksPage _) RF.BOOKS_PAGE;
+      case (#poolTicksPage _) RF.POOL_TICKS_PAGE;
+      case (#standingMeters) RF.STANDING_METERS;
+      case (#myClaimsPage _) RF.MY_CLAIMS_PAGE;
+    };
+  };
+  let PAID_READ_FEE_MSG = "paidRead needs its fee attached (docs/DESIGN.md §11)";
+  /// A heavy read bought by another canister: refused before any work unless the attached cycles cover its fee from
+  /// src/ReadFees.mo; then exactly the fee is accepted (the IC returns the rest) and the read runs as its query does,
+  /// with the query's budgets. It writes nothing but the accepted cycles. Refused at ingress (inspect).
+  public shared func paidRead(r : PaidRead) : async PaidReply {
+    let fee = readFee(r);
+    if (Cycles.available() < fee) throw Error.reject(PAID_READ_FEE_MSG);
+    ignore Cycles.accept<system>(fee);
+    switch r {
+      case (#bestRoute(tokenIn, amountIn, tokenOut)) #bestRoute(bestRouteRead(tokenIn, amountIn, tokenOut));
+      case (#quote(tokenIn, amountIn, route, sqrtPriceLimitX96)) #quote(quoteRead(tokenIn, amountIn, route, sqrtPriceLimitX96));
+      case (#stateTextPage(section, after, take)) #stateTextPage(stateTextPageRead(section, after, take));
+      case (#listPoolsPage(start, limit)) #listPoolsPage(listPoolsPageRead(start, limit));
+      case (#routeCandidates(tokenIn, tokenOut)) #routeCandidates(routeCandidatesRead(tokenIn, tokenOut));
+      case (#launchQuoteBuy(id, gross)) #launchQuoteBuy(launchQuoteBuyRead(id, gross));
+      case (#listMyStanding(owner, start, limit)) #listMyStanding(listMyStandingRead(owner, start, limit));
+      case (#myPositions(owner, after, take)) #myPositions(myPositionsRead(owner, after, take));
+      case (#booksPage(start, limit)) #booksPage(booksPageRead(start, limit));
+      case (#poolTicksPage(pid, start, limit)) #poolTicksPage(poolTicksPageRead(pid, start, limit));
+      case (#standingMeters) #standingMeters(standingMetersRead());
+      case (#myClaimsPage(owner, start, limit)) #myClaimsPage(myClaimsPageRead(owner, start, limit));
+    };
+  };
+  func unpagedRead(caller : Principal) {
+    if (Prim.isReplicatedExecution() and caller != self_() and not isGov(caller) and not Principal.isController(caller)) {
+      Runtime.trap(UNPAGED_REPLICATED_MSG);
+    };
+  };
 
   // ── Listing (governance) ───────────────────────────────────────────────────────────
 
@@ -532,6 +726,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingRoutePlans) {
           case (?v) { routePlans := v; pendingRoutePlans := null };
+          case null {}
+        };
+        switch (pendingCyclesReserve) {
+          case (?v) { cyclesReserve := v; pendingCyclesReserve := null };
+          case null {}
+        };
+        switch (pendingStandingCheckBudget) {
+          case (?v) { standingCheckBudget := v; pendingStandingCheckBudget := null };
+          case null {}
+        };
+        switch (pendingSnsRoot) {
+          case (?v) { snsRoot := v; pendingSnsRoot := null };
           case null {}
         };
         switch (pendingStanding) {
@@ -749,6 +955,24 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// there until governance clears the token's breaker.
   let noRepeat = Map.empty<Principal, Text>();
   var watchCursor : Nat = 0;
+  /// The ledger audit: tokens whose audit found the ledger holding less than the books. Their
+  /// payouts wait until governance clears the token's breaker.
+  let auditStop = Map.empty<Principal, Text>();
+  /// Per token, the amount of every pull and payout attempt ever started (state set to sending): the audit's bound
+  /// for transfers started while its balance read is out.
+  let auditStarted = Map.empty<Principal, Nat>();
+  public type TokenAudit = { at : Nat64; ledger : Nat; books : Nat; outFlight : Nat; inFlight : Nat; startedDuring : Nat; verdict : Text };
+  let tokenAudits = Map.empty<Principal, TokenAudit>();
+  var auditCursor : Nat = 0;
+  /// Sends the IC refused before they left (#call_error), per token, and the sweep pass in which a token's last
+  /// refusal came: no more sends go to it in that pass.
+  let ledgerSendsRefused = Map.empty<Principal, Nat>();
+  let sendRefusedPass = Map.empty<Principal, Nat>();
+  func refusedThisPass(tok : Principal) : Bool { Map.get(sendRefusedPass, Principal.compare, tok) == ?sweepEpoch };
+  func sendRefused(tok : Principal) {
+    addTo(ledgerSendsRefused, tok, 1);
+    Map.add(sendRefusedPass, Principal.compare, tok, sweepEpoch);
+  };
   let WATCH_BUDGET = 2_000; // blocks all watches read in one sweep, together
   let WATCH_EACH = 20; // watches advanced in one sweep
   let DUP_RETURN = "returned: a second transfer of one pull";
@@ -863,6 +1087,98 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   func watchTask() : async () { await* watchSweep() };
 
+  /// What the books hold in `tk`, and the payouts and pulls in it that the ledger may have applied without the books
+  /// showing it yet: sending, unknown, or queued in doubt.
+  func auditBooks(tk : Principal) : (Nat, Nat, Nat) {
+    var res = 0;
+    for (x in Map.values(pools)) {
+      if (x.token0 == tk) res += x.pool.reserve0;
+      if (x.token1 == tk) res += x.pool.reserve1;
+    };
+    for (l in Map.values(launches)) { res += curveHolds(l, tk) };
+    let total = res + get(daoBook, tk) + get(escrow, tk) + get(owed, tk);
+    var out = 0;
+    for (lid in Map.keys(openLegs)) {
+      switch (Map.get(legs, Nat.compare, lid)) {
+        case (?g) {
+          if (g.token == tk) {
+            switch (g.state) {
+              case (#sending or #unknown) out += g.amount;
+              case (#queued) { if (g.doubt) out += g.amount };
+              case _ {};
+            };
+          };
+        };
+        case null {};
+      };
+    };
+    var inn = 0;
+    for (pid in Map.keys(openPulls)) {
+      switch (Map.get(pulls, Nat.compare, pid)) {
+        case (?p) {
+          if (p.token == tk) {
+            switch (p.state) {
+              case (#sending or #unknown) inn += p.amount;
+              case (#queued) { if (p.doubt) inn += p.amount };
+              case _ {};
+            };
+          };
+        };
+        case null {};
+      };
+    };
+    (total, out, inn);
+  };
+
+  /// The ledger audit, one token per sweep pass, in turn. A correct exchange always has
+  /// ledger >= books - out - in (auditBooks). The books are read before the balance call; an attempt started while the
+  /// call is out can lower that bound by at most its amount, so those amounts are subtracted too, and a transfer
+  /// finishing during the call cannot raise a false alarm. Below the bound is a shortfall: the token's breaker trips
+  /// and its payouts stop until governance clears the breaker. A surplus is recorded only.
+  func auditTask() : async () {
+    let n = Map.size(tokens);
+    if (n == 0) return;
+    let k = auditCursor % n;
+    auditCursor += 1;
+    var i = 0;
+    var pick : ?(Principal, TokenInfo) = null;
+    label find for ((tk, t) in Map.entries(tokens)) {
+      if (i == k) { pick := ?(tk, t); break find };
+      i += 1;
+    };
+    let ?(tk, t) = pick else return;
+    let (books, out, inn) = auditBooks(tk);
+    let started0 = get(auditStarted, tk);
+    t.inFlight += 1;
+    let r = try { #ok(await (with timeout = timeoutSec()) L.actorOf(tk).icrc1_balance_of(main())) } catch (e) {
+      #err(Error.message(e));
+    } finally { t.inFlight -= 1 };
+    let during = get(auditStarted, tk) - started0 : Nat;
+    switch r {
+      case (#err e) {
+        Map.add(tokenAudits, Principal.compare, tk, { at = now(); ledger = 0; books; outFlight = out; inFlight = inn; startedDuring = during; verdict = "unknown: " # e });
+      };
+      case (#ok bal) {
+        let bound : Int = books - out - inn - during;
+        let verdict = if (bal < bound) "shortfall" else if (bal > books) "surplus " # Nat.toText(bal - books : Nat) else "ok";
+        Map.add(tokenAudits, Principal.compare, tk, { at = now(); ledger = bal; books; outFlight = out; inFlight = inn; startedDuring = during; verdict });
+        if (bal < bound) {
+          let why = "audit: the ledger holds less than the books: ledger " # Nat.toText(bal) # ", books " # Nat.toText(books) # ", payouts in flight " # Nat.toText(out) # ", pulls in flight " # Nat.toText(inn) # ", started during the read " # Nat.toText(during);
+          trip(t, why);
+          Map.add(auditStop, Principal.compare, tk, why);
+        };
+      };
+    };
+  };
+
+  /// Per token, the pull and payout sends the IC refused before they left (each went back to queued, without doubt).
+  public query func ledgerSendRefusals() : async [(Principal, Nat)] { Iter.toArray(Map.entries(ledgerSendsRefused)) };
+
+  /// The ledger audit's last result per token, and the tokens whose payouts it stopped.
+  public query func ledgerAudits() : async { audits : [(Principal, TokenAudit)]; payoutsStopped : [(Principal, Text)] } {
+    { audits = Iter.toArray(Map.entries(tokenAudits)); payoutsStopped = Iter.toArray(Map.entries(auditStop)) };
+  };
+
   public query func duplicates() : async { found : [DupRecord]; watching : Nat; shortfall : [(Principal, Nat)] } {
     { found = List.toArray(dupRecords); watching = Map.size(watches); shortfall = Iter.toArray(Map.entries(shortfall)) };
   };
@@ -953,7 +1269,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         case _ return;
       };
     };
+    // A send to this ledger was refused in this pass (its queue is full): this item waits for the next pass.
+    if (refusedThisPass(p.token)) return;
     p.state := #sending;
+    addTo(auditStarted, p.token, p.amount);
     p.attempts += 1;
     t.inFlight += 1;
     // The outer finally runs on every exit from this attempt, and in the cleanup when any continuation in it
@@ -972,9 +1291,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       // Released in `finally`: it runs on every path, and in the cleanup when the continuation traps.
       let reply = try { #r(await (with timeout = timeoutSec()) l.icrc2_transfer_from(args)) } catch (e) {
-        #x(Error.message(e));
+        // #call_error: the IC refused to send the call, so the ledger never saw it. Any other error may follow an
+        // applied call, and keeps doubt.
+        switch (Error.code(e)) {
+          case (#call_error _) #s(Error.message(e));
+          case _ #x(Error.message(e));
+        };
       } finally { t.inFlight -= 1 };
       switch reply {
+        case (#s _) { sendRefused(p.token); p.attempts -= 1; p.state := #queued };
         case (#x _) { p.doubt := true; p.state := #unknown };
         case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
           switch (await* verifyBlock(p.token, b, pullExpect(p))) {
@@ -1059,6 +1384,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#queued or #unknown) {};
       case _ return;
     };
+    // The token's audit found the ledger holding less than the books: no payout in it until governance clears the
+    // breaker.
+    if (Map.containsKey(auditStop, Principal.compare, g.token)) return;
     if (Map.containsKey(working, Nat.compare, g.id)) return;
     Map.add(working, Nat.compare, g.id, ());
     try { await* payOnceDo(g) } finally { Map.remove(working, Nat.compare, g.id) };
@@ -1068,7 +1396,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// not applied.
   func payOnceDo(g : Leg) : async* () {
     let ?t = Map.get(tokens, Principal.compare, g.token) else { g.state := #claim("token not listed"); return };
-    if (g.amount <= g.fee) { g.state := #claim("below the ledger fee"); return };
+    if (g.amount <= g.fee) { g.state := #claim(BELOW_FEE); return };
     if (now() > g.created + WINDOW - MARGIN) {
       switch (await* findByMemo(g.id, g.token, legExpect(g), g.created)) {
         case (#found b) paidLeg(g, b);
@@ -1114,7 +1442,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
     };
     if (t.inFlight >= settings.maxInFlightPerToken) return;
+    // A send to this ledger was refused in this pass (its queue is full): this item waits for the next pass.
+    if (refusedThisPass(g.token)) return;
     g.state := #sending;
+    addTo(auditStarted, g.token, g.amount);
     g.attempts += 1;
     t.inFlight += 1;
     // The outer finally runs on every exit from this attempt, and in the cleanup when any continuation in it
@@ -1131,9 +1462,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         created_at_time = ?g.created;
       };
       let reply = try { #r(await (with timeout = timeoutSec()) l.icrc1_transfer(args)) } catch (e) {
-        #x(Error.message(e));
+        // #call_error: the IC refused to send the call, so the ledger never saw it. Any other error may follow an
+        // applied call, and keeps doubt.
+        switch (Error.code(e)) {
+          case (#call_error _) #s(Error.message(e));
+          case _ #x(Error.message(e));
+        };
       } finally { t.inFlight -= 1 };
       switch reply {
+        case (#s _) { sendRefused(g.token); g.attempts -= 1; g.state := #queued };
         case (#x _) { g.doubt := true; g.state := #unknown };
         case (#r(#Ok b) or #r(#Err(#Duplicate({ duplicate_of = b })))) {
           switch (await* verifyBlock(g.token, b, legExpect(g))) {
@@ -1248,9 +1585,90 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
+  /// The ledger fee of a listed token (0 for a token the exchange does not list).
+  func ledgerFee(token : Principal) : Nat {
+    switch (Map.get(tokens, Principal.compare, token)) {
+      case (?t) t.fee;
+      case null 0;
+    };
+  };
+
+  let BELOW_FEE = "below the ledger fee";
+  let BELOW_IN_MSG = "an amount at or below the ledger fee cannot be returned";
+  let BELOW_OUT_MSG = "an output at or below the ledger fee cannot be paid";
+  /// Each owner's open legs below the ledger fee. Rebuilt from the open legs at every upgrade.
+  let dustLegs = Map.empty<Principal, List.List<Nat>>();
+
+  /// A leg kept because the ledger fee would take all of it. It is never sent alone.
+  func dustOpen(g : Leg) : Bool {
+    switch (g.state) {
+      case (#claim w) w == BELOW_FEE;
+      case _ false;
+    };
+  };
+
+  /// Writes a payout. The owner's open legs below the ledger fee in the same token, to the same account, are folded
+  /// into it before it is first sent: no send of theirs can be running, since one is never sent alone. A result
+  /// still at or below the fee is kept as one such leg. Fee forwarding to the splitter keeps its own rule.
   func addLeg(r : Row, token : Principal, owner : Principal, to : Account, amount : Nat, why : Text) {
+    let user = why != FORWARD_WHY;
+    writeLeg(r, token, owner, to, amount, why, user, user);
+  };
+
+  /// `fold`: take the owner's open legs below the fee in this token and account into this one. `keep`: a leg at or
+  /// below the fee is kept as a claim and listed in dustLegs.
+  func writeLeg(r : Row, token : Principal, owner : Principal, to : Account, amount : Nat, why : Text, fold : Bool, keep : Bool) {
     if (amount == 0) return;
-    r.legs := Array.concat(r.legs, [newLeg(r.id, token, owner, to, amount, why)]);
+    var extra = 0;
+    let taken = List.empty<Leg>();
+    if (fold) {
+      switch (Map.get(dustLegs, Principal.compare, owner)) {
+        case (?l) {
+          for (lid in List.values(l)) {
+            switch (Map.get(legs, Nat.compare, lid)) {
+              case (?g) {
+                if (g.token == token and g.to == to and dustOpen(g)) {
+                  extra += g.amount;
+                  List.add(taken, g);
+                };
+              };
+              case null {};
+            };
+          };
+        };
+        case null {};
+      };
+    };
+    for (g in List.values(taken)) {
+      Map.remove(openLegs, Nat.compare, g.id);
+      subFrom(owed, g.token, g.amount);
+    };
+    let id = newLeg(r.id, token, owner, to, amount + extra, why);
+    r.legs := Array.concat(r.legs, [id]);
+    for (g in List.values(taken)) g.state := #merged(id);
+    let small = keep and amount + extra <= ledgerFee(token);
+    if (small) {
+      switch (Map.get(legs, Nat.compare, id)) {
+        case (?g) g.state := #claim(BELOW_FEE);
+        case null {};
+      };
+    };
+    if (List.size(taken) > 0 or small) {
+      let still = List.empty<Nat>();
+      switch (Map.get(dustLegs, Principal.compare, owner)) {
+        case (?l) {
+          for (lid in List.values(l)) {
+            switch (Map.get(legs, Nat.compare, lid)) {
+              case (?g) { if (dustOpen(g)) List.add(still, lid) };
+              case null {};
+            };
+          };
+        };
+        case null {};
+      };
+      if (small) List.add(still, id);
+      if (List.size(still) == 0) Map.remove(dustLegs, Principal.compare, owner) else Map.add(dustLegs, Principal.compare, owner, still);
+    };
   };
 
   /// Moves a row forward as far as it can: pulls, commit, payouts. Safe to call again at any time.
@@ -1534,6 +1952,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           };
         };
         if (out < q.minOut) return refundAll("output below your minimum");
+        if (out <= ledgerFee(q.tokenOut)) return refundAll(BELOW_OUT_MSG);
         for (h in hops.values()) {
           let reserveOut = if (h.plan.zeroForOne) h.rec.pool.reserve1 else h.rec.pool.reserve0;
           if (P.planOut(h.plan) > reserveOut) return refundAll("pool reserves short");
@@ -1824,6 +2243,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(SUB_MSG);
     if (paused) return #err("trading paused");
     if (a.amountIn == 0) return #err("amount is zero");
+    if (a.amountIn <= ledgerFee(a.tokenIn)) return #err(BELOW_IN_MSG);
     switch (tokenOpen(a.tokenIn)) {
       case (?e) return #err(e);
       case null {}
@@ -1850,6 +2270,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok((hops, out, _))) {
         if (hops[hops.size() - 1].tokenOut != a.tokenOut) return #err("route ends in another token");
         if (out == 0) return #err("nothing to fill at this price");
+        if (out <= ledgerFee(a.tokenOut)) return #err(BELOW_OUT_MSG);
         let instant = switch (lane(hops)) {
           case (#instant) true;
           case _ false;
@@ -1991,7 +2412,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// The route an unrouted swap of this size would take now, with the shortlist the search planned. complete is
   /// false when the query's budget stopped the search; a swap's own search has the larger update budget.
-  public query func bestRoute(tokenIn : Principal, amountIn : Nat, tokenOut : Principal) : async ?{
+  public shared query ({ caller }) func bestRoute(tokenIn : Principal, amountIn : Nat, tokenOut : Principal) : async ?{
+    route : [Nat];
+    out : Nat;
+    shortlist : [[Nat]];
+    complete : Bool;
+  } {
+    heavyRead(caller);
+    bestRouteRead(tokenIn, amountIn, tokenOut);
+  };
+  func bestRouteRead(tokenIn : Principal, amountIn : Nat, tokenOut : Principal) : ?{
     route : [Nat];
     out : Nat;
     shortlist : [[Nat]];
@@ -2009,7 +2439,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   public query func getRouteSettings() : async { routePlans : Nat; pending : ?Nat; budget : Nat64; queryBudget : Nat64 } {
     { routePlans; pending = pendingRoutePlans; budget = ROUTE_BUDGET; queryBudget = ROUTE_BUDGET_QUERY };
   };
-  public query func routeCandidates(tokenIn : Principal, tokenOut : Principal) : async [[Nat]] {
+  public shared query ({ caller }) func routeCandidates(tokenIn : Principal, tokenOut : Principal) : async [[Nat]] {
+    heavyRead(caller);
+    routeCandidatesRead(tokenIn, tokenOut);
+  };
+  func routeCandidatesRead(tokenIn : Principal, tokenOut : Principal) : [[Nat]] {
     candidates(tokenIn, tokenOut);
   };
 
@@ -2228,7 +2662,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         let floor = roundFloor(o.q, o.z, o.g - fl.refund : Nat);
         var fin = fl.out;
         var left : [(Principal, Nat)] = [];
-        var ok = fl.out >= floor;
+        // The order's own floor bounds the payout; the band floor (Round.solve) bounds the round's rate for this fill,
+        // whatever the order's floor: no fill clears at a rate below the band's edge.
+        var ok = fl.out >= floor and fl.atRate >= fl.bandFloor;
         // Design P: an order that gets nothing only because earlier orders took the band waits whole, in its place.
         let queued = fl.sideA and res.scaled and fl.used == 0;
         if (ok and not queued and o.q.route.size() > 1) {
@@ -2238,7 +2674,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
             case null ok := false;
           };
         };
-        if (not queued and (not ok or fin < Nat.max(minShare(o.q, o.g - fl.refund : Nat), 1))) List.add(failing, o.r.id);
+        if (not queued and (not ok or fin < Nat.max(minShare(o.q, o.g - fl.refund : Nat), 1) or fin <= ledgerFee(o.q.tokenOut))) List.add(failing, o.r.id);
         List.add(finals, (fin, left));
         k += 1;
       };
@@ -2808,7 +3244,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   func launchController() : Principal { switch (settings.launchController) {
     case (?p) p;
-    case null init.governance;
+    case null switch (snsRoot) {
+      case (?r) r;
+      case null init.governance;
+    };
   } };
 
   func onCurve(t : Principal) : Bool {
@@ -2871,6 +3310,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
     };
     if (building >= MAX_BUILDING) return #err("too many launches being built, try again");
+    // The cycles floor, before anything is pulled: nobody pays for a launch the exchange cannot build now.
+    if (cyclesShort()) return #err(LOW_CYCLES_MSG);
     switch (await* payable([(quote, { owner = caller; subaccount = a.fromSubaccount }, settings.launchFee)])) {
       case (?e) return #err(e);
       case null {};
@@ -2889,6 +3330,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
     };
     if (stillBuilding >= MAX_BUILDING) return #err("too many launches being built, try again");
+    if (cyclesShort()) return #err(LOW_CYCLES_MSG);
     let (q0, t0, s) = C.params(settings.graduationTarget, settings.launchSupply);
     let curve = C.new(q0, t0, s, settings.curveFeeBps);
     let x = (s * settings.openingMaxBps) / 10_000;
@@ -2923,7 +3365,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     Map.add(launchFeeFrom, Nat.compare, id, { owner = caller; subaccount = a.fromSubaccount });
     ignore newPull(r, quote, { owner = caller; subaccount = a.fromSubaccount }, settings.launchFee);
     await* advance(r);
-    await* buildLaunch(l);
+    // The ledger is built by the sweep's launch message (buildTask), never in this call: a build step cannot undo
+    // the fee this call has taken.
     #ok(launchView(l));
   };
 
@@ -2951,6 +3394,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// Gives a launch up: the held launch fee goes back to the creator. A ledger already created stays
   /// with the exchange as its only controller (recorded in the launch).
   func failLaunch(l : LaunchRec, why : Text) {
+    Map.remove(launchWaiting, Nat.compare, l.id);
     l.stage := #failed(why);
     subFrom(escrow, l.quote, l.feePaid);
     let r = newRow(l.creator, #exit({ position = 0; what = "launch fee refund" }));
@@ -2985,99 +3429,216 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// Moves a launch through its build stages as far as it can. Safe to call again at any time.
+  let LOW_CYCLES_MSG = "the exchange is low on cycles; try again after a top-up";
+  /// Under the floor: the balance cannot pay a ledger's cycles and keep the reserve.
+  func cyclesShort() : Bool { Cycles.balance() < settings.launchCycles + cyclesReserve };
+
+  /// The launch steps of one sweep, in a message of their own (started by the sweep and never awaited there).
+  func buildTask() : async () {
+    for (l in buildingLaunches().values()) await* buildLaunch(l);
+  };
+
   func buildLaunch(l : LaunchRec) : async* () {
+    // One build per launch at a time. The lease alone is not a guard: management calls have no timeout and can
+    // outlast it. The set is left in `finally`, which also runs when a continuation traps.
+    if (Set.contains(launchBuilding, Nat.compare, l.id)) return;
     if (l.busyUntil > now()) return;
     l.busyUntil := now() + 900_000_000_000;
+    Set.add(launchBuilding, Nat.compare, l.id);
     let mgmt : Mgmt = actor ("aaaaa-aa");
-    label steps loop {
-      switch (l.stage) {
-        case (#creating) {
-          let r = try {
-            #ok(await (with cycles = settings.launchCycles) mgmt.create_canister({ settings = ?{ controllers = ?[self_()] } }));
-          } catch (e) { #err(Error.message(e)) };
-          switch r {
-            case (#ok c) { l.ledger := ?c.canister_id; l.stage := #installing(c.canister_id) };
-            case (#err e) { retryOrFail(l, "ledger not created: " # e); break steps };
-          };
-        };
-        case (#installing c) {
-          let ?w = launchWasm else { failLaunch(l, "launch ledger not set"); break steps };
-          let r = try {
-            await mgmt.install_code({ mode = #install; canister_id = c; wasm_module = w; arg = meInitArg(l) });
-            #ok;
-          } catch (e) { #err(Error.message(e)) };
-          switch r {
-            case (#ok) l.stage := #verifying(c);
-            case (#err e) {
-              // Was it installed after all? canister_status decides before any second attempt.
-              let st = try { ?(await mgmt.canister_status({ canister_id = c })) } catch (_) { null };
-              switch st {
-                case (?s) {
-                  if (s.module_hash != null) l.stage := #verifying(c) else {
-                    retryOrFail(l, "install: " # e);
-                    break steps;
+    try {
+      label steps loop {
+        switch (l.stage) {
+          case (#creating) {
+            switch (Map.get(launchCreated, Nat.compare, l.id)) {
+              // a create already answered: its canister is the ledger, and no second create is sent
+              case (?c) { l.ledger := ?c; l.stage := #installing(c) };
+              case null {
+                // A call attaching more cycles than the exchange holds traps (it cannot be caught), so the balance is
+                // read first. Under the floor the launch waits here, its fee held, and the step is tried on the next pass.
+                if (cyclesShort()) { Map.add(launchWaiting, Nat.compare, l.id, "the exchange is low on cycles"); break steps };
+                Map.remove(launchWaiting, Nat.compare, l.id);
+                launchCountUp(launchCreatesSent, l.id); // committed with the call below
+                let r = try {
+                  #ok(await (with cycles = settings.launchCycles) mgmt.create_canister({ settings = ?{ controllers = ?[self_()] } }));
+                } catch (e) { #err(Error.message(e)) };
+                launchCountUp(launchCreatesAnswered, l.id);
+                switch r {
+                  case (#ok c) {
+                    Map.add(launchCreated, Nat.compare, l.id, c.canister_id);
+                    cyclesSpentByLaunches += settings.launchCycles;
+                    l.ledger := ?c.canister_id;
+                    l.stage := #installing(c.canister_id);
                   };
+                  case (#err e) { retryOrFail(l, "ledger not created: " # e); break steps };
                 };
-                case null { retryOrFail(l, "install: " # e); break steps };
+              };
+            };
+          };
+          case (#installing c) {
+            let ?w = launchWasm else { failLaunch(l, "launch ledger not set"); break steps };
+            let r = try {
+              await mgmt.install_code({ mode = #install; canister_id = c; wasm_module = w; arg = meInitArg(l) });
+              #ok;
+            } catch (e) { #err(Error.message(e)) };
+            switch r {
+              case (#ok) l.stage := #verifying(c);
+              case (#err e) {
+                // Was it installed after all? canister_status decides before any second attempt.
+                let st = try { ?(await mgmt.canister_status({ canister_id = c })) } catch (_) { null };
+                switch st {
+                  case (?s) {
+                    if (s.module_hash != null) l.stage := #verifying(c) else {
+                      retryOrFail(l, "install: " # e);
+                      break steps;
+                    };
+                  };
+                  case null { retryOrFail(l, "install: " # e); break steps };
+                };
+              };
+            };
+          };
+          case (#verifying c) {
+            let led : MeLedger = actor (Principal.toText(c));
+            let supply = C.supply(l.curve);
+            let r = try {
+              let s = await mgmt.canister_status({ canister_id = c });
+              let total = await led.icrc1_total_supply();
+              let bal = await led.icrc1_balance_of(main());
+              let fee = await led.icrc1_fee();
+              let dec = await led.icrc1_decimals();
+              let admin = await led.getAdmin();
+              let mint = await led.icrc1_minting_account();
+              #ok((s, total, bal, fee, dec, admin, mint));
+            } catch (e) { #err(Error.message(e)) };
+            switch r {
+              case (#err e) { retryOrFail(l, "verify: " # e); break steps };
+              case (#ok((s, total, bal, fee, dec, admin, mint))) {
+                if (s.module_hash == null) { l.stage := #installing(c) } else {
+                  var bad = "";
+                  if (s.module_hash != launchWasmHash) bad #= " module hash;";
+                  if (s.settings.controllers != [self_()]) bad #= " controllers;";
+                  if (total != supply or bal != supply) bad #= " supply;";
+                  if (fee != l.tokenFee or dec != 8) bad #= " fee or decimals;";
+                  if (admin != self_()) bad #= " admin;";
+                  switch mint {
+                    case (?m) { if (not L.sameAccount(m, minter())) bad #= " minter;" };
+                    case null bad #= " minter;";
+                  };
+                  if (bad != "") { failLaunch(l, "ledger check failed:" # bad); break steps };
+                  switch (s.module_hash) {
+                    case (?h) Map.add(launchModules, Nat.compare, l.id, h);
+                    case null {}
+                  };
+                  l.stage := #handing(c);
+                };
+              };
+            };
+          };
+          case (#handing c) {
+            let led : MeLedger = actor (Principal.toText(c));
+            let to = launchController();
+            let r = try {
+              let admin = await led.getAdmin();
+              if (admin == self_()) await led.transferAdmin(to) else if (admin != to) throw Error.reject("admin is someone else");
+              await mgmt.update_settings({ canister_id = c; settings = { controllers = ?[to] } });
+              #ok;
+            } catch (e) { #err(Error.message(e)) };
+            switch r {
+              case (#err e) { retryOrFail(l, "hand over: " # e); break steps };
+              case (#ok) { Map.add(launchHanded, Nat.compare, l.id, (to, snsRoot == ?to)); openLaunch(l, c); break steps };
+            };
+          };
+          case _ break steps;
+        };
+      };
+      l.busyUntil := 0;
+    } finally { Set.remove(launchBuilding, Nat.compare, l.id) };
+  };
+
+  /// The part of SNS root's interface the exchange reads (root.did, get_sns_canisters_summary); Candid ignores the
+  /// fields left out.
+  type SnsRootRead = actor {
+    get_sns_canisters_summary : shared ({ update_canister_list : ?Bool }) -> async {
+      dapps : [{ canister_id : ?Principal; status : ?{ cycles : Nat } }];
+    };
+  };
+  func rootReadDue() : Bool {
+    if (now() < rootReadNext) return false;
+    for ((_, (_, viaRoot)) in Map.entries(launchHanded)) { if (viaRoot) return true };
+    false;
+  };
+  /// Reads, from each SNS root a ledger was handed to, whether the ledger is one of its registered dapps and the
+  /// ledger's cycles. Its own message, which the sweep starts and never awaits. A root that does
+  /// not answer leaves the last read, with its time.
+  func rootReadTask() : async () {
+    let roots = Map.empty<Principal, ()>();
+    for ((_, (to, viaRoot)) in Map.entries(launchHanded)) { if (viaRoot) Map.add(roots, Principal.compare, to, ()) };
+    for (r in Map.keys(roots)) {
+      let root : SnsRootRead = actor (Principal.toText(r));
+      let got = try {
+        ?(await (with timeout = timeoutSec()) root.get_sns_canisters_summary({ update_canister_list = null }));
+      } catch (_) { null };
+      switch got {
+        case (?sum) {
+          let at = now();
+          for ((id, (to, viaRoot)) in Map.entries(launchHanded)) {
+            if (viaRoot and to == r) {
+              let led = switch (Map.get(launches, Nat.compare, id)) {
+                case (?l) l.ledger;
+                case null null;
+              };
+              switch led {
+                case (?c) {
+                  var registered = false;
+                  var cycles : ?Nat = null;
+                  for (d in sum.dapps.values()) {
+                    if (d.canister_id == ?c) {
+                      registered := true;
+                      cycles := switch (d.status) { case (?st) ?st.cycles; case null null };
+                    };
+                  };
+                  Map.add(launchRootRead, Nat.compare, id, { registered; cycles; at });
+                };
+                case null {};
               };
             };
           };
         };
-        case (#verifying c) {
-          let led : MeLedger = actor (Principal.toText(c));
-          let supply = C.supply(l.curve);
-          let r = try {
-            let s = await mgmt.canister_status({ canister_id = c });
-            let total = await led.icrc1_total_supply();
-            let bal = await led.icrc1_balance_of(main());
-            let fee = await led.icrc1_fee();
-            let dec = await led.icrc1_decimals();
-            let admin = await led.getAdmin();
-            let mint = await led.icrc1_minting_account();
-            #ok((s, total, bal, fee, dec, admin, mint));
-          } catch (e) { #err(Error.message(e)) };
-          switch r {
-            case (#err e) { retryOrFail(l, "verify: " # e); break steps };
-            case (#ok((s, total, bal, fee, dec, admin, mint))) {
-              if (s.module_hash == null) { l.stage := #installing(c) } else {
-                var bad = "";
-                if (s.module_hash != launchWasmHash) bad #= " module hash;";
-                if (s.settings.controllers != [self_()]) bad #= " controllers;";
-                if (total != supply or bal != supply) bad #= " supply;";
-                if (fee != l.tokenFee or dec != 8) bad #= " fee or decimals;";
-                if (admin != self_()) bad #= " admin;";
-                switch mint {
-                  case (?m) { if (not L.sameAccount(m, minter())) bad #= " minter;" };
-                  case null bad #= " minter;";
-                };
-                if (bad != "") { failLaunch(l, "ledger check failed:" # bad); break steps };
-                switch (s.module_hash) {
-                  case (?h) Map.add(launchModules, Nat.compare, l.id, h);
-                  case null {}
-                };
-                l.stage := #handing(c);
-              };
-            };
-          };
-        };
-        case (#handing c) {
-          let led : MeLedger = actor (Principal.toText(c));
-          let to = launchController();
-          let r = try {
-            let admin = await led.getAdmin();
-            if (admin == self_()) await led.transferAdmin(to) else if (admin != to) throw Error.reject("admin is someone else");
-            await mgmt.update_settings({ canister_id = c; settings = { controllers = ?[to] } });
-            #ok;
-          } catch (e) { #err(Error.message(e)) };
-          switch r {
-            case (#err e) { retryOrFail(l, "hand over: " # e); break steps };
-            case (#ok) { openLaunch(l, c); break steps };
-          };
-        };
-        case _ break steps;
+        case null {};
       };
     };
-    l.busyUntil := 0;
+  };
+  /// Who can upgrade launch l's ledger now, in words.
+  func launchRegistration(l : LaunchRec) : Text {
+    switch (Map.get(launchHanded, Nat.compare, l.id)) {
+      case (?(to, true)) {
+        switch (Map.get(launchRootRead, Nat.compare, l.id)) {
+          case (?r) { if (r.registered) return "registered with SNS root " # Principal.toText(to) # ": the ledger is upgraded only by an adopted SNS proposal" };
+          case null {};
+        };
+        "handed to SNS root " # Principal.toText(to) # ", not registered with it yet: until the SNS proposal that registers it (RegisterDappCanisters) passes, no one can upgrade this ledger";
+      };
+      case (?(to, false)) "controlled by " # Principal.toText(to) # ": that principal alone can upgrade this ledger, to any code";
+      case null {
+        switch (l.stage) {
+          case (#paying or #creating or #installing _ or #verifying _ or #handing _) "being built: the exchange controls the ledger until the hand-over";
+          case (#failed _) "not handed over: the launch failed, and the exchange controls its ledger if one was created";
+          case _ "handed over before the exchange recorded to whom";
+        };
+      };
+    };
+  };
+
+  /// Who launch ledgers are handed to: the principal in force, the setting, snsRoot and its
+  /// pending value.
+  public query func getLaunchControl() : async {
+    launchController : Principal;
+    launchControllerSetting : ?Principal;
+    snsRoot : ?Principal;
+    pendingSnsRoot : ??Principal;
+  } {
+    { launchController = launchController(); launchControllerSetting = settings.launchController; snsRoot; pendingSnsRoot };
   };
 
   /// The ledger is handed over: list the token, give the held fee to the DAO, open the opening round.
@@ -3168,6 +3729,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         let b = C.planBuy(l.curve, gross);
         if (b.out == 0) return ?"nothing to fill";
         if (b.out < minOut) return ?("output below your minimum (quote " # Nat.toText(b.out) # ")");
+        switch (l.ledger) {
+          case (?x) { if (b.out <= ledgerFee(x)) return ?BELOW_OUT_MSG };
+          case null {};
+        };
         null;
       };
       case (#graduated) ?"graduated: it trades in its pool";
@@ -3184,6 +3749,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (paused) return #err("trading paused");
     if (a.amountIn == 0) return #err("amount is zero");
     let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
+    if (a.amountIn <= ledgerFee(l.quote)) return #err(BELOW_IN_MSG);
     switch (tokenOpen(l.quote)) {
       case (?e) return #err(e);
       case null {}
@@ -3223,11 +3789,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (a.amount == 0) return #err("amount is zero");
     let ?l = Map.get(launches, Nat.compare, a.launch) else return #err("no launch");
     let ?led = l.ledger else return #err("launch not open");
+    if (a.amount <= ledgerFee(led)) return #err(BELOW_IN_MSG);
     switch (l.stage) {
       case (#live) {
         let ?s = C.planSell(l.curve, a.amount) else return #err("more than the curve has sold");
         if (s.out == 0) return #err("nothing to fill");
         if (s.out < a.minOut) return #err("output below your minimum (quote " # Nat.toText(s.out) # ")");
+        if (s.out <= ledgerFee(l.quote)) return #err(BELOW_OUT_MSG);
       };
       case (#opening) { if (now() < l.openingEnds) return #err("the opening round has not cleared") };
       case (#graduated) return #err("graduated: it trades in its pool");
@@ -3285,6 +3853,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         let b = C.planBuy(l.curve, q.amountIn);
         if (b.out == 0) return refundAll("nothing to fill");
         if (b.out < q.minOut) return refundAll("output below your minimum");
+        if (b.out <= ledgerFee(led)) return refundAll(BELOW_OUT_MSG);
         // a buy that sells the last of S graduates the launch in this same step; build that first.
         let grad = if (b.graduates) {
           switch (planGraduation(l, led, C.realQuote(l.curve) + b.used - b.fee)) {
@@ -3322,6 +3891,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?s = C.planSell(l.curve, q.amount) else return refundAll("more than the curve has sold");
     if (s.out == 0) return refundAll("nothing to fill");
     if (s.out < q.minOut) return refundAll("output below your minimum");
+    if (s.out <= ledgerFee(l.quote)) return refundAll(BELOW_OUT_MSG);
     subFrom(escrow, led, q.amount);
     C.applySell(l.curve, q.amount, s);
     addTo(daoBook, l.quote, s.fee);
@@ -3352,10 +3922,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     var orders = List.toArray(live);
     var plan = C.planOpening(l.curve, Array.map<(Row, LaunchBuyReq), (Nat, Nat)>(orders, func((r, q)) { (r.id, q.amountIn) }));
+    let tokenFee = switch (l.ledger) {
+      case (?x) ledgerFee(x);
+      case null 0;
+    };
     label fix loop {
       var failing : ?Nat = null;
       var k = 0;
-      for ((_, got, _) in plan.fills.values()) { if (got == 0 or got < orders[k].1.minOut) failing := ?k; k += 1 };
+      for ((_, got, _) in plan.fills.values()) { if (got == 0 or got < orders[k].1.minOut or got <= tokenFee) failing := ?k; k += 1 };
       switch failing {
         case null break fix;
         case (?j) {
@@ -3601,12 +4175,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     openingCapNet : Nat;
     creatorNet : Nat;
     creatorCapNet : Nat;
+    // Always true: the creator's cap and "buys only in the opening round" bind the creator's principal, not the
+    // person, who can buy through other principals. openingCapNet binds every buyer.
+    creatorLimitsPerPrincipal : Bool;
     openingOrders : [Nat];
     pool : ?Nat;
     position : ?Nat;
     attempts : Nat;
     pricedOut : Nat;
     sidePosition : ?Nat;
+    waiting : ?Text; // why a launch being built waits at its step (the cycles floor)
+    createsSent : Nat; // create_canister calls sent for this launch
+    createsLost : Nat; // of those, the ones whose answer was never seen: each may have left an unused canister
+    controller : ?Principal; // whom the ledger was handed to (null before the hand-over, or if not recorded)
+    registration : Text; // who can upgrade the ledger now
+    ledgerCycles : ?Nat; // the ledger's cycles as its SNS root last reported them
+    rootReadAt : ?Nat64; // when that root was last read for this ledger
   };
 
   func launchStage(s : LaunchStage) : Text {
@@ -3648,12 +4232,29 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       openingCapNet = l.openingCapNet;
       creatorNet = l.creatorNet;
       creatorCapNet = l.creatorCapNet;
+      creatorLimitsPerPrincipal = true;
       openingOrders = List.toArray(l.opening);
       pool = l.pool;
       position = l.position;
       attempts = l.attempts;
       pricedOut = pricedOut(l);
       sidePosition = Map.get(sidePositions, Nat.compare, l.id);
+      waiting = Map.get(launchWaiting, Nat.compare, l.id);
+      createsSent = launchCount(launchCreatesSent, l.id);
+      createsLost = launchCreatesLost(l);
+      controller = switch (Map.get(launchHanded, Nat.compare, l.id)) {
+        case (?(p, _)) ?p;
+        case null null;
+      };
+      registration = launchRegistration(l);
+      ledgerCycles = switch (Map.get(launchRootRead, Nat.compare, l.id)) {
+        case (?r) r.cycles;
+        case null null;
+      };
+      rootReadAt = switch (Map.get(launchRootRead, Nat.compare, l.id)) {
+        case (?r) ?r.at;
+        case null null;
+      };
     };
   };
 
@@ -3664,10 +4265,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null null;
     };
   };
-  public query func listLaunches() : async [LaunchView] {
+  public shared query ({ caller }) func listLaunches() : async [LaunchView] {
+    unpagedRead(caller);
     Iter.toArray(Iter.map<LaunchRec, LaunchView>(Map.values(launches), launchView));
   };
-  public query func launchQuoteBuy(id : Nat, gross : Nat) : async ?C.Buy {
+  public shared query ({ caller }) func launchQuoteBuy(id : Nat, gross : Nat) : async ?C.Buy {
+    heavyRead(caller);
+    launchQuoteBuyRead(id, gross);
+  };
+  func launchQuoteBuyRead(id : Nat, gross : Nat) : ?C.Buy {
     if (not B.id(id) or not B.amount(gross)) return null;
     switch (Map.get(launches, Nat.compare, id)) {
       case (?l) ?C.planBuy(l.curve, gross);
@@ -3712,6 +4318,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?e) return ?e;
       case null {}
     };
+    if (s.launchController == ?self_()) return ?"launchController may not be the exchange itself";
     if (s.launchQuote != settings.launchQuote) {
       // a new launch quote token must be listed (launch() also refuses while it is not listed and open).
       switch (Map.get(tokens, Principal.compare, s.launchQuote)) {
@@ -3759,6 +4366,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     switch (c.routePlans) {
       case (?v) { switch (S.routePlansCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
+    switch (c.cyclesReserve) {
+      case (?v) { switch (S.cyclesReserveCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
+    switch (c.standingCheckBudget) {
+      case (?v) { switch (S.standingCheckBudgetCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
+    switch (c.snsRoot) {
+      case (?v) { switch (S.snsRootCheck(v)) {
         case (?e) return #err(e);
         case null {}
       } };
@@ -3822,7 +4450,41 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?_) " (applied over the settings already waiting; their delay starts again)";
       case null "";
     };
-    #ok((s, ret, std, mods, d2 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
+    let d3 = switch (c.cyclesReserve) {
+      case (?v) {
+        let was = switch (pendingCyclesReserve) {
+          case (?p) p;
+          case null cyclesReserve;
+        };
+        let t = "cyclesReserve " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d2 == "") t else d2 # "; " # t;
+      };
+      case null d2;
+    };
+    let d4 = switch (c.standingCheckBudget) {
+      case (?v) {
+        let was = switch (pendingStandingCheckBudget) {
+          case (?p) p;
+          case null standingCheckBudget;
+        };
+        let t = "standingCheckBudget " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d3 == "") t else d3 # "; " # t;
+      };
+      case null d3;
+    };
+    let d5 = switch (c.snsRoot) {
+      case (?v) {
+        let was = switch (pendingSnsRoot) {
+          case (?p) p;
+          case null snsRoot;
+        };
+        func show(x : ?Principal) : Text { switch x { case (?p) Principal.toText(p); case null "none" } };
+        let t = "snsRoot " # show(was) # " -> " # show(v);
+        if (d4 == "") t else d4 # "; " # t;
+      };
+      case null d4;
+    };
+    #ok((s, ret, std, mods, d5 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
@@ -3848,6 +4510,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingRoutePlans := (switch (c.routePlans) {
           case (?v) ?v;
           case null pendingRoutePlans;
+        });
+        pendingCyclesReserve := (switch (c.cyclesReserve) {
+          case (?v) ?v;
+          case null pendingCyclesReserve;
+        });
+        pendingStandingCheckBudget := (switch (c.standingCheckBudget) {
+          case (?v) ?v;
+          case null pendingStandingCheckBudget;
+        });
+        pendingSnsRoot := (switch (c.snsRoot) {
+          case (?v) ?v;
+          case null pendingSnsRoot;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -3878,6 +4552,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingRoutePlans := (switch (c.routePlans) {
           case (?v) ?v;
           case null pendingRoutePlans;
+        });
+        pendingCyclesReserve := (switch (c.cyclesReserve) {
+          case (?v) ?v;
+          case null pendingCyclesReserve;
+        });
+        pendingStandingCheckBudget := (switch (c.standingCheckBudget) {
+          case (?v) ?v;
+          case null pendingStandingCheckBudget;
+        });
+        pendingSnsRoot := (switch (c.snsRoot) {
+          case (?v) ?v;
+          case null pendingSnsRoot;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -4027,6 +4713,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     t.breakerReason := if (a.on) a.reason else "";
     // Clearing the breaker lets repeats after doubt go to this ledger again; each one reads its module first.
     if (not a.on) Map.remove(noRepeat, Principal.compare, a.ledger);
+    // Clearing it also lets payouts stopped by the ledger audit go out again; the next audit of the token checks again.
+    if (not a.on) Map.remove(auditStop, Principal.compare, a.ledger);
   };
 
   // The launch ledger module: the DAO approves its hash, its size and the hash of each piece; anyone uploads the
@@ -4050,6 +4738,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       case null null;
     };
+  };
+
+  /// inspect's rule for an upload of n bytes (Candid included): a module is approved, its upload is not complete, and
+  /// n is at most the largest piece still missing plus UPLOAD_HEADER. A refused message is never inducted, so the
+  /// exchange does not pay for it. The method keeps its own checks: calls from canisters do not pass through inspect.
+  let UPLOAD_HEADER = 256;
+  func uploadAdmits(n : Nat) : Bool {
+    let ?a = approvedNow() else return false;
+    if (wasmReady != null) return false;
+    var largest = 0;
+    var i = 0;
+    for (_ in a.pieces.values()) {
+      let held = switch (List.get(wasmPieces, i)) { case (?b) b.size() > 0; case null false };
+      if (not held) {
+        // the module is cut every PIECE_MAX bytes: piece i is PIECE_MAX bytes, except the last
+        let size = Nat.min(PIECE_MAX, a.size - i * PIECE_MAX : Nat);
+        if (size > largest) largest := size;
+      };
+      i += 1;
+    };
+    largest > 0 and n <= largest + UPLOAD_HEADER;
   };
 
   func wasmPlain(a : WasmArg) : { #ok : Text; #err : Text } {
@@ -4378,12 +5087,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     g.state := #returned;
   };
 
-  public query func daoFees() : async {
+  public shared query ({ caller }) func daoFees() : async {
     book : [(Principal, Nat)];
     inPools : [(Principal, Nat)];
     lastForward : Nat64;
     note : Text;
   } {
+    unpagedRead(caller);
     let inPools = List.empty<(Principal, Nat)>();
     for (tk in Map.keys(tokens)) { let n = poolDao(tk); if (n > 0) List.add(inPools, (tk, n)) };
     { book = Iter.toArray(Map.entries(daoBook)); inPools = List.toArray(inPools); lastForward; note = forwardNote };
@@ -4400,7 +5110,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     delisted : Bool;
   };
   /// Every token the exchange knows, listed or delisted, with its smallest position and breaker.
-  public query func listTokens() : async [TokenView] {
+  public shared query ({ caller }) func listTokens() : async [TokenView] {
+    unpagedRead(caller);
     Iter.toArray(Iter.map<TokenInfo, TokenView>(Map.values(tokens), func(t) { { ledger = t.ledger; symbol = t.symbol; fee = t.fee; decimals = t.decimals; minPosition = t.minPosition; breaker = t.breaker; reason = t.breakerReason; delisted = t.delisted } }));
   };
 
@@ -4512,7 +5223,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (g.owner != caller) return #err("not your claim");
     switch (g.state) {
       case (#claim why) {
-        if (why == "below the ledger fee") return #err("below the ledger fee; merge your claims in this token first");
+        if (why == BELOW_FEE) return #err("below the ledger fee; it is paid with your next payout in this token to the same account, or merge your claims in this token");
         switch to {
           case (?x) g.to := x;
           case null {}
@@ -4555,10 +5266,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let r = newRow(caller, #exit({ position = 0; what = "merge claims" }));
     r.stage := #committed;
     for (g in List.values(merged)) { Map.remove(openLegs, Nat.compare, g.id); subFrom(owed, g.token, g.amount) };
-    addLeg(r, token, caller, switch to {
+    writeLeg(r, token, caller, switch to {
       case (?x) x;
       case null { { owner = caller; subaccount = null } }
-    }, total, "merged claims");
+    }, total, "merged claims", false, true);
     for (g in List.values(merged)) { g.state := #merged(r.legs[0]) };
     await* advance(r);
     let ?g = Map.get(legs, Nat.compare, r.legs[0]) else return #err("leg");
@@ -4578,11 +5289,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     ignore activateDue();
     ignore switchWasm();
     pruneSearches();
+    // the cycles meter: lowSince marks when the balance first fell under twice the reserve
+    if (Cycles.balance() < 2 * cyclesReserve) {
+      if (cyclesLowSince == null) cyclesLowSince := ?now();
+    } else cyclesLowSince := null;
     // DAO fees go out in their own message, which the sweep starts and never awaits: a fault in
     // forwarding cannot stop the payouts below.
     if (forwardDue()) ignore forwardTask();
+    // the SNS root read (launch ledgers' registration and cycles), also in its own message
+    if (rootReadDue()) {
+      rootReadNext := now() + ROOT_READ_NS;
+      ignore rootReadTask();
+    };
     try {
-      for (l in buildingLaunches().values()) await* buildLaunch(l);
+      // Launch steps run in their own message, started here and never awaited, as fee forwarding is: a step that traps
+      // or waits cannot stop the payouts below.
+      if (buildingLaunches().size() > 0) ignore buildTask();
       // Started attempts run as parallel self-calls; the sweep awaits them all before it ends.
       let tasks = List.empty<async ()>();
       let startedFor = Map.empty<Principal, Nat>();
@@ -4647,13 +5369,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case (?g) {
             switch (g.state) {
               case (#queued or #unknown) {
-                if (slot(g.token)) { use(g.token); List.add(tasks, legTask(g.id)); started += 1 };
+                if (slot(g.token) and not Map.containsKey(auditStop, Principal.compare, g.token)) { use(g.token); List.add(tasks, legTask(g.id)); started += 1 };
               };
               case (#claim why) {
                 if (g.why == FORWARD_WHY and (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries)) {
                   returnForward(g);
                   settle(g.row);
-                } else if (why != "below the ledger fee" and g.attempts < settings.claimAutoRetries and slot(g.token)) {
+                } else if (why != "below the ledger fee" and g.attempts < settings.claimAutoRetries and slot(g.token) and not Map.containsKey(auditStop, Principal.compare, g.token)) {
                   g.created := now();
                   g.definitive := null;
                   g.state := #queued;
@@ -4670,6 +5392,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       legCursor := if (started < SWEEP_LEGS) legNext else cursor;
       if (Map.size(watches) > 0) List.add(tasks, watchTask());
+      List.add(tasks, auditTask());
       for (f in List.values(tasks)) { try { await f } catch (_) {} };
     } catch (_) {};
     compactSweep();
@@ -5050,7 +5773,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
-  public query func myClaims(owner : Principal) : async [LegView] {
+  public shared query ({ caller }) func myClaims(owner : Principal) : async [LegView] {
+    unpagedRead(caller);
     let ?ids = Map.get(legsByOwner, Principal.compare, owner) else return [];
     let out = List.empty<LegView>();
     for (id in List.values(ids)) {
@@ -5109,7 +5833,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null null;
     };
   };
-  public query func listPools() : async [PoolView] {
+  public shared query ({ caller }) func listPools() : async [PoolView] {
+    unpagedRead(caller);
     Iter.toArray(Iter.map<PoolRec, PoolView>(Map.values(pools), poolView));
   };
 
@@ -5170,7 +5895,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     natBytes(v.id) + prinBytes(v.creator) + textBytes(v.name) + textBytes(v.symbol) + (switch (v.ledger) {
       case (?p) 1 + prinBytes(p);
       case null 1;
-    }) + prinBytes(v.quote) + textBytes(v.stage) + natsBytes([v.q0, v.t0, v.s, v.supply, v.poolTokens, v.q, v.t, v.sold, v.realQuote, v.feeBps]) + 8 + natsBytes([v.openingNet, v.openingCapNet, v.creatorNet, v.creatorCapNet]) + natsBytes(v.openingOrders) + optNatBytes(v.pool) + optNatBytes(v.position) + natBytes(v.attempts) + natBytes(v.pricedOut) + optNatBytes(v.sidePosition);
+    }) + prinBytes(v.quote) + textBytes(v.stage) + natsBytes([v.q0, v.t0, v.s, v.supply, v.poolTokens, v.q, v.t, v.sold, v.realQuote, v.feeBps]) + 8 + natsBytes([v.openingNet, v.openingCapNet, v.creatorNet, v.creatorCapNet]) + 1 + natsBytes(v.openingOrders) + optNatBytes(v.pool) + optNatBytes(v.position) + natBytes(v.attempts) + natBytes(v.pricedOut) + optNatBytes(v.sidePosition) + (switch (v.waiting) {
+      case (?t) 1 + textBytes(t);
+      case null 1;
+    }) + natsBytes([v.createsSent, v.createsLost]) + (switch (v.controller) {
+      case (?p) 1 + prinBytes(p);
+      case null 1;
+    }) + textBytes(v.registration) + optNatBytes(v.ledgerCycles) + 9;
   };
   func tokenViewBytes(v : TokenView) : Nat {
     prinBytes(v.ledger) + textBytes(v.symbol) + natBytes(v.fee) + 1 + natBytes(v.minPosition) + 1 + textBytes(v.reason) + 1;
@@ -5184,7 +5915,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   func tickBytes((t, n) : (Int, Int)) : Nat { intBytes(t) + intBytes(n) };
 
   /// listPools, a page at a time.
-  public query func listPoolsPage(start : Nat, limit : Nat) : async Page<PoolView> {
+  public shared query ({ caller }) func listPoolsPage(start : Nat, limit : Nat) : async Page<PoolView> {
+    heavyRead(caller);
+    listPoolsPageRead(start, limit);
+  };
+  func listPoolsPageRead(start : Nat, limit : Nat) : Page<PoolView> {
     page<PoolRec, PoolView>(Map.values(pools), Map.size(pools), start, limit, func(x) { ?poolView(x) }, poolViewBytes);
   };
 
@@ -5218,7 +5953,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// myClaims, a page at a time. Positions run over all of the owner's payouts; paid and merged ones are left out
   /// of the items, as in myClaims.
-  public query func myClaimsPage(owner : Principal, start : Nat, limit : Nat) : async Page<LegView> {
+  public shared query ({ caller }) func myClaimsPage(owner : Principal, start : Nat, limit : Nat) : async Page<LegView> {
+    heavyRead(caller);
+    myClaimsPageRead(owner, start, limit);
+  };
+  func myClaimsPageRead(owner : Principal, start : Nat, limit : Nat) : Page<LegView> {
     let ?ids = Map.get(legsByOwner, Principal.compare, owner) else return { items = []; next = null; total = 0 };
     page<Nat, LegView>(
       List.values(ids),
@@ -5239,7 +5978,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// books, a page at a time (one book per listed token, in the order of books).
-  public query func booksPage(start : Nat, limit : Nat) : async Page<Book> {
+  public shared query ({ caller }) func booksPage(start : Nat, limit : Nat) : async Page<Book> {
+    heavyRead(caller);
+    booksPageRead(start, limit);
+  };
+  func booksPageRead(start : Nat, limit : Nat) : Page<Book> {
     page<(Principal, TokenInfo), Book>(
       Map.entries(tokens),
       Map.size(tokens),
@@ -5262,7 +6005,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// poolTicks, a page at a time.
-  public query func poolTicksPage(pid : Nat, start : Nat, limit : Nat) : async Page<(Int, Int)> {
+  public shared query ({ caller }) func poolTicksPage(pid : Nat, start : Nat, limit : Nat) : async Page<(Int, Int)> {
+    heavyRead(caller);
+    poolTicksPageRead(pid, start, limit);
+  };
+  func poolTicksPageRead(pid : Nat, start : Nat, limit : Nat) : Page<(Int, Int)> {
     if (not B.id(pid)) return { items = []; next = null; total = 0 };
     let ?x = Map.get(pools, Nat.compare, pid) else return { items = []; next = null; total = 0 };
     page<(Int, P.TickInfo), (Int, Int)>(Map.entries(x.pool.ticks), Map.size(x.pool.ticks), start, limit, func((t, i)) { ?(t, i.net) }, tickBytes);
@@ -5326,7 +6073,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     positionView(id);
   };
   /// An owner's positions in id order, starting after `after`, at most `take` of them and never more than 100.
-  public query func myPositions(owner : Principal, after : ?Nat, take : Nat) : async [PositionView] {
+  public shared query ({ caller }) func myPositions(owner : Principal, after : ?Nat, take : Nat) : async [PositionView] {
+    heavyRead(caller);
+    myPositionsRead(owner, after, take);
+  };
+  func myPositionsRead(owner : Principal, after : ?Nat, take : Nat) : [PositionView] {
     if (not B.optId(after) or not B.amount(take)) return [];
     let ?s = Map.get(ownerPositions, Principal.compare, owner) else return [];
     let n = Nat.min(take, MY_POSITIONS_PAGE);
@@ -5378,7 +6129,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     hops : [{ pool : Nat; amountIn : Nat; amountOut : Nat; sqrtPriceAfter : Nat; ticksCrossed : Nat; capped : Bool }];
     unfilled : [(Principal, Nat)];
   };
-  public query func quote(tokenIn : Principal, amountIn : Nat, route : [Nat], sqrtPriceLimitX96 : ?Nat) : async {
+  public shared query ({ caller }) func quote(tokenIn : Principal, amountIn : Nat, route : [Nat], sqrtPriceLimitX96 : ?Nat) : async {
+    #ok : Quote;
+    #err : Text;
+  } {
+    heavyRead(caller);
+    quoteRead(tokenIn, amountIn, route, sqrtPriceLimitX96);
+  };
+  func quoteRead(tokenIn : Principal, amountIn : Nat, route : [Nat], sqrtPriceLimitX96 : ?Nat) : {
     #ok : Quote;
     #err : Text;
   } {
@@ -5400,7 +6158,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// The exchange's books per token: pool reserves, escrow, owed. Their sum must equal the ledger balance.
   public type Book = { token : Principal; reserves : Nat; escrow : Nat; owed : Nat; total : Nat; inFlight : Nat };
-  public query func books() : async [Book] {
+  public shared query ({ caller }) func books() : async [Book] {
+    unpagedRead(caller);
     let out = List.empty<Book>();
     for ((tk, t) in Map.entries(tokens)) {
       var res = 0;
@@ -5418,7 +6177,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// Pool audits: positions at the current price + fees owed + DAO fees fit in reserves; fees credited <= fees paid.
-  public query func audits() : async [(Nat, Bool)] {
+  public shared query ({ caller }) func audits() : async [(Nat, Bool)] {
+    unpagedRead(caller);
     Iter.toArray(Iter.map<PoolRec, (Nat, Bool)>(Map.values(pools), func(x) { (x.pool.id, P.audit(x.pool).ok) }));
   };
 
@@ -5433,7 +6193,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// `after` is the number of items of the section already read (null = 0); `take` is read as 1..500. `next` is the
   /// `after` of the following page, or null at the section's end. Sections 0 to 5 read in order, every page until
   /// `next` is null, give one canonical text. Pages read between two state changes are not one snapshot.
-  public query func stateTextPage(section : Nat, after : ?Nat, take : Nat) : async { text : Text; next : ?Nat } {
+  public shared query ({ caller }) func stateTextPage(section : Nat, after : ?Nat, take : Nat) : async { text : Text; next : ?Nat } {
+    heavyRead(caller);
+    stateTextPageRead(section, after, take);
+  };
+  func stateTextPageRead(section : Nat, after : ?Nat, take : Nat) : { text : Text; next : ?Nat } {
     let skip = switch after {
       case (?a) a;
       case null 0;
@@ -5531,6 +6295,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     clears : Nat;
     clearSkips : Nat;
     passesMax : Nat;
+    cycles : { balance : Nat; reserve : Nat; spentByLaunches : Nat; lowSince : ?Nat64 };
   } {
     {
       entry = meterEntry;
@@ -5543,11 +6308,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       clears = meterClears;
       clearSkips = meterClearSkips;
       passesMax = meterPassesMax;
+      cycles = { balance = Cycles.balance(); reserve = cyclesReserve; spentByLaunches = cyclesSpentByLaunches; lowSince = cyclesLowSince };
     };
   };
 
   /// Initialized ticks of a pool with their net liquidity (the second implementations replay swaps from these).
-  public query func poolTicks(pid : Nat) : async [(Int, Int)] {
+  public shared query ({ caller }) func poolTicks(pid : Nat) : async [(Int, Int)] {
+    unpagedRead(caller);
     if (not B.id(pid)) return [];
     let ?x = Map.get(pools, Nat.compare, pid) else return [];
     Iter.toArray(Iter.map<(Int, P.TickInfo), (Int, Int)>(Map.entries(x.pool.ticks), func((t, i)) { (t, i.net) }));
@@ -5725,6 +6492,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let FIRES_KEPT = 64;
   let FIRE_LOG = 100_000;
   let RUN_LOG = 100_000;
+  let BACKLOG_COUNT = 100_000;
   let POOL_CHECK_LOG = 200_000;
   /// A placement is journaled as a row of kind #exit with this `what` and the order id as `position`, as the exchange's
   /// other bookkeeping rows are (the persistent Row type keeps its kinds); a return of what is left, with the other.
@@ -6161,6 +6929,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?rec = Map.get(pools, Nat.compare, a.pool) else return #err("no pool");
     let z = if (a.tokenIn == rec.token0) true else if (a.tokenIn == rec.token1) false else return #err("tokenIn is not in this pool");
     let tokenOut = if (z) rec.token1 else rec.token0;
+    // One execution's input (a DCA order's first slice), and its output at the current price, above the ledger fees.
+    let per = switch (a.kind) {
+      case (#dca d) { if (d.slices <= 1) a.amount else a.amount / d.slices };
+      case _ a.amount;
+    };
+    if (per <= ledgerFee(a.tokenIn)) return #err(BELOW_IN_MSG);
+    let perFee = if (standingSet.standingFeeBps == 0) 0 else (per * standingSet.standingFeeBps + 9_999) / 10_000;
+    // The reserve can take a whole execution of 1 unit: nothing is left to swap, so nothing could be paid.
+    if (per <= perFee) return #err(BELOW_OUT_MSG);
+    switch (planRoute(a.tokenIn, per - perFee : Nat, [a.pool], null)) {
+      case (#ok((_, out, _))) { if (out <= ledgerFee(tokenOut)) return #err(BELOW_OUT_MSG) };
+      case (#err _) {};
+    };
     let life = switch (a.lifeSec) {
       case (?s) s;
       case null standingSet.standingMaxLifeSec;
@@ -6354,16 +7135,29 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     (k, m, upMoved + downMoved);
   };
 
-  /// The check, in one message: expiries (an exit, so also while paused), then, unless paused, every pool with open
-  /// orders whose price moved or whose last check is a round old, then the due DCA and scheduled orders.
+  /// The check, in one message: expiries (an exit, so also while paused), then, unless paused, the pools with open
+  /// orders whose price moved or whose last check is a round old, from the pool after the last one it checked, then
+  /// the due DCA and scheduled orders. It starts no new unit of work (an expiry, a pool check, a timed fire) once
+  /// the message has used standingCheckBudget instructions: what is left stays at the front of its index, or after
+  /// the pool cursor, for the next check. So one check never passes the budget by more than
+  /// its last unit, whatever the state holds.
   func standingCheckNow() {
+    let budget = Nat64.fromNat(standingCheckBudget);
+    func over() : Bool { Prim.performanceCounter(0) >= budget };
+    func unit(start : Nat64) {
+      let u = Prim.performanceCounter(0) - start;
+      if (u > meterStandingUnitMax) meterStandingUnitMax := u;
+    };
     var np = 0;
     var k = 0;
     var m = 0;
     var ex = 0;
     var re = 0;
+    var stop = false;
     label e loop {
       if (ex >= EXPIRIES_PER_CHECK) break e;
+      if (over()) { stop := true; break e };
+      let u0 = Prim.performanceCounter(0);
       switch (Map.minEntry(expiryIx)) {
         case (?(key, _)) {
           if (key.0 > now()) break e;
@@ -6387,21 +7181,36 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         case null break e;
       };
+      unit(u0);
     };
-    if (not paused) {
+    if (not paused and not stop) {
       let roundNs = Nat64.fromNat(settings.roundSec * 1_000_000_000);
-      for (pid in Map.keys(standingPools)) {
+      // From the cursor to the last pool, then from the first pool to the cursor.
+      let order = List.empty<Nat>();
+      for ((pid, _) in Map.entriesFrom(standingPools, Nat.compare, standingPoolCursor)) List.add(order, pid);
+      label w for (pid in Map.keys(standingPools)) {
+        if (pid >= standingPoolCursor) break w;
+        List.add(order, pid);
+      };
+      label p for (pid in List.values(order)) {
+        if (over()) { stop := true; break p };
         let ps = psOf(pid);
         // a stopped pool's orders wait for its breaker to be cleared.
         if (poolStopped(pid) == null and (ps.dirty or ps.checks == 0 or now() >= ps.lastCheck + roundNs)) {
+          let u0 = Prim.performanceCounter(0);
           let (a, b, c) = checkPool(pid, ps);
+          unit(u0);
           np += 1;
           k += a;
           m += b;
           re += c;
+          standingPoolCursor := pid + 1;
         };
       };
       label t loop {
+        if (stop) break t;
+        if (over()) { stop := true; break t };
+        let u0 = Prim.performanceCounter(0);
         switch (Map.minEntry(timeIx)) {
           case (?(key, _)) {
             if (key.0 > now()) break t;
@@ -6421,6 +7230,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           };
           case null break t;
         };
+        unit(u0);
       };
     };
     standingChecks += 1;
@@ -6515,10 +7325,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#dca d) { let rest = d.slices - o.slicesDone : Nat; if (rest <= 1) o.left else o.left / rest };
       case _ o.left;
     };
-    let reserve = (g * standingSet.standingFeeBps) / 10_000;
+    // Rounded up, as every other per-trade fee here (the swap step, the round and the curve): an execution of any
+    // size pays at least one unit while the rate is not zero.
+    let reserve = if (standingSet.standingFeeBps == 0) 0 else (g * standingSet.standingFeeBps + 9_999) / 10_000;
     let x = g - reserve : Nat;
     let f = o.fires[o.fires.size() - 1];
-    if (x == 0) { ignore returnLeft(o, "too small to execute"); closeOrder(o, "too small to execute"); return };
+    // Nothing left to swap after the reserve (the rate rose after the order was placed): the order ends below the
+    // ledger fee, its gross back whole, no fee taken.
+    if (x == 0) { ignore returnLeft(o, BELOW_FEE); closeOrder(o, BELOW_FEE); return };
     let q : SwapReq = {
       tokenIn = o.tokenIn;
       amountIn = x;
@@ -6649,7 +7463,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// An owner's standing orders, a page at a time, in placement order.
-  public query func listMyStanding(owner : Principal, start : Nat, limit : Nat) : async Page<StandingView> {
+  public shared query ({ caller }) func listMyStanding(owner : Principal, start : Nat, limit : Nat) : async Page<StandingView> {
+    heavyRead(caller);
+    listMyStandingRead(owner, start, limit);
+  };
+  func listMyStandingRead(owner : Principal, start : Nat, limit : Nat) : Page<StandingView> {
     let ?ids = Map.get(standingByOwner, Principal.compare, owner) else return { items = []; next = null; total = 0 };
     page<Nat, StandingView>(
       List.values(ids),
@@ -6727,7 +7545,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// Transfers between their send and the exchange's record of the outcome: the legs and pulls in #sending, and their
   /// amounts per token. While there are none, every transfer the ledgers applied is in the books, so books() equals
   /// the ledger balances exactly.
-  public query func transfersSending() : async { legs : Nat; pulls : Nat; amounts : [(Principal, Nat)] } {
+  public shared query ({ caller }) func transfersSending() : async { legs : Nat; pulls : Nat; amounts : [(Principal, Nat)] } {
+    unpagedRead(caller);
     var nl = 0;
     var np = 0;
     let by = Map.empty<Principal, Nat>();
@@ -6824,7 +7643,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     List.toArray(out);
   };
 
-  public query func standingMeters() : async {
+  public shared query ({ caller }) func standingMeters() : async {
     check : Nat64;
     checkMax : Nat64;
     execMax : Nat64;
@@ -6837,7 +7656,46 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     open : Nat;
     sendsRefused : Nat;
     lastRefusal : Text;
+    budget : Nat;
+    pendingBudget : ?Nat;
+    unitMax : Nat64;
+    backlog : { expiries : Nat; pools : Nat; timed : Nat };
   } {
+    heavyRead(caller);
+    standingMetersRead();
+  };
+  func standingMetersRead() : {
+    check : Nat64;
+    checkMax : Nat64;
+    execMax : Nat64;
+    checks : Nat;
+    pools : Nat;
+    fired : Nat;
+    popped : Nat;
+    expired : Nat;
+    queued : Nat;
+    open : Nat;
+    sendsRefused : Nat;
+    lastRefusal : Text;
+    budget : Nat;
+    pendingBudget : ?Nat;
+    unitMax : Nat64;
+    backlog : { expiries : Nat; pools : Nat; timed : Nat };
+  } {
+    // The work due and not yet done, read now (up to BACKLOG_COUNT of each): what the next check will start on.
+    var be = 0;
+    label c1 for ((key, _) in Map.entries(expiryIx)) { if (key.0 > now() or be >= BACKLOG_COUNT) break c1; be += 1 };
+    var bt = 0;
+    label c3 for ((key, _) in Map.entries(timeIx)) { if (key.0 > now() or bt >= BACKLOG_COUNT) break c3; bt += 1 };
+    var bp = 0;
+    let roundNs = Nat64.fromNat(settings.roundSec * 1_000_000_000);
+    label c2 for (pid in Map.keys(standingPools)) {
+      if (bp >= BACKLOG_COUNT) break c2;
+      switch (Map.get(poolStanding, Nat.compare, pid)) {
+        case (?ps) { if (poolStopped(pid) == null and (ps.dirty or ps.checks == 0 or now() >= ps.lastCheck + roundNs)) bp += 1 };
+        case null bp += 1;
+      };
+    };
     {
       check = meterStandingCheck;
       checkMax = meterStandingCheckMax;
@@ -6851,6 +7709,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       open = Map.size(standingPools);
       sendsRefused;
       lastRefusal;
+      budget = standingCheckBudget;
+      pendingBudget = pendingStandingCheckBudget;
+      unitMax = meterStandingUnitMax;
+      backlog = { expiries = be; pools = bp; timed = bt };
     };
   };
 
@@ -6984,12 +7846,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #transfersSending : () -> ();
       #getLedgerModules : () -> ();
       #duplicates : () -> ();
+      #ledgerAudits : () -> ();
+      #ledgerSendRefusals : () -> ();
+      #getLaunchControl : () -> ();
+      #paidRead : () -> PaidRead;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _) false;
-      case (#uploadLaunchWasm _) arg.size() <= 1_000_256;
-      case _ { isGov(caller) or arg.size() <= 4_096 };
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#uploadLaunchWasm _) uploadAdmits(arg.size());
+      // user methods: any caller but the anonymous one, at most 4 KB
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+        not Principal.isAnonymous(caller) and arg.size() <= 4_096;
+      };
+      // maintenance anyone may run; none takes an argument
+      case (#activateSettings _ or #forwardDaoFees _ or #runSweep _ or #clearRounds _) arg.size() <= 64;
+      // governance's doors and the validators of its proposals
+      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_settings _) isGov(caller);
+      // paidRead is for canisters only: users read the queries, which are free
+      case (#paidRead _) false;
+      // a method without an arm of its own is refused at ingress until it has one (test/py/inspect_lint.py)
+      case _ false;
     };
   };
 };

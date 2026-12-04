@@ -132,16 +132,22 @@ module {
 
   public type Expect = { from : Account; to : Account; amount : Nat; memo : Blob; viaAllowance : Bool };
 
-  /// True when the ICRC-3 block is exactly the requested transfer.
+  /// True when the ICRC-3 block is exactly the requested transfer. A pull is an icrc2_transfer_from made with the
+  /// exchange's allowance, so its block must name the exchange as the spender: a plain transfer that happens to carry
+  /// the pull's memo and amount is not the pull. A pull's `to` is the exchange's account, which is that spender.
   public func blockMatches(b : Value, e : Expect) : Bool {
     let #Map(top) = b else return false;
     let ?#Map(tx) = field(top, "tx") else return false;
     let kindOk = switch (field(top, "btype"), field(tx, "op")) {
-      case (?#Text(t), _) { if (e.viaAllowance) t == "2xfer" or t == "1xfer" else t == "1xfer" };
+      case (?#Text(t), _) { if (e.viaAllowance) t == "2xfer" else t == "1xfer" };
       case (null, ?#Text(op)) op == "xfer";
       case _ false;
     };
     if (not kindOk) return false;
+    if (e.viaAllowance) {
+      let ?spender = accountOf(field(tx, "spender")) else return false;
+      if (not sameAccount(spender, e.to)) return false;
+    };
     let ?#Nat(amt) = field(tx, "amt") else return false;
     let ?#Blob(memo) = field(tx, "memo") else return false;
     let ?from = accountOf(field(tx, "from")) else return false;

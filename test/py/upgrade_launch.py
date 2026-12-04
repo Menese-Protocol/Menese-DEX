@@ -41,6 +41,10 @@ def launch_open(e, creator):
     r = e.launch(creator, 'Stage token', 'STG', FEE)
     assert 'ok' in r, r
     lid = r['ok']['id']
+    # launch() builds nothing; the sweep builds the ledger on its next passes (N-2)
+    for _ in range(30):
+        if e.view(lid)['stage'] not in ('paying', 'creating', 'installing', 'verifying', 'handing over'): break
+        e.p.advance_time(5 * 10 ** 9); e.run(2)
     v = e.view(lid)
     assert v['stage'] == 'opening round', v['stage']
     e.launch_ledgers[v['ledger'][0]] = FEE
@@ -102,7 +106,9 @@ def l2():
         if ls:
             lid = ls[0]['id']; seen = ls[0]['stage']
             if seen in ('creating', 'installing', 'verifying', 'handing over'): break
-    frozen = seen in ('creating', 'installing', 'verifying', 'handing over') and e.status(m) is None
+    # since N-2 the launch call returns once the fee is held and the sweep builds the ledger: the request is frozen
+    # at its stage when the launch is mid-build at the upgrade
+    frozen = seen in ('creating', 'installing', 'verifying', 'handing over') and e.view(lid)['stage'] == seen
     e.stop_upgrade_start()
     r = finish(e, 'L2 ledger being built', lid, frozen, lambda: e.view(lid)['stage'] in ('opening round', 'live'))
     r['stage_at_stop'] = seen

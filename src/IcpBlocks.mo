@@ -357,12 +357,13 @@ module {
   };
 
   /// True only for exactly the expected transfer: a Transfer with the expected amount, from, to and icrc1_memo.
-  /// A payout carries no spender; a pull may carry one (a transfer_from) or not (a transfer), as the ICRC-3 match
-  /// takes either for a pull.
+  /// A payout carries no spender. A pull is a transfer_from made with the exchange's allowance, so it carries the
+  /// exchange's account (a pull's `to`) as the spender.
   public func blockMatches(b : Block, e : L.Expect) : Bool {
     let ?op = b.transaction.operation else return false;
     let #Transfer(t) = op else return false;
     if (not e.viaAllowance and t.spender != null) return false;
+    if (e.viaAllowance and t.spender != ?accountId(e.to)) return false;
     let ?m = b.transaction.icrc1_memo else return false;
     Nat64.toNat(t.amount.e8s) == e.amount and m == e.memo and t.from == accountId(e.from) and t.to == accountId(e.to);
   };

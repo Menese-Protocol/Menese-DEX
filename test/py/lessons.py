@@ -414,11 +414,15 @@ def upload_pieces(e, H, X):
         changed = bytearray(ps[k % 3]); changed[rnd.randrange(len(changed))] ^= 0x40
         for what, b in (('random', bytes(rnd.getrandbits(8) for _ in range(len(ps[k % 3])))), ('one byte changed', bytes(changed))):
             before = e.q(e.x, 'launchWasmUpload')['received']
-            r = e.call(X, e.x, 'uploadLaunchWasm', (Blob, list(b)))
+            try:
+                r = e.call(X, e.x, 'uploadLaunchWasm', (Blob, list(b)))
+            except Exception as ex:   # refused by inspect before the method runs (E-09)
+                if 'inspect' not in str(ex): raise
+                r = {'err': 'refused by inspect'}
             after = e.q(e.x, 'launchWasmUpload')['received']
             log.append(f'attacker {what}: {str(r)[:90]}')
             # before completion the reason names the list; after it nothing is approved any more
-            if 'err' not in r or ('not in the approved module' if not done else 'no module is approved') not in r['err']: p2.append(f'unlisted piece ({what}) not refused: {str(r)[:120]}')
+            if 'err' not in r or (r['err'] != 'refused by inspect' and ('not in the approved module' if not done else 'no module is approved') not in r['err']): p2.append(f'unlisted piece ({what}) not refused: {str(r)[:120]}')
             if after != before: p2.append(f'unlisted piece ({what}) changed bytes held {before} -> {after}')
         held = [i for i, x in enumerate(e.q(e.x, 'launchWasmUpload')['held']) if x]
         if held:   # a listed piece again: "already held", nothing changes

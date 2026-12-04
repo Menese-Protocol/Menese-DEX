@@ -17,7 +17,14 @@
 ///
 /// If the pool cannot take all of side A (tick cap, price range, reserve cap, the band), side A is filled in
 /// arrival order (row id), each order fully before the next (arrival priority): the order at the boundary
-/// takes what is left, the orders after it use nothing and come back whole, their fee with them.
+/// takes what is left, the orders after it use nothing and come back whole, their fee with them. When the pool
+/// can take none of side A, side A is filled to what side B balances at the pool price.
+///
+/// The band bounds the round's rate: each fill carries its band floor, its net input at the band's edge on its own
+/// side (at the opening price), and its output at the round's rate (atRate, before the cap at its own instant quote);
+/// the exchange refuses a fill whose rate is below the floor. The instant cap still pays a member no more than it
+/// would get alone at once. A fill with no instant quote to compare with is paid at most its net input at the
+/// band's other edge.
 
 import Nat "mo:core/Nat";
 import Array "mo:core/Array";
@@ -37,6 +44,8 @@ module {
     refund : Nat; // input coming back (unfilled part plus its share of the fee)
     used : Nat; // net input taking part
     out : Nat; // output, in the other token
+    bandFloor : Nat; // the least this fill accepts at the round's rate: `used` at the band's edge on its own side
+    atRate : Nat; // the fill's output at the round's rate, before the cap at its own instant quote
   };
 
   public type Result = {
@@ -174,7 +183,9 @@ module {
         case (?f) f;
         case null 0;
       };
-      if ((fmax + nb) * (na - xmax : Nat) > nb * na) {
+      // fmax = 0: the pool takes none of side A (xmax = 0, or an output that rounds to 0). The test below then reads
+      // nb * na > nb * na, which is false, so it is taken on its own: side A is rationed at the pool price.
+      if (fmax == 0 or (fmax + nb) * (na - xmax : Nat) > nb * na) {
         // Side A amount that balances exactly at xmax: xmax + nb * xmax / f(xmax) (pool price when f = 0).
         let cap = if (fmax > 0) xmax + (nb * xmax) / fmax else {
           if (zeroIn) (nb * U.Q96 * U.Q96) / (sp * sp) else (nb * sp * sp) / (U.Q96 * U.Q96);
@@ -229,6 +240,17 @@ module {
     };
     let rNum = f + nb;
     let rDen = na2;
+    // The band's two edges, as rates from the opening price, for one direction: out per in is s^2 / 2^192 for token0
+    // in and 2^192 / s^2 for token1 in. lo is the band floor (the price moved b against the order), hi the cap.
+    let bps = bandBps(p.fee);
+    let s2 = sp * sp;
+    let q2 = U.Q96 * U.Q96;
+    func edgeLo(z : Bool, u : Nat) : Nat {
+      if (z) (u * s2 * (10_000 - bps)) / (q2 * 10_000) else (u * q2 * (10_000 - bps)) / (s2 * 10_000);
+    };
+    func edgeHi(z : Bool, u : Nat) : Nat {
+      if (z) (u * s2 * 10_000) / (q2 * (10_000 - bps)) else (u * q2 * 10_000) / (s2 * (10_000 - bps));
+    };
     var paidB = 0; // token B paid to side A
     var paidA = 0; // token A paid to side B
     let fills = Array.tabulate<Fill>(
@@ -240,12 +262,22 @@ module {
           if (rNum == 0) 0 else (used[j] * rDen) / rNum;
         };
         // Never more than the same order alone would get at once (the cut stays in the pool, in the dust).
+        // With no instant quote (the pool cannot fill the order alone), the band's other edge is the cap instead.
         let got = switch (instantOut(p, o.zeroForOne, used[j] + kept[j], tickCap)) {
           case (?q) Nat.min(even, q);
-          case null even;
+          case null Nat.min(even, edgeHi(o.zeroForOne, used[j]));
         };
         if (a) paidB += got else paidA += got;
-        { id = o.id; sideA = a; fee = kept[j]; refund = o.gross - kept[j] - used[j] : Nat; used = used[j]; out = got };
+        {
+          id = o.id;
+          sideA = a;
+          fee = kept[j];
+          refund = o.gross - kept[j] - used[j] : Nat;
+          used = used[j];
+          out = got;
+          bandFloor = edgeLo(o.zeroForOne, used[j]);
+          atRate = even;
+        };
       },
     );
     {

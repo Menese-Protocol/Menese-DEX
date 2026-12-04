@@ -95,3 +95,7 @@ validate_dao_list_token
 validate_dao_pause
 validate_dao_pay
 validate_dao_settings
+getLaunchControl    # added by apply_launch_control.py
+ledgerAudits    # added by apply_solvency_audit.py
+ledgerSendRefusals    # added by apply_send_refused.py
+paidRead    # added by apply_read_fee_door.py

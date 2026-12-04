@@ -38,6 +38,10 @@ def same_state(e, lid, m, where):
 
 
 def factory_checks(e, lid, creator, fee, target=None):
+    # launch() builds nothing; the sweep builds the ledger on its next passes (N-2)
+    for _ in range(30):
+        if e.view(lid)['stage'] not in ('paying', 'creating', 'installing', 'verifying', 'handing over'): break
+        e.p.advance_time(5 * 10 ** 9); e.run(2)
     v = e.view(lid)
     if v['stage'] != 'opening round': return fail(lid, f'launch stage {v["stage"]}')
     led = v['ledger'][0]

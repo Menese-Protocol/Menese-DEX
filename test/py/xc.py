@@ -101,13 +101,13 @@ SettingsF = Rec({'daoFeeDen': Nat, 'feeTiers': Vec(Nat), 'tickCap': Nat, 'largeO
 GetBlocks = Vec(Rec({'start': Nat, 'length': Nat}))
 LedgerInit = Rec({'symbol': Text, 'decimals': Nat8, 'fee': Nat, 'minter': Prin, 'initial': Vec(Types.Tuple(Prin, Nat))})
 
-SETTING_TYPES = {'feeTiers': Vec(Nat), 'hubs': Vec(Prin), 'launchQuote': Prin, 'launchController': Opt(Prin), 'feeSplitter': Opt(Prin)}
+SETTING_TYPES = {'feeTiers': Vec(Nat), 'hubs': Vec(Prin), 'launchQuote': Prin, 'launchController': Opt(Prin), 'feeSplitter': Opt(Prin), 'snsRoot': Opt(Prin)}
 
 
 # src/Settings.mo hasMoney: the settings that move money or charge, set through dao_fee_settings; every other one is
 # a trading setting, set through dao_settings
 MONEY_SETTINGS = {'daoFeeDen', 'feeTiers', 'settingsDelaySec', 'curveFeeBps', 'launchQuote', 'graduationTarget', 'launchSupply',
-                  'creatorFeeBps', 'launchPoolFee', 'launchFee', 'launchCycles', 'launchController', 'feeSplitter'}
+                  'creatorFeeBps', 'launchPoolFee', 'launchFee', 'launchCycles', 'launchController', 'feeSplitter', 'snsRoot'}
 ListArg = Rec({'ledger': Prin, 'minPosition': Nat, 'delist': Types.Bool})
 
 
@@ -121,7 +121,7 @@ def change_arg(changes):
         t[k] = Opt(SETTING_TYPES.get(k, Nat))
         if k == 'hubs': x = [ps(h) for h in x]
         elif k == 'launchQuote': x = ps(x)
-        elif k in ('launchController', 'feeSplitter'): x = [ps(h) for h in x]
+        elif k in ('launchController', 'feeSplitter', 'snsRoot'): x = [ps(h) for h in x]
         v[k] = [x]
     return (Rec(t), v)
 
@@ -320,7 +320,12 @@ class Env:
         return out
 
     def books_ok(self):
-        return all(v[0] == v[1] for v in self.books_check().values())
+        c = self.books_check()
+        # a test ledger that holds a balance for the exchange in a token its books do not list is not equal (an
+        # exchange whose state was reset lists nothing while the ledgers still hold the users' funds)
+        for led in getattr(self, 'ledgers', []):
+            if led.to_str() not in c and self.q(led, 'icrc1_balance_of', (Account, acct(self.x))) > 0: return False
+        return all(v[0] == v[1] for v in c.values())
 
     # settings: set by governance, active after the delay (the real path, time advanced on PocketIC)
     def doors(self):
