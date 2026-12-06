@@ -556,7 +556,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// Replicated reads: a read whose reply is not paged has no bound below the replicated
   /// instruction limit, so another canister may not call it; it uses the paged twin. In a query the check is false.
   /// The exchange itself, governance and the controllers are exempt.
-  let UNPAGED_REPLICATED_MSG = "this read is not paged and is not served to canister calls: use its paged twin";
+  let UNPAGED_REPLICATED_MSG = "this read is not paged and is not served to canister calls: use its paged twin through paidRead";
   /// A heavy read answers a replicated call only for the exchange itself, governance and the
   /// controllers; another canister buys it through paidRead. In a query the check is false.
   let HEAVY_REPLICATED_MSG = "this read is sold to canister calls through paidRead, with its fee attached";
