@@ -20,7 +20,7 @@ ALLOWED = [
     ('cancelOrder', 'return #err("not a swap")', 'the write (refundRow) is on the #inOpening arm, which returns before'),
     ('takeClaim', 'return #err("merged into claim', 'another arm of the state switch than the #claim arm that writes'),
     ('takeClaim', 'return #err("returned to the DAO book")', 'another arm of the state switch than the #claim arm that writes'),
-    ('placeStanding', 'case (?e) #err(e);', 'notPaid: #err only when the row is refused with no legs and a pull proven failed, or the row moved nothing'),
+    ('placeStanding', 'case (?e) #err(e)', 'notPaid: #err only when the row is refused with no legs and a pull proven failed, or the row moved nothing'),
 ]
 LOCAL = re.compile(r'\b(?:let|var)\s+(?:\?)?\(?\s*([A-Za-z_][A-Za-z0-9_]*)')
 FUNC_PARAM = re.compile(r'func\s*[A-Za-z_0-9]*\s*(?:<[^>]*>)?\(([^)]*)\)')
@@ -87,12 +87,12 @@ def check(src):
             off = first + mm.start()
             # the line of the original body for the report
             line_txt = body.split('\n')[b[:off].count('\n')].strip()
-            if any(name == m_ and piece in line_txt for m_, piece, _ in ALLOWED):
+            if any(name == m_ and piece in line_txt.replace('RC.coded(', '') for m_, piece, _ in ALLOWED):
                 used.add((name, line_txt)); continue
             findings.append({'method': name, 'line': lines_of(src.index(body, at)) + b[:off].count('\n'), 'text': line_txt[:160],
                              'after': b[first:first + 60].split('\n')[0]})
     for m_, piece, why in ALLOWED:
-        if not any(m_ == n and piece in t for n, t in used):
+        if not any(m_ == n and piece in t.replace('RC.coded(', '') for n, t in used):
             findings.append({'method': m_, 'line': 0, 'text': f'stale ALLOWED entry: {piece}', 'after': why})
     return findings
 
