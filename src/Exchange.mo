@@ -178,6 +178,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let pools = Map.empty<Nat, PoolRec>();
   let pairs = Map.empty<Text, Nat>();
   let positions = Map.empty<Nat, PositionRec>();
+  /// Owner locks: position -> the second it unlocks, or null for a lock with no end. A lock can
+  /// only be extended; nobody can shorten or remove one. The position's fees stay collectable.
+  let ownerLocks = Map.empty<Nat, ?Nat64>();
   // No longer used: the count is the size of the owner's set in ownerPositions, which empties this map at the
   // upgrade that adds it (the field stays declared; dropping it needs a migration function).
   let positionCount = Map.empty<Principal, Nat>();
@@ -5138,6 +5141,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
     if (pr.owner != caller) return #err("not your position");
     if (pr.locked) return #err("locked position: liquidity cannot be removed by anyone");
+    switch (lockRefusal(position)) {
+      case (?e) return #err(e);
+      case null {};
+    };
     let ?rec = Map.get(pools, Nat.compare, pr.pool) else return #err("no pool");
     let ?q = Map.get(rec.pool.positions, Nat.compare, position) else return #err("no position");
     let amt = switch liquidity {
@@ -5168,11 +5175,58 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     P.dropIfEmpty(rec.pool, position);
     if (Map.get(rec.pool.positions, Nat.compare, position) == null) {
       Map.remove(positions, Nat.compare, position);
+      Map.remove(ownerLocks, Nat.compare, position);
       disown(caller, position);
     };
     r.stage := #committed;
     await* advance(r);
     #ok(receipt(r));
+  };
+
+  func secNow() : Nat64 { now() / 1_000_000_000 };
+  func lockText(u : ?Nat64) : Text {
+    switch u {
+      case (?t) "locked until second " # Nat64.toText(t);
+      case null "locked with no end";
+    };
+  };
+  /// Why an owner lock refuses a removal now, or null.
+  func lockRefusal(position : Nat) : ?Text {
+    switch (Map.get(ownerLocks, Nat.compare, position)) {
+      case (?(?t)) { if (secNow() < t) ?lockText(?t) else null };
+      case (?null) ?lockText(null);
+      case null null;
+    };
+  };
+
+  /// Lock one of your positions until a second (`until`), or with no end (null). The lock can only be extended:
+  /// a new `until` must not be earlier than the current one, and a lock with no end is final. Nobody can shorten
+  /// or remove a lock. While it holds, removeLiquidity is refused; collectFees stays open. A launch's locked
+  /// position is not yours and is refused.
+  public shared ({ caller }) func lockPosition(position : Nat, until : ?Nat64) : async {
+    #ok : PositionView;
+    #err : Text;
+  } {
+    if (not B.id(position)) return #err(B.ID_MSG);
+    let ?pr = Map.get(positions, Nat.compare, position) else return #err("no position");
+    if (pr.owner != caller) return #err("not your position");
+    if (pr.locked) return #err("a launch's locked position cannot take an owner lock");
+    switch (until) {
+      case (?t) { if (t <= secNow()) return #err("until must be a second in the future") };
+      case null {};
+    };
+    switch (Map.get(ownerLocks, Nat.compare, position), until) {
+      case (?null, _) return #err("locked with no end: the lock is final");
+      case (?(?cur), ?t) { if (t < cur) return #err("a lock can only be extended: it holds until second " # Nat64.toText(cur)) };
+      case _ {};
+    };
+    Map.add(ownerLocks, Nat.compare, position, until);
+    let r = newRow(caller, #exit({ position; what = "lock" }));
+    r.result := lockText(until);
+    r.stage := #committed;
+    await* advance(r);
+    let ?v = positionView(position) else return #err("no position");
+    #ok(v);
   };
 
   /// Collect the fees a position has earned, leaving its liquidity in place.
@@ -6036,6 +6090,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     earned1 : Nat;
     locked : Bool;
     basis : ?BasisView;
+    /// a launch's lock, or the owner's lock (the second it ends, null for no end)
+    lock : ?{ #launch; #owner : ?Nat64 };
   };
   func positionView(id : Nat) : ?PositionView {
     let ?pr = Map.get(positions, Nat.compare, id) else return null;
@@ -6066,6 +6122,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       earned1;
       locked = pr.locked;
       basis;
+      lock = if (pr.locked) ?#launch else switch (Map.get(ownerLocks, Nat.compare, id)) {
+        case (?u) ?#owner(u);
+        case null null;
+      };
     };
   };
   public query func getPosition(id : Nat) : async ?PositionView {
@@ -7796,6 +7856,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #removeLiquidity : () -> (Nat, ?Nat, ?Account);
       #collectFees : () -> (Nat, ?Account);
       #takeClaim : () -> (Nat, ?Account);
+      #lockPosition : () -> (Nat, ?Nat64);
       #mergeClaims : () -> (Principal, ?Account);
       #runSweep : () -> ();
       #getPulls : () -> Nat;
@@ -7856,7 +7917,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
-      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument
