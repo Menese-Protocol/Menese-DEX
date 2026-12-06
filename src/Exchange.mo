@@ -86,7 +86,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     var doubt : Bool; // an attempt timed out: the ledger may still apply it
   };
 
-  public type LegState = { #queued; #sending; #unknown; #paid : Nat; #claim : Text; #merged : Nat; #returned };
+  /// #paid: the ledger block that paid it. #settled: paid as the balance reconciliation found, the
+  /// journal row that recorded the reading; no block was found for it.
+  public type LegState = { #queued; #sending; #unknown; #paid : Nat; #claim : Text; #merged : Nat; #returned; #settled : Nat };
   public type Leg = {
     id : Nat;
     row : Nat;
@@ -1249,7 +1251,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case null {};
         };
       };
-      case (#leg) addTo(shortfall, w.token, w.amount);
+      case (#leg) {
+        addTo(shortfall, w.token, w.amount);
+        // A payout applied twice: the ledger holds less than the books, so the token's payouts stop at once, as
+        // after a shortfall found by the audit, until governance clears the breaker.
+        Map.add(auditStop, Principal.compare, w.token, "two blocks (" # Nat.toText(w.first) # " and " # Nat.toText(second) # ") pay payout " # Nat.toText(w.id) # ": a repeated transfer was applied");
+      };
     };
   };
 
@@ -1396,13 +1403,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// Settling doubt without a vote, for a token in noRepeat only, never one in auditStop. One such
   /// token per sweep pass, in turn:
   /// - its module is read again; back on ledgerModules, the token leaves noRepeat and repeats resume;
-  /// - otherwise, once nothing is in flight in the token but its doubtful payouts (every attempt's call has returned),
-  ///   the ledger balance is read and d = books - balance: d = 0 means none of them was applied, and each is sent
-  ///   again with a new dedupe key and kept on the duplicate watch. Any other d leaves them for governance.
-  /// Every settlement is a journal row with the balance, the books and d.
+  /// - otherwise, once nothing is in flight in the token but its doubtful payouts (every attempt's call has returned;
+  ///   an attempt still searching the blocks re-reads the payout's state after each await), the ledger balance is read and d = books - balance. d equal to the sum of the
+  ///   doubtful payouts means all of them were applied: each is marked paid (#settled), which moves no token. Any
+  ///   other d, d = 0 included, leaves them for governance: the reconciliation never sends a payout.
+  /// Every settlement is a journal row with the balance, the books and d; every reading is kept in reconciliations.
   public type Reconciliation = { at : Nat64; balance : Nat; books : Nat; d : Int; doubtful : [Nat]; verdict : Text };
   let reconciliations = Map.empty<Principal, Reconciliation>();
-  let reconResent = Set.empty<Nat>(); // payouts sent again by reconciliation: watched for a second block when paid
+  /// Payouts sent again after doubt (a repeat, or a new transfer once the first one's dedupe window closed): each is
+  /// put on the duplicate watch when it is paid.
+  let resentAfterDoubt = Set.empty<Nat>();
   var reconCursor : Nat = 0;
   let RECON_WHY = "settled by reconciliation";
   func doubtfulLegs(tk : Principal) : ?[Leg] {
@@ -1474,20 +1484,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (Array.map<Leg, Nat>(d1, func(g) { g.id }) != Array.map<Leg, Nat>(d0, func(g) { g.id })) return;
     let d : Int = books - bal;
     let ids = Array.map<Leg, Nat>(d1, func(g) { g.id });
-    let verdict = if (d == 0) "none applied: sent again with a new dedupe key" else "no rule matches: left for governance";
+    let all = d == doubtSum and doubtSum > 0;
+    let verdict = if (all) "all applied: marked paid" else if (d == 0) "none applied: left for governance, not sent again" else "no rule matches: left for governance";
     Map.add(reconciliations, Principal.compare, tk, { at = now(); balance = bal; books; d; doubtful = ids; verdict });
-    if (d != 0) return;
-    for (g in d1.values()) {
-      g.created := now();
-      g.fee := t.fee;
-      g.definitive := null;
-      g.doubt := false;
-      g.state := #queued;
-      Set.add(reconResent, Nat.compare, g.id);
-    };
+    if (not all) return;
     let r = newRow(self_(), #exit({ position = 0; what = RECON_WHY }));
-    r.result := RECON_WHY # ": token " # Principal.toText(tk) # ", balance " # Nat.toText(bal) # ", books " # Nat.toText(books) # ", d 0, payouts " # debug_show ids # " sent again";
+    for (g in d1.values()) closePaid(g, #settled(r.id));
+    r.result := RECON_WHY # ": token " # Principal.toText(tk) # ", balance " # Nat.toText(bal) # ", books " # Nat.toText(books) # ", d " # Int.toText(d) # ", payouts " # debug_show ids # " marked paid";
     r.stage := #committed;
+    for (g in d1.values()) settle(g.row);
     await* advance(r);
   };
   public query func getReconciliations() : async [(Principal, Reconciliation)] { Iter.toArray(Map.entries(reconciliations)) };
@@ -1659,12 +1664,17 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     { from = main(); to = g.to; amount = g.amount - g.fee : Nat; memo = L.memo(0x4C, g.id); viaAllowance = false };
   };
 
-  func paidLeg(g : Leg, block : Nat) {
-    g.state := #paid(block);
+  /// A payout ends paid: by a ledger block (#paid) or by the balance reconciliation (#settled).
+  func closePaid(g : Leg, s : LegState) {
+    g.state := s;
     Map.remove(openLegs, Nat.compare, g.id);
     subFrom(owed, g.token, g.amount);
-    if ((g.doubt and g.attempts >= 2) or Set.contains(reconResent, Nat.compare, g.id)) watchAdd(g.id, g.token, #leg, block, legExpect(g), g.created, g.amount);
-    Set.remove(reconResent, Nat.compare, g.id);
+    Set.remove(resentAfterDoubt, Nat.compare, g.id);
+  };
+  func paidLeg(g : Leg, block : Nat) {
+    let watch = (g.doubt and g.attempts >= 2) or Set.contains(resentAfterDoubt, Nat.compare, g.id);
+    closePaid(g, #paid(block));
+    if (watch) watchAdd(g.id, g.token, #leg, block, legExpect(g), g.created, g.amount);
   };
 
   func newLeg(row : Nat, token : Principal, owner : Principal, to : Account, amount : Nat, why : Text) : Nat {
@@ -1720,9 +1730,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?t = Map.get(tokens, Principal.compare, g.token) else { g.state := #claim("token not listed"); return };
     if (g.amount <= g.fee) { g.state := #claim(BELOW_FEE); return };
     if (now() > g.created + WINDOW - MARGIN) {
-      switch (await* findByMemo(g.id, g.token, legExpect(g), g.created)) {
+      let found = await* findByMemo(g.id, g.token, legExpect(g), g.created);
+      switch (g.state) {
+        case (#queued or #unknown) {};
+        case _ return;
+      };
+      switch found {
         case (#found b) paidLeg(g, b);
         case (#absent) {
+          let doubtful = g.doubt or g.state == #unknown;
+          // After doubt, a ledger whose module is not on ledgerModules gets no new transfer of this payout from the
+          // exchange: it may still apply the first one. The payout waits for the module path or for governance.
+          if (doubtful and Map.containsKey(noRepeat, Principal.compare, g.token)) return;
+          if (doubtful) Set.add(resentAfterDoubt, Nat.compare, g.id);
           g.created := now();
           g.fee := t.fee;
           g.definitive := null;
@@ -1766,6 +1786,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (t.inFlight >= settings.maxInFlightPerToken) return;
     // A send to this ledger was refused in this pass (its queue is full): this item waits for the next pass.
     if (refusedThisPass(g.token)) return;
+    if (g.doubt) Set.add(resentAfterDoubt, Nat.compare, g.id); // a repeat after doubt
     g.state := #sending;
     addTo(auditStarted, g.token, g.amount);
     g.attempts += 1;
@@ -2036,7 +2057,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         for (lid in r.legs.values()) {
           switch (Map.get(legs, Nat.compare, lid)) {
             case (?g) { switch (g.state) {
-              case (#paid _ or #claim _ or #returned) {};
+              case (#paid _ or #settled _ or #claim _ or #returned) {};
               case _ open := true;
             } };
             case null {};
@@ -6068,7 +6089,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         case (?x) g.to := x;
         case null {}
       } };
-      case (#paid _) { opBindLeg(caller, opId, leg); return #ok(legView(g)) };
+      case (#paid _ or #settled _) { opBindLeg(caller, opId, leg); return #ok(legView(g)) };
       case (#merged l) return #err(RC.coded("merged into claim " # Nat.toText(l)));
       case (#returned) return #err(RC.coded("returned to the DAO book"));
       case (#sending or #unknown) {};
@@ -6260,7 +6281,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     for (lid in r.legs.values()) {
       switch (Map.get(legs, Nat.compare, lid)) {
         case (?g) { switch (g.state) {
-          case (#paid _ or #returned or #merged _) {};
+          case (#paid _ or #settled _ or #returned or #merged _) {};
           case _ return false;
         } };
         case null {};
@@ -6487,7 +6508,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           for (lid in r.legs.values()) {
             switch (Map.get(legs, Nat.compare, lid)) {
               case (?g) { switch (g.state) {
-                case (#paid _ or #claim _ or #returned) {};
+                case (#paid _ or #settled _ or #claim _ or #returned) {};
                 case _ open := true;
               } };
               case null {};
@@ -6523,6 +6544,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#claim w) "claim: " # w;
       case (#merged l) "merged into " # Nat.toText(l);
       case (#returned) "returned to the DAO book";
+      case (#settled n) "paid (settled by reconciliation, row " # Nat.toText(n) # ")";
     };
   };
   func legView(g : Leg) : LegView {
@@ -6671,7 +6693,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     for (id in List.values(ids)) {
       switch (Map.get(legs, Nat.compare, id)) {
         case (?g) { switch (g.state) {
-          case (#paid _ or #merged _) {};
+          case (#paid _ or #settled _ or #merged _) {};
           case _ List.add(out, legView(g));
         } };
         case null {};
@@ -6805,7 +6827,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   func legViewBytes(v : LegView) : Nat {
     natBytes(v.id) + prinBytes(v.token) + natBytes(v.amount) + acctBytes(v.to) + textBytes(v.state) + textBytes(v.why) + 2 + (switch (v.status) {
-      case (?(#paid n or #merged n)) natBytes(n);
+      case (?(#paid n or #merged n or #settled n)) natBytes(n);
       case (?(#claim t)) textBytes(t);
       case _ 0;
     });
@@ -6868,7 +6890,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       func(id) {
         switch (Map.get(legs, Nat.compare, id)) {
           case (?g) { switch (g.state) {
-            case (#paid _ or #merged _) null;
+            case (#paid _ or #settled _ or #merged _) null;
             case _ ?legView(g);
           } };
           case null null;
