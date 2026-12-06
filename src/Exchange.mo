@@ -49,6 +49,8 @@ import C "engine/Curve";
 import B "engine/Bounds";
 import SO "engine/Standing";
 import Sha256 "mo:sha2/Sha256";
+import H "History";
+import HA "HistoryArchive";
 
 persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule] }) = self {
 
@@ -338,6 +340,26 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let openShares = Map.empty<Nat, Share>(); // row -> the share its opening asks for, until the add commits or refunds
   /// The cap on every launcher's share, in basis points of the DAO's part. A money setting, held outside Settings.
   var maxLauncherShareBps : Nat = S.MAX_LAUNCHER_SHARE_BPS_DEFAULT;
+
+  // ── Kept price history: stable-memory Regions, not heap ──
+  /// One row per swap step that moved a pool, and per cleared round (src/History.mo); no caller in any row.
+  let swapLog : H.Log = H.newLog(0);
+  /// Hourly and daily candles, written when a bucket closes; the buckets still open are in openCandles.
+  let candleLog : H.Log = H.newLog(0);
+  let openCandles = Map.empty<Nat, H.Open>();
+  /// The outcome of every compacted row, by row id (getRow after compaction).
+  let outcomeLog : Region = Prim.regionNew();
+  public type HistoryArchiveRec = { canister : Principal; first : Nat; var top : Nat };
+  /// The archives the oldest swap rows moved to, in order: each holds rows first .. top.
+  let historyArchives = List.empty<HistoryArchiveRec>();
+  var historyArchiveBytes : Nat = S.HISTORY_ARCHIVE_BYTES_DEFAULT;
+  var pendingHistoryArchiveBytes : ?Nat = null;
+  var historyMoving = false;
+  var historyCandleCursor = 0;
+  var historyCreates = 0;
+  var historyMoves = 0;
+  var historyFails = 0;
+  var historyLastError = "";
   var pendingMaxLauncherShareBps : ?Nat = null;
   var launchWasm : ?Blob = null;
   var launchWasmHash : ?Blob = null;
@@ -442,6 +464,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     guardArmed := true;
     markedForUpgrade := false;
+    // No archive call is answered across an upgrade; the next task sends the same rows again, which the archive
+    // acknowledges without copying them twice.
+    historyMoving := false;
     Map.clear(dustLegs);
     for ((lid, _) in Map.entries(openLegs)) {
       switch (Map.get(legs, Nat.compare, lid)) {
@@ -630,10 +655,183 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#myClaimsPage(owner, start, limit)) #myClaimsPage(myClaimsPageRead(owner, start, limit));
     };
   };
+  /// The kept-history reads bought by another canister, with paidRead's rules: refused before
+  /// any work unless the attached cycles cover the fee from src/ReadFees.mo, then exactly the fee is accepted. A
+  /// door of its own: a case added to PaidReply would make every earlier caller's paidRead replies undecodable.
+  public type HistoryRead = {
+    #swapsPage : (Nat, ?Nat, Nat);
+    #candlesPage : (Nat, H.Period, ?Nat64, Nat);
+  };
+  public type HistoryReply = {
+    #swapsPage : SwapsPage;
+    #candlesPage : [H.CandleView];
+  };
+  public shared func paidHistoryRead(r : HistoryRead) : async HistoryReply {
+    let fee = switch r {
+      case (#swapsPage _) RF.SWAPS_PAGE;
+      case (#candlesPage _) RF.CANDLES_PAGE;
+    };
+    if (Cycles.available() < fee) throw Error.reject(PAID_READ_FEE_MSG);
+    ignore Cycles.accept<system>(fee);
+    switch r {
+      case (#swapsPage(pool, afterSeq, take)) #swapsPage(swapsPageRead(pool, afterSeq, take));
+      case (#candlesPage(pool, period, from, take)) #candlesPage(candlesPageRead(pool, period, from, take));
+    };
+  };
   func unpagedRead(caller : Principal) {
     if (Prim.isReplicatedExecution() and caller != self_() and not isGov(caller) and not Principal.isController(caller)) {
       Runtime.trap(UNPAGED_REPLICATED_MSG);
     };
+  };
+
+  // ── Kept price history: reads and the archive ─────────────────────
+
+  public type SwapsPage = {
+    rows : [H.StepView];
+    /// set when the rows asked for moved to an archive: ask it swapsPage with the same arguments, then ask this
+    /// canister again after the last row it returns
+    archive : ?Principal;
+    count : Nat; // the pool's rows, all time
+  };
+  /// Up to `take` (at most 1,000) of a pool's swap rows after `afterSeq` (a row's per-pool seq; null: from the
+  /// first), in order.
+  public shared query ({ caller }) func swapsPage(pool : Nat, afterSeq : ?Nat, take : Nat) : async SwapsPage {
+    heavyRead(caller);
+    swapsPageRead(pool, afterSeq, take);
+  };
+  func swapsPageRead(pool : Nat, afterSeq : ?Nat, take : Nat) : SwapsPage {
+    if (not B.id(pool) or not B.optId(afterSeq) or not B.id(take)) return { rows = []; archive = null; count = 0 };
+    let from = switch afterSeq { case (?x) x + 1; case null 0 };
+    let ?c = H.chain(swapLog, pool) else return { rows = []; archive = null; count = 0 };
+    if (from < c.firstLocal) {
+      var arc : ?Principal = null;
+      for ((ai, first) in List.values(c.archives)) { if (first <= from) arc := ?List.at(historyArchives, ai).canister };
+      return { rows = []; archive = arc; count = c.count };
+    };
+    { rows = H.stepsFrom(swapLog, pool, from, Nat.min(take, 1_000)); archive = null; count = c.count };
+  };
+
+  /// Up to `take` (at most 1,000) of a pool's candles of `period` starting at or after `from` (seconds; null: from
+  /// the first), in order; a page that reaches the present ends with the bucket still open (its seq is null).
+  public shared query ({ caller }) func candlesPage(pool : Nat, period : H.Period, from : ?Nat64, take : Nat) : async [H.CandleView] {
+    heavyRead(caller);
+    candlesPageRead(pool, period, from, take);
+  };
+  func candlesPageRead(pool : Nat, period : H.Period, from : ?Nat64, take : Nat) : [H.CandleView] {
+    if (not B.id(pool) or not B.id(take)) return [];
+    let n = Nat.min(take, 1_000);
+    let key = H.candleKey(pool, period);
+    let out = List.empty<H.CandleView>();
+    switch (H.chain(candleLog, key)) {
+      case (?c) {
+        let s0 = switch from { case (?t) H.candleSeek(candleLog, key, t); case null 0 };
+        for (g in H.walk(candleLog, c, s0, n).values()) List.add(out, H.getCandle(candleLog, g));
+      };
+      case null {};
+    };
+    if (List.size(out) < n) {
+      switch (Map.get(openCandles, Nat.compare, key)) {
+        case (?o) {
+          let after = switch from { case (?t) o.start >= t; case null true };
+          if (after) List.add(out, { H.frozen(pool, period, o) with seq = null });
+        };
+        case null {};
+      };
+    };
+    List.toArray(out);
+  };
+
+  public query func getHistoryInfo() : async {
+    swapRows : Nat;
+    swapBase : Nat;
+    swapHeldBytes : Nat;
+    swapRegionBytes : Nat;
+    candleRows : Nat;
+    candleRegionBytes : Nat;
+    openCandles : Nat;
+    outcomeBytes : Nat;
+    archiveBytes : Nat;
+    pendingArchiveBytes : ?Nat;
+    archives : [{ canister : Principal; first : Nat; top : Nat }];
+    moving : Bool;
+    creates : Nat;
+    moves : Nat;
+    fails : Nat;
+    lastError : Text;
+  } {
+    {
+      swapRows = swapLog.top;
+      swapBase = swapLog.base;
+      swapHeldBytes = H.heldBytes(swapLog);
+      swapRegionBytes = H.regionBytes(swapLog);
+      candleRows = candleLog.top;
+      candleRegionBytes = H.regionBytes(candleLog);
+      openCandles = Map.size(openCandles);
+      outcomeBytes = H.outBytes(outcomeLog);
+      archiveBytes = historyArchiveBytes;
+      pendingArchiveBytes = pendingHistoryArchiveBytes;
+      archives = Array.map<HistoryArchiveRec, { canister : Principal; first : Nat; top : Nat }>(List.toArray(historyArchives), func a = { canister = a.canister; first = a.first; top = a.top });
+      moving = historyMoving;
+      creates = historyCreates;
+      moves = historyMoves;
+      fails = historyFails;
+      lastError = historyLastError;
+    };
+  };
+
+  /// Move the swap log's oldest whole pages to the current archive (a new one when there is none or it is full)
+  /// while the log holds more than historyArchiveBytes: at most HISTORY_MOVES_PER_TASK calls of MOVE_PAGES pages.
+  /// The rows leave this canister only after the archive's answer shows it holds them; a lost answer is repeated by
+  /// the next task with the same rows, which the archive acknowledges without copying them again.
+  func archiveTask() : async () {
+    historyMoving := true;
+    try {
+      var calls = 0;
+      label m while (calls < H.MOVES_PER_TASK and H.heldBytes(swapLog) > historyArchiveBytes) {
+        calls += 1;
+        let (first, pages) = H.oldest(swapLog, H.MOVE_PAGES);
+        if (pages.size() == 0) break m;
+        let n = pages.size() * H.PER_PAGE;
+        let a = switch (List.last(historyArchives)) {
+          case (?a) { if (a.top + n <= a.first + H.ARCHIVE_MAX_ROWS) a else List.at(historyArchives, await* newArchive()) };
+          case null List.at(historyArchives, await* newArchive());
+        };
+        let fee = n * H.W * H.CYCLES_PER_BYTE;
+        if (Cycles.balance() < fee + cyclesReserve) {
+          historyLastError := "cycles below the reserve";
+          break m;
+        };
+        let arc : HA.HistoryArchive = actor (Principal.toText(a.canister));
+        let top = await (with cycles = fee) arc.append(first, pages);
+        if (top < first + n or swapLog.base != first) {
+          historyFails += 1;
+          historyLastError := "archive top " # Nat.toText(top) # " below " # Nat.toText(first + n);
+          break m;
+        };
+        a.top := top;
+        let ai = List.size(historyArchives) - 1 : Nat;
+        H.release(swapLog, n, func(pool : Nat, seq : Nat) {
+          let ?c = H.chain(swapLog, pool) else return;
+          switch (List.last(c.archives)) {
+            case (?(i, _)) { if (i != ai) List.add(c.archives, (ai, seq)) };
+            case null List.add(c.archives, (ai, seq));
+          };
+        });
+        historyMoves += 1;
+      };
+    } catch (e) {
+      historyFails += 1;
+      historyLastError := Error.message(e);
+    };
+    historyMoving := false;
+  };
+  func newArchive() : async* Nat {
+    if (Cycles.balance() < H.ARCHIVE_CYCLES + cyclesReserve) throw Error.reject("history archive: cycles below the reserve");
+    historyCreates += 1;
+    let c = await (with cycles = H.ARCHIVE_CYCLES) HA.HistoryArchive({ exchange = self_(); first = swapLog.base });
+    let a : HistoryArchiveRec = { canister = Principal.fromActor(c); first = swapLog.base; var top = swapLog.base };
+    List.add(historyArchives, a);
+    List.size(historyArchives) - 1 : Nat;
   };
 
   // ── Listing (governance) ───────────────────────────────────────────────────────────
@@ -758,6 +956,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingMaxLauncherShareBps) {
           case (?v) { maxLauncherShareBps := v; pendingMaxLauncherShareBps := null };
+          case null {}
+        };
+        switch (pendingHistoryArchiveBytes) {
+          case (?v) { historyArchiveBytes := v; pendingHistoryArchiveBytes := null };
           case null {}
         };
         switch (pendingStanding) {
@@ -2081,7 +2283,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           if (reserveIn + P.planIn(h.plan) >= P.RESERVE_CAP) return refundAll("pool at its reserve cap");
         };
         // All checks passed: write everything.
-        for (h in hops.values()) { if (not applyCounted(h.rec.pool, h.plan)) Runtime.trap("apply after check") };
+        for (h in hops.values()) { if (not applyCounted(h.rec.pool, h.plan, r.id)) Runtime.trap("apply after check") };
         subFrom(escrow, q.tokenIn, q.amountIn);
         addLeg(r, q.tokenOut, r.caller, q.to, out, "swap output");
         for ((tok, amt) in leftovers.values()) {
@@ -2154,13 +2356,40 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// P.applySwap, with the step noted in the pool's activity.
-  func applyCounted(p : P.Pool, pl : P.Plan) : Bool {
+  func applyCounted(p : P.Pool, pl : P.Plan, row : Nat) : Bool {
     let (l0, l1) = (p.lpFeesPaid0, p.lpFeesPaid1);
     noteMove(p);
     if (not P.applySwap(p, pl)) return false;
     let n = P.planIn(pl);
-    noteSwap(p.id, if (pl.zeroForOne) n else 0, if (pl.zeroForOne) 0 else n, p.lpFeesPaid0 - l0 : Nat, p.lpFeesPaid1 - l1 : Nat);
+    let (in0, in1) = if (pl.zeroForOne) (n, 0) else (0, n);
+    noteSwap(p.id, in0, in1, p.lpFeesPaid0 - l0 : Nat, p.lpFeesPaid1 - l1 : Nat);
+    logStep(p, #swap, row, pl.zeroForOne, pl.amount0, pl.amount1, in0, in1, p.lpFeesPaid0 - l0 : Nat, p.lpFeesPaid1 - l1 : Nat);
     true;
+  };
+
+  /// A step into the kept log and the open candles: the pool's state after it.
+  func logStep(p : P.Pool, kind : { #swap; #round }, row : Nat, z : Bool, a0 : Int, a1 : Int, in0 : Nat, in1 : Nat, fee0 : Nat, fee1 : Nat) {
+    let st : H.Step = {
+      kind;
+      pool = p.id;
+      row;
+      time = now();
+      zeroForOne = z;
+      amount0 = a0;
+      amount1 = a1;
+      sqrtPriceX96 = p.sqrtPriceX96;
+      tick = p.tick;
+      liquidity = p.liquidity;
+      in0;
+      in1;
+      fee0;
+      fee1;
+      reserve0 = p.reserve0;
+      reserve1 = p.reserve1;
+    };
+    ignore H.putStep(swapLog, st);
+    H.candleStep(candleLog, openCandles, st, #hour);
+    H.candleStep(candleLog, openCandles, st, #day);
   };
 
   /// Price move in basis points between two sqrt prices (price = sqrt^2).
@@ -2959,6 +3188,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
             kk += 1;
           };
           noteSwap(p.id, in0, in1, p.lpFeesPaid0 - lp0 : Nat, p.lpFeesPaid1 - lp1 : Nat);
+          // One log row per cleared round: the pool leg's amounts (zero when the orders met inside the round).
+          let (z, a0, a1) = switch (leg) {
+            case (#leg pl) (pl.zeroForOne, pl.amount0, pl.amount1);
+            case (#none or #bad) (res.zeroIn, 0, 0);
+          };
+          logStep(p, #round, if (arr.size() > 0) arr[0].r.id else 0, z, a0, a1, in0, in1, p.lpFeesPaid0 - lp0 : Nat, p.lpFeesPaid1 - lp1 : Nat);
         };
         var k = 0;
         for (o in arr.values()) {
@@ -2975,7 +3210,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
                 case null null;
               };
             };
-            switch (tail(mid, fl.out, rest, poolOf, applyCounted)) {
+            switch (tail(mid, fl.out, rest, poolOf, func(x : P.Pool, y : P.Plan) : Bool { applyCounted(x, y, o.r.id) })) {
               case (?(f, left)) {
                 fin := f;
                 for ((t, a) in left.values()) addLeg(o.r, t, o.r.caller, backTo(o.r, t), a, "unfilled part");
@@ -4673,6 +4908,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       } };
       case null {};
     };
+    switch (c.historyArchiveBytes) {
+      case (?v) { switch (S.historyArchiveBytesCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
     let baseStd = switch (pendingStanding) {
       case (?v) v;
       case null standingSet;
@@ -4776,7 +5018,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       case null d5;
     };
-    #ok((s, ret, std, mods, d6 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
+    let d7 = switch (c.historyArchiveBytes) {
+      case (?v) {
+        let was = switch (pendingHistoryArchiveBytes) {
+          case (?p) p;
+          case null historyArchiveBytes;
+        };
+        let t = "historyArchiveBytes " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d6 == "") t else d6 # "; " # t;
+      };
+      case null d6;
+    };
+    #ok((s, ret, std, mods, d7 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
@@ -4818,6 +5071,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingMaxLauncherShareBps := (switch (c.maxLauncherShareBps) {
           case (?v) ?v;
           case null pendingMaxLauncherShareBps;
+        });
+        pendingHistoryArchiveBytes := (switch (c.historyArchiveBytes) {
+          case (?v) ?v;
+          case null pendingHistoryArchiveBytes;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -4864,6 +5121,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingMaxLauncherShareBps := (switch (c.maxLauncherShareBps) {
           case (?v) ?v;
           case null pendingMaxLauncherShareBps;
+        });
+        pendingHistoryArchiveBytes := (switch (c.historyArchiveBytes) {
+          case (?v) ?v;
+          case null pendingHistoryArchiveBytes;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -5967,9 +6228,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       if (Map.size(watches) > 0) List.add(tasks, watchTask());
       List.add(tasks, auditTask());
       if (Map.size(noRepeat) > 0) List.add(tasks, reconcileTask());
+      if (H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving) List.add(tasks, archiveTask());
       for (f in List.values(tasks)) { try { await f } catch (_) {} };
     } catch (_) {};
     compactSweep();
+    historyCandleCursor := H.closeDue(candleLog, openCandles, now() / 1_000_000_000, historyCandleCursor, 500);
     // a sweep that outlasted its lease leaves the lease of the sweep that started after it in place.
     if (sweepEpoch == mine) sweepingUntil := 0;
   };
@@ -6049,6 +6312,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// Folds a finished row into the chain and removes it: chain := sha256(chain ++ sha256(canon(row))).
   func compactRow(r : Row, gone : Map.Map<Nat, ()>) {
+    historyKeep(r);
     let d = Sha256.Digest(#sha256);
     d.writeBlob(compactedChain);
     d.writeBlob(Sha256.fromBlob(#sha256, Text.encodeUtf8(canon(r))));
@@ -6266,6 +6530,28 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   /// The typed outcome of a row: stored at the commit for adds, removals and collections; read from the legs for a
   /// swap (the input taken is the amount less what came back in the input token); the code of a refusal.
+  /// A row's outcome kept when it is compacted (src/History.mo), so getRow answers it after compaction.
+  func historyKeep(r : Row) {
+    switch (outcomeOf(r)) {
+      case (?#added a) H.outPut(outcomeLog, r.id, 1, 0, a.position, [a.liquidity, a.used0, a.used1], []);
+      case (?#removed a) H.outPut(outcomeLog, r.id, 2, 0, a.position, [a.liquidity, a.amount0, a.amount1, a.fees0, a.fees1], []);
+      case (?#collected a) H.outPut(outcomeLog, r.id, 3, 0, a.position, [a.fees0, a.fees1], []);
+      case (?#swapped a) H.outPut(outcomeLog, r.id, 4, 0, 0, [a.amountIn, a.amountOut], [a.tokenIn, a.tokenOut]);
+      case (?#refused c) H.outPut(outcomeLog, r.id, 5, RC.toNat(c), 0, [], []);
+      case null {};
+    };
+  };
+  func historyOutcome(id : Nat) : ?Outcome {
+    let ?(tag, code, position, n, t) = H.outGet(outcomeLog, id) else return null;
+    switch tag {
+      case 1 ?#added({ position; liquidity = n[0]; used0 = n[1]; used1 = n[2] });
+      case 2 ?#removed({ position; liquidity = n[0]; amount0 = n[1]; amount1 = n[2]; fees0 = n[3]; fees1 = n[4] });
+      case 3 ?#collected({ position; fees0 = n[0]; fees1 = n[1] });
+      case 4 ?#swapped({ tokenIn = t[0]; amountIn = n[0]; tokenOut = t[1]; amountOut = n[1] });
+      case 5 ?#refused(RC.fromNat(code));
+      case _ null;
+    };
+  };
   func outcomeOf(r : Row) : ?Outcome {
     switch (r.stage) {
       case (#refused t) return ?#refused(RC.classify(t));
@@ -6344,7 +6630,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?r) ?receipt(r);
       case null {
         switch (compactedIndex(id)) {
-          case (?i) ?{ row = id; stage = "compacted"; result = ""; legs = []; compacted = ?{ chainIndex = i }; status = null; outcome = null };
+          case (?i) ?{ row = id; stage = "compacted"; result = ""; legs = []; compacted = ?{ chainIndex = i }; status = null; outcome = historyOutcome(id) };
           case null null;
         };
       };
@@ -8425,6 +8711,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #collectShare : () -> (Principal, ?Blob, ?Account);
       #setShareAccount : () -> (Nat, Account);
       #getLaunchers : () -> ();
+      #swapsPage : () -> (Nat, ?Nat, Nat);
+      #candlesPage : () -> (Nat, H.Period, ?Nat64, Nat);
+      #getHistoryInfo : () -> ();
       #getByOp : () -> (Principal, Blob);
       #getReconciliations : () -> ();
       #myShares : () -> Principal;
@@ -8487,10 +8776,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #ledgerSendRefusals : () -> ();
       #getLaunchControl : () -> ();
       #paidRead : () -> PaidRead;
+      #paidHistoryRead : () -> HistoryRead;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
@@ -8501,7 +8791,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       // governance's doors and the validators of its proposals
       case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_settings _) isGov(caller);
       // paidRead is for canisters only: users read the queries, which are free
-      case (#paidRead _) false;
+      case (#paidRead _ or #paidHistoryRead _) false;
       // a method without an arm of its own is refused at ingress until it has one (test/py/inspect_lint.py)
       case _ false;
     };

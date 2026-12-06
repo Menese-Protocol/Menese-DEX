@@ -43,6 +43,14 @@ module {
 
   let ALL : [RefuseCode] = [#paused, #breaker, #notListed, #belowFee, #notFound, #notOwner, #locked, #busy, #deadline, #slippage, #payment, #limit, #inProgress, #invalid];
 
+  /// The code's place in the list above (stored with a compacted row's outcome), and back.
+  public func toNat(c : RefuseCode) : Nat {
+    var i = 0;
+    for (x in ALL.values()) { if (x == c) return i; i += 1 };
+    i;
+  };
+  public func fromNat(n : Nat) : RefuseCode { if (n < ALL.size()) ALL[n] else #invalid };
+
   /// The code a reply text already carries, if it starts with one.
   public func carried(t : Text) : ?RefuseCode {
     for (c in ALL.values()) { if (Text.startsWith(t, #text(text(c) # ": "))) return ?c };

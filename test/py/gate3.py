@@ -30,9 +30,25 @@ def signed(v): return v - M256 if v >> 255 else v
 class Book:
     """one pool's operations in order, for v3-core, with what the exchange gave for each and its state after it"""
     def __init__(self, fee, sqrtP):
-        self.ops = [(9, fee, 0, 0, 0, sqrtP, 6)]; self.want = [None]; self.state = [None]
+        self.ops = [(9, fee, 0, 0, 0, sqrtP, 6)]; self.want = [None]; self.state = [None]; self.log = [None]
 
-    def add(self, op, want, state=None): self.ops.append(op); self.want.append(want); self.state.append(state)
+    def add(self, op, want, state=None, log=None):
+        self.ops.append(op); self.want.append(want); self.state.append(state); self.log.append(log)
+
+
+# Price history: the exchange's swap log row of each swap step, compared with v3-core's Swap event
+# fields (amount0, amount1, sqrtPriceX96, liquidity, tick) for the same step.
+LOG_CMP = [0]
+GATE3_LOG = os.environ.get('GATE3_NO_LOG') != '1'
+
+
+def new_log_rows(e, pool):
+    p = e.q(e.x, 'swapsPage', (Nat, pool['pid']), (Opt(Nat), [] if pool.get('logseq') is None else [pool['logseq']]), (Nat, 50))
+    if p['rows']: pool['logseq'] = p['rows'][-1]['seq']
+    return p['rows'], p['count']
+
+
+def variant(v): return next(iter(v)) if isinstance(v, dict) else v
 
 
 def ex_state(e, pid, pos=None):
@@ -260,7 +276,15 @@ def split(e, u, pool, rng, large_bps):
         o = out_of(r['ok'])
         if o is None: f1(f'part swap not instant: {r["ok"]["stage"]} {r["ok"]["result"]}'); return True
         got += o
-        pool['book'].add((3, int(z), 0, 0, part, lim, 0), ('swap', o), ex_state(e, pool['pid']))
+        log = None
+        if GATE3_LOG:
+            rows, count = new_log_rows(e, pool)
+            pool['swaps'] = pool.get('swaps', 0) + 1
+            if len(rows) != 1 or rows[0]['row'] != r['ok']['row'] or variant(rows[0]['kind']) != 'swap':
+                f1(f'log row: swap row {r["ok"]["row"]} on fee {pool["fee"]} wrote {len(rows)} log rows {[(x["row"], x["kind"]) for x in rows][:3]}')
+            else: log = rows[0]
+            if count != pool['swaps']: f1(f'log row: fee {pool["fee"]} has {count} log rows after {pool["swaps"]} swaps')
+        pool['book'].add((3, int(z), 0, 0, part, lim, 0), ('swap', o), ex_state(e, pool['pid']), log)
         check_step(e, f'swap part on fee {pool["fee"]}')
     if got > whole: f1(f'split on fee {pool["fee"]}: {k} parts got {got}, the whole quotes {whole}')
     return True
@@ -276,7 +300,7 @@ def replay(pool, io):
     book, fee, n = pool['book'], pool['fee'], [0]
 
     def on_row(i, row, _mo):
-        op, want, st = book.ops[i], book.want[i], book.state[i]
+        op, want, st, lg = book.ops[i], book.want[i], book.state[i], book.log[i]
         word = lambda k: int.from_bytes(row[1 + 32 * k:33 + 32 * k], 'big')
         if row[0] != 1: f2(f'fee {fee} op {i} {op[:5]}: v3-core reverted'); return
         if want is None: return
@@ -287,6 +311,11 @@ def replay(pool, io):
             out = -signed(word(1)) if op[1] else -signed(word(0))
             used = word(0) if op[1] else word(1)
             if out != want[1] or used != op[4]: f2(f'fee {fee} op {i} {"quote" if op[0] == 4 else "swap"}: v3-core out {out} used {used}, exchange out {want[1]} in {op[4]}')
+        if lg is not None:
+            LOG_CMP[0] += 1
+            ev = {'amount0': signed(word(0)), 'amount1': signed(word(1)), 'sqrtPriceX96': word(2), 'tick': signed(word(3)), 'liquidity': word(4)}
+            for k, v in ev.items():
+                if lg[k] != v: f2(f'log row: fee {fee} op {i}: the log\'s {k} is {lg[k]}, v3-core\'s Swap event {v}'); break
         for k, v in (st or {}).items():
             x = signed(word(k)) if k == 3 else word(k)
             if x != v: f2(f'fee {fee} op {i} {op[:5]}: the exchange\'s {v3step.NAMES[k]} is {v}, v3-core {x}')
@@ -333,8 +362,11 @@ if __name__ == '__main__':
         import traceback; traceback.print_exc()
         f1(f'exception {type(ex).__name__}: {str(ex)[:300]}')
     ok = not P1 and not P2
-    print(f'RESULT {"PASS" if ok else "FAIL"}: {done_pairs} pairs, {done_splits} splits, {compared} operations compared with v3-core; '
+    log_n = sum(p.get('swaps', 0) for p in pools) if 'pools' in dir() else 0
+    if GATE3_LOG and LOG_CMP[0] != log_n: f2(f'log row: {LOG_CMP[0]} log rows compared with v3-core of {log_n} swaps'); ok = False
+    print(f'RESULT {"PASS" if ok else "FAIL"}: {done_pairs} pairs, {done_splits} splits, {compared} operations compared with v3-core, {LOG_CMP[0]} log rows; '
           f'proof1 findings {len(P1)}; proof2 findings {len(P2)}  ({time.time() - t:.0f}s)')
-    json.dump({'pass': ok, 'pairs': done_pairs, 'splits': done_splits, 'compared': compared, 'proof1': P1[:200], 'proof2': P2[:200], 'original_approval_exhausted': EXHAUSTED,
+    json.dump({'pass': ok, 'pairs': done_pairs, 'splits': done_splits, 'compared': compared, 'log_rows_compared': LOG_CMP[0],
+               'log_findings': [x for x in P1 + P2 if x.startswith('log row')][:50], 'proof1': P1[:200], 'proof2': P2[:200], 'original_approval_exhausted': EXHAUSTED,
                'v3step': RESULTS},
               open(os.path.join(run_dir, 'gate3.json'), 'w'), indent=1)

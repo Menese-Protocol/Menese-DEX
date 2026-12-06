@@ -172,6 +172,7 @@ module {
     standingCheckBudget : ?Nat; // held outside Settings (Exchange.mo, the standing check); a trading setting
     snsRoot : ??Principal; // held outside Settings (Exchange.mo, launch control); a money setting; ?null unsets it
     maxLauncherShareBps : ?Nat; // held outside Settings (Exchange.mo, launcher shares); a money setting
+    historyArchiveBytes : ?Nat; // held outside Settings (Exchange.mo, kept price history); a money setting (archives spend cycles)
     // Standing orders, held outside Settings (Standing below): standingFeeBps is a money setting, the rest trading.
     standingFeeBps : ?Nat;
     standingAvgWindowSec : ?Nat;
@@ -303,10 +304,10 @@ module {
   };
 
   public func isEmpty(c : Change) : Bool {
-    c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and c.routePlans == null and c.cyclesReserve == null and c.standingCheckBudget == null and c.snsRoot == null and c.maxLauncherShareBps == null and not standingChanged(c) and not modulesChanged(c)
+    c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and c.routePlans == null and c.cyclesReserve == null and c.standingCheckBudget == null and c.snsRoot == null and c.maxLauncherShareBps == null and c.historyArchiveBytes == null and not standingChanged(c) and not modulesChanged(c)
   };
   public func hasMoney(c : Change) : Bool {
-    c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.snsRoot != null or c.maxLauncherShareBps != null or c.feeSplitter != null or c.standingFeeBps != null or modulesChanged(c);
+    c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.snsRoot != null or c.maxLauncherShareBps != null or c.historyArchiveBytes != null or c.feeSplitter != null or c.standingFeeBps != null or modulesChanged(c);
   };
   public func hasTrading(c : Change) : Bool {
     c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null or c.routePlans != null or c.cyclesReserve != null or c.standingCheckBudget != null or c.standingAvgWindowSec != null or c.maxStandingPerOwner != null or c.maxStandingPerPool != null or c.standingMinIntervalSec != null or c.standingMaxLifeSec != null or c.standingExecPerCheck != null;
@@ -470,6 +471,11 @@ module {
   };
   /// The cap on a launcher's share of a pool's DAO part (Exchange.mo, launcher shares): half of it by default.
   public let MAX_LAUNCHER_SHARE_BPS_DEFAULT : Nat = 5_000;
+  /// The swap log's size in the exchange above which its oldest pages move to an archive canister: 4 GiB.
+  public let HISTORY_ARCHIVE_BYTES_DEFAULT : Nat = 4_294_967_296;
+  public func historyArchiveBytesCheck(v : Nat) : ?Text {
+    if (v < 131_072 or v > 1_099_511_627_776) ?"historyArchiveBytes 131072..1099511627776" else null;
+  };
   public func maxLauncherShareBpsCheck(v : Nat) : ?Text {
     if (v > 10_000) ?"maxLauncherShareBps 0..10000" else null;
   };

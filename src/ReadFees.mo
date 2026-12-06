@@ -14,4 +14,6 @@ module {
   public let POOL_TICKS_PAGE : Nat = 100_000_000;
   public let STANDING_METERS : Nat = 100_000_000;
   public let MY_CLAIMS_PAGE : Nat = 100_000_000;
+  public let SWAPS_PAGE : Nat = 100_000_000;
+  public let CANDLES_PAGE : Nat = 100_000_000;
 };

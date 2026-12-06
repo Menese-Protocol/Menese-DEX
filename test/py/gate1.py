@@ -735,11 +735,22 @@ def main():
     faults_off(w); settle(w)
     found, _ = BC.reconcile(w.e)      # the original second implementation, once over everything
     for x in found: f2(f'blockcheck.py: {x}')
+    # Price history: every pool's hourly and daily candles recomputed from its swap log equal the stored
+    # ones (test/py/history_check.py). GATE1_NO_HISTORY=1 leaves it out for a build without the kept history.
+    hist = None
+    if os.environ.get('GATE1_NO_HISTORY') != '1':
+        import history_check as HC
+        try:
+            hf, hist = HC.check(w.e)
+            for x in hf: f1(f'candles: {x}')
+        except Exception as ex:
+            f1(f'candles: test error {type(ex).__name__}: {str(ex)[:200]}')
+        print(f'  kept history: {hist}', flush=True)
     ok = not P1 and not P2
     grads = sum(1 for l in w.launches if w.e.view(l)['stage'] == 'graduated')
     print(f'RESULT {"PASS" if ok else "FAIL"}: {w.ops} operations, {len(w.pools)} pools, {grads} launches graduated; '
           f'proof1 findings {len(P1)}; proof2 findings {len(P2)}  ({time.time() - t:.0f}s)')
-    json.dump({'pass': ok, 'ops': w.ops, 'parts': summary, 'counts': w.counts, 'graduated': grads, 'proof1': P1[:500], 'proof2': P2[:500], 'notes': NOTES[-500:]},
+    json.dump({'pass': ok, 'ops': w.ops, 'parts': summary, 'counts': w.counts, 'graduated': grads, 'history': hist, 'proof1': P1[:500], 'proof2': P2[:500], 'notes': NOTES[-500:]},
               open(os.path.join(run_dir, 'gate1.json'), 'w'), indent=1)
 
 
