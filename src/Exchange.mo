@@ -1190,6 +1190,105 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
+  /// Settling doubt without a vote, for a token in noRepeat only, never one in auditStop. One such
+  /// token per sweep pass, in turn:
+  /// - its module is read again; back on ledgerModules, the token leaves noRepeat and repeats resume;
+  /// - otherwise, once nothing is in flight in the token but its doubtful payouts (every attempt's call has returned),
+  ///   the ledger balance is read and d = books - balance: d = 0 means none of them was applied, and each is sent
+  ///   again with a new dedupe key and kept on the duplicate watch. Any other d leaves them for governance.
+  /// Every settlement is a journal row with the balance, the books and d.
+  public type Reconciliation = { at : Nat64; balance : Nat; books : Nat; d : Int; doubtful : [Nat]; verdict : Text };
+  let reconciliations = Map.empty<Principal, Reconciliation>();
+  let reconResent = Set.empty<Nat>(); // payouts sent again by reconciliation: watched for a second block when paid
+  var reconCursor : Nat = 0;
+  let RECON_WHY = "settled by reconciliation";
+  func doubtfulLegs(tk : Principal) : ?[Leg] {
+    let out = List.empty<Leg>();
+    for (lid in Map.keys(openLegs)) {
+      switch (Map.get(legs, Nat.compare, lid)) {
+        case (?g) {
+          if (g.token == tk) {
+            switch (g.state) {
+              case (#sending) return null;
+              case (#unknown) List.add(out, g);
+              case (#queued) { if (g.doubt) List.add(out, g) };
+              case _ {};
+            };
+          };
+        };
+        case null {};
+      };
+    };
+    ?List.toArray(out);
+  };
+  func reconcileTask() : async () {
+    let n = Map.size(noRepeat);
+    if (n == 0) return;
+    let k = reconCursor % n;
+    reconCursor += 1;
+    var i = 0;
+    var pick : ?Principal = null;
+    label find for (tk in Map.keys(noRepeat)) {
+      if (i == k) { pick := ?tk; break find };
+      i += 1;
+    };
+    let ?tk = pick else return;
+    if (Map.containsKey(auditStop, Principal.compare, tk)) return;
+    switch (await* moduleKnown(tk)) {
+      case (#ok((h, name))) {
+        if (Map.containsKey(noRepeat, Principal.compare, tk)) {
+          Map.remove(noRepeat, Principal.compare, tk);
+          let r = newRow(self_(), #exit({ position = 0; what = "repeats resumed" }));
+          r.result := "the ledger " # Principal.toText(tk) # " runs " # name # " (" # h # "), on ledgerModules again: repeats after doubt resume";
+          r.stage := #committed;
+          await* advance(r);
+        };
+        return;
+      };
+      case (#unknown _) return;
+      case (#err _) {};
+    };
+    // after the await: still a noRepeat token, not stopped by the audit
+    if (not Map.containsKey(noRepeat, Principal.compare, tk) or Map.containsKey(auditStop, Principal.compare, tk)) return;
+    let ?t = Map.get(tokens, Principal.compare, tk) else return;
+    let ?d0 = doubtfulLegs(tk) else return;
+    if (d0.size() == 0) return;
+    var doubtSum = 0;
+    for (g in d0.values()) doubtSum += g.amount;
+    let (books, out, inn) = auditBooks(tk);
+    // nothing in flight but the doubtful payouts themselves: no call out, no pull open in doubt
+    if (t.inFlight > 0 or inn > 0 or out != doubtSum) return;
+    let started0 = get(auditStarted, tk);
+    t.inFlight += 1;
+    let read = try { #ok(await (with timeout = timeoutSec()) L.actorOf(tk).icrc1_balance_of(main())) } catch (e) {
+      #err(Error.message(e));
+    } finally { t.inFlight -= 1 };
+    let ?bal = (switch read { case (#ok b) ?b; case (#err _) null }) else return;
+    // the reading counts only if nothing moved while it was out
+    if (get(auditStarted, tk) != started0 or auditBooks(tk) != (books, out, inn)) return;
+    if (Map.containsKey(auditStop, Principal.compare, tk) or not Map.containsKey(noRepeat, Principal.compare, tk)) return;
+    let ?d1 = doubtfulLegs(tk) else return;
+    if (Array.map<Leg, Nat>(d1, func(g) { g.id }) != Array.map<Leg, Nat>(d0, func(g) { g.id })) return;
+    let d : Int = books - bal;
+    let ids = Array.map<Leg, Nat>(d1, func(g) { g.id });
+    let verdict = if (d == 0) "none applied: sent again with a new dedupe key" else "no rule matches: left for governance";
+    Map.add(reconciliations, Principal.compare, tk, { at = now(); balance = bal; books; d; doubtful = ids; verdict });
+    if (d != 0) return;
+    for (g in d1.values()) {
+      g.created := now();
+      g.fee := t.fee;
+      g.definitive := null;
+      g.doubt := false;
+      g.state := #queued;
+      Set.add(reconResent, Nat.compare, g.id);
+    };
+    let r = newRow(self_(), #exit({ position = 0; what = RECON_WHY }));
+    r.result := RECON_WHY # ": token " # Principal.toText(tk) # ", balance " # Nat.toText(bal) # ", books " # Nat.toText(books) # ", d 0, payouts " # debug_show ids # " sent again";
+    r.stage := #committed;
+    await* advance(r);
+  };
+  public query func getReconciliations() : async [(Principal, Reconciliation)] { Iter.toArray(Map.entries(reconciliations)) };
+
   /// Per token, the pull and payout sends the IC refused before they left (each went back to queued, without doubt).
   public query func ledgerSendRefusals() : async [(Principal, Nat)] { Iter.toArray(Map.entries(ledgerSendsRefused)) };
 
@@ -1361,7 +1460,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     g.state := #paid(block);
     Map.remove(openLegs, Nat.compare, g.id);
     subFrom(owed, g.token, g.amount);
-    if (g.doubt and g.attempts >= 2) watchAdd(g.id, g.token, #leg, block, legExpect(g), g.created, g.amount);
+    if ((g.doubt and g.attempts >= 2) or Set.contains(reconResent, Nat.compare, g.id)) watchAdd(g.id, g.token, #leg, block, legExpect(g), g.created, g.amount);
+    Set.remove(reconResent, Nat.compare, g.id);
   };
 
   func newLeg(row : Nat, token : Principal, owner : Principal, to : Account, amount : Nat, why : Text) : Nat {
@@ -5693,6 +5793,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       legCursor := if (started < SWEEP_LEGS) legNext else cursor;
       if (Map.size(watches) > 0) List.add(tasks, watchTask());
       List.add(tasks, auditTask());
+      if (Map.size(noRepeat) > 0) List.add(tasks, reconcileTask());
       for (f in List.values(tasks)) { try { await f } catch (_) {} };
     } catch (_) {};
     compactSweep();
@@ -8116,6 +8217,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #collectShare : () -> (Principal, ?Blob, ?Account);
       #setShareAccount : () -> (Nat, Account);
       #getLaunchers : () -> ();
+      #getReconciliations : () -> ();
       #myShares : () -> Principal;
       #dao_register_launcher : () -> LauncherArg;
       #validate_dao_register_launcher : () -> LauncherArg;
@@ -8179,7 +8281,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
