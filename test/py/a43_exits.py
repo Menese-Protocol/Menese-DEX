@@ -1,8 +1,8 @@
 """The exit rule: every exit commits whatever the pause, breaker or listing state, and
 its payouts are delivered unless the token is held by one of the two named delivery holds (neither is set here).
 
-Seven exits (exit10.py's: cancel an order in a round, remove all, remove part, collect fees, take a claim, merge
-claims, sell back to a launch curve), each in the 16 states of: the exchange paused, the pool's breaker on, the token
+Eight exits (exit10.py's seven: cancel an order in a round, remove all, remove part, collect fees, take a claim, merge
+claims, sell back to a launch curve; and cancel a standing order), each in the 16 states of: the exchange paused, the pool's breaker on, the token
 t1's breaker on, t1 delisted. Each state runs twice: as set up, and after an upgrade to the same module before the
 state is applied. Proof 1 from the exchange (each exit accepted with a committed row and its legs; every leg paid or
 merged at the end; books equal the ledgers), proof 2 from the ledgers (one block per paid leg).
@@ -12,6 +12,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 import exit10 as X10
 from exit10 import setup, exit_legs, EXITS, LEG_MEMO, E, Fail
 from gate_g import *
+import standingx as SX
+
+EXITS8 = EXITS + ['standing cancel']
 
 STATES = [(p, b, t, d) for p in (0, 1) for b in (0, 1) for t in (0, 1) for d in (0, 1)]
 BreakerArg = Rec({'ledger': Prin, 'on': Bool, 'reason': Text, 'pool': Opt(Nat), 'launch': Opt(Nat)})
@@ -44,6 +47,12 @@ def run_state(state, upgraded):
     e, c = setup(tag)
     lp, uFull, uPart, uCol, uOrd, uClaim, uSell, tr, creator, up = c['users']
     t0, t1, t2 = e.ledgers
+    # a standing limit order far above the price (it never fires here), placed before the state is applied
+    pz = e.pool(c['pid'])
+    tok0 = [l for l in e.ledgers if l.to_str() == pstr(pz['token0'])][0]
+    so = SX.place(e, tr, c['pid'], tok0, 10 * E, SX.kind_limit(pz['sqrtPriceX96'] * 4), keep=True)
+    e.settle()
+    if 'ok' not in so: p1.append(f'standing order not placed: {str(so)[:160]}')
     if upgraded: e.stop_upgrade_start()
     apply_state(e, c, state, p1)
     reqs = {
@@ -53,10 +62,11 @@ def run_state(state, upgraded):
         'cancel order': (uOrd, 'cancelOrder', [(Nat, c['order'])]),
         'take claim': (uClaim, 'takeClaim', [(Nat, c['claims'][0]['id']), (Opt(Account), [])]),
         'merge claims': (uClaim, 'mergeClaims', [(Prin, t1.to_str()), (Opt(Account), [])]),
+        'standing cancel': (tr, 'cancelStanding', [(Nat, so['ok']['id'] if 'ok' in so else 0)]),
         'sell on the curve': (uSell, 'launchSell', [(X10.SellArgs, {'launch': c['lid'], 'amount': c['held'], 'minOut': 0, 'deadlineSec': [], 'to': [], 'fromSubaccount': []})]),
     }
     committed, rows = 0, {}
-    for name in EXITS:
+    for name in EXITS8:
         u, m, args = reqs[name]
         msg = e.submit(u, e.x, m, *args)
         st = None
@@ -68,7 +78,8 @@ def run_state(state, upgraded):
             p1.append(f'{name}: refused: {str(st)[:200]}'); continue
         ok = st['ok']
         if name == 'cancel order' and ok.get('stage', '').startswith('in round'): e.step_until_out_of_rounds([c['order']])
-        rows[name] = ('row', c['order']) if name == 'cancel order' else [g['id'] for g in ok['legs']] if 'legs' in ok else [ok['id']]
+        rows[name] = ('row', c['order']) if name == 'cancel order' else ('row', ok['rows'][-1]) if name == 'standing cancel' \
+            else [g['id'] for g in ok['legs']] if 'legs' in ok else [ok['id']]
         if not exit_legs(e, rows[name]): p1.append(f'{name}: no payout written'); continue
         committed += 1
     # delivery: no named hold is set, so every leg ends paid (or merged into one that is)
@@ -101,9 +112,9 @@ if __name__ == '__main__':
                 import traceback; traceback.print_exc()
                 r = {'state': f'{state} upgraded={int(upgraded)}', 'committed': 0, 'proof1': [f'exception {type(ex).__name__}: {str(ex)[:300]}'], 'proof2': ['not run']}
             out.append(r)
-            print(f"{r['state']}: committed {r['committed']}/{len(EXITS)}, proof1 {len(r['proof1'])}, proof2 {len(r['proof2'])}", flush=True)
+            print(f"{r['state']}: committed {r['committed']}/{len(EXITS8)}, proof1 {len(r['proof1'])}, proof2 {len(r['proof2'])}", flush=True)
             for f in (r['proof1'] + r['proof2'])[:6]: print('   ', f, flush=True)
-    total = sum(r['committed'] for r in out); want = len(EXITS) * len(out)
+    total = sum(r['committed'] for r in out); want = len(EXITS8) * len(out)
     f1 = sum(len(r['proof1']) for r in out); f2 = sum(len(r['proof2']) for r in out)
     ok = total == want and f1 == 0 and f2 == 0
     print(f'RESULT {"PASS" if ok else "FAIL"}: {total} of {want} exits committed in {len(out)} runs; proof1 findings {f1}; proof2 findings {f2}  ({time.time() - t:.0f}s)')
