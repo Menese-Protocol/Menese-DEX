@@ -5505,13 +5505,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     var b0 = 0;
     var b1 = 0;
     if (amt > 0 or q.liquidity > 0) {
+      // The amount is at most the position's liquidity, so burn fails only if the pool's own state is broken. A trap
+      // (no await has run in this message) undoes the row and every other write: an #err would leave them behind.
       switch (P.burn(rec.pool, position, amt)) {
-        case (#err e) return #err("burn: " # e);
+        case (#err e) Runtime.trap("burn: " # e);
         case (#ok((x0, x1))) { b0 := x0; b1 := x1 };
       };
     };
     switch (P.collect(rec.pool, position, U.MAX_U128, U.MAX_U128)) {
-      case (#err e) return #err("collect: " # e);
+      case (#err e) Runtime.trap("collect: " # e);
       case (#ok((c0, c1))) {
         addLeg(r, rec.token0, caller, dest, c0, "withdrawal");
         addLeg(r, rec.token1, caller, dest, c1, "withdrawal");
@@ -5570,8 +5572,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let r = newRow(caller, #exit({ position; what = "lock" }));
     r.result := lockText(until);
     r.stage := #committed;
+    // the reply is read before the await: the lock is written, so the reply is #ok whatever happens after
+    let ?v = positionView(position) else Runtime.trap("lockPosition: the position's view is missing");
     await* advance(r);
-    let ?v = positionView(position) else return #err("no position");
     #ok(v);
   };
 
@@ -5596,13 +5599,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null { { owner = caller; subaccount = null } }
     };
     if (q.liquidity > 0) {
+      // As in removeLiquidity: only a broken pool state fails here, and a trap (no await yet) undoes the row and the
+      // fee update.
       switch (P.burn(rec.pool, position, 0)) {
-        case (#err e) return #err("update: " # e);
+        case (#err e) Runtime.trap("update: " # e);
         case (#ok _) {}
       };
     };
     switch (P.collect(rec.pool, position, if take0 U.MAX_U128 else 0, if take1 U.MAX_U128 else 0)) {
-      case (#err e) return #err("collect: " # e);
+      case (#err e) Runtime.trap("collect: " # e);
       case (#ok((c0, c1))) {
         addLeg(r, rec.token0, caller, dest, c0, "fees");
         addLeg(r, rec.token1, caller, dest, c1, "fees");
@@ -5671,8 +5676,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null { { owner = caller; subaccount = null } }
     }, total, "merged claims", false, true);
     for (g in List.values(merged)) { g.state := #merged(r.legs[0]) };
+    // the merged leg, read before the await (legs are never deleted while their row is kept): the reply is #ok
+    let ?g = Map.get(legs, Nat.compare, r.legs[0]) else Runtime.trap("mergeClaims: the merged leg is missing");
     await* advance(r);
-    let ?g = Map.get(legs, Nat.compare, r.legs[0]) else return #err("leg");
     #ok(legView(g));
   };
 
