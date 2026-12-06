@@ -107,7 +107,7 @@ SETTING_TYPES = {'feeTiers': Vec(Nat), 'hubs': Vec(Prin), 'launchQuote': Prin, '
 # src/Settings.mo hasMoney: the settings that move money or charge, set through dao_fee_settings; every other one is
 # a trading setting, set through dao_settings
 MONEY_SETTINGS = {'daoFeeDen', 'feeTiers', 'settingsDelaySec', 'curveFeeBps', 'launchQuote', 'graduationTarget', 'launchSupply',
-                  'creatorFeeBps', 'launchPoolFee', 'launchFee', 'launchCycles', 'launchController', 'feeSplitter', 'snsRoot'}
+                  'creatorFeeBps', 'launchPoolFee', 'launchFee', 'launchCycles', 'launchController', 'feeSplitter', 'snsRoot', 'maxLauncherShareBps'}
 ListArg = Rec({'ledger': Prin, 'minPosition': Nat, 'delist': Types.Bool})
 
 

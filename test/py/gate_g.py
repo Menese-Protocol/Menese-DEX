@@ -347,7 +347,7 @@ def method_of(p):
     m = re.search(r'target_method_name = opt "(\w+)"', p['text'])
     if m: return m.group(1)
     return {1200: 'dao_settings', 1201: 'dao_fee_settings', 1202: 'dao_list_token', 1203: 'dao_pause', 1204: 'dao_breaker',
-            1205: 'dao_launch_wasm', 1206: 'dao_pay'}[p['fid']]
+            1205: 'dao_launch_wasm', 1206: 'dao_pay', 1207: 'dao_register_launcher', 1208: 'dao_remove_launcher'}[p['fid']]
 
 
 def expected_words(arg):

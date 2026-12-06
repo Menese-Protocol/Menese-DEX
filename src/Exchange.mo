@@ -326,6 +326,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
   let daoBook = Map.empty<Principal, Nat>(); // the DAO's funds outside pools: launch fees, curve fees, its share of launch-pool fees
+  /// Launcher shares: a registered launcher that opens a pool may name an account that takes a
+  /// share of the DAO's part of that pool's fees. The share is fixed at the opening (nobody can raise it later), comes
+  /// out of the DAO's part only, and is moved into shareBook where collectPoolDao moves the rest into daoBook.
+  public type Share = { to : Account; bps : Nat };
+  let launchers = Map.empty<Principal, Nat>(); // launcher -> its largest share, in basis points of the DAO's part
+  let poolShare = Map.empty<Nat, Share>(); // pool -> its share
+  let shareBook = Map.empty<Text, (Account, Principal, Nat)>(); // shareKey -> (account, token, amount owed)
+  let shareTotal = Map.empty<Principal, Nat>(); // token -> the sum of shareBook in that token (the books count it)
+  let openShares = Map.empty<Nat, Share>(); // row -> the share its opening asks for, until the add commits or refunds
+  /// The cap on every launcher's share, in basis points of the DAO's part. A money setting, held outside Settings.
+  var maxLauncherShareBps : Nat = S.MAX_LAUNCHER_SHARE_BPS_DEFAULT;
+  var pendingMaxLauncherShareBps : ?Nat = null;
   var launchWasm : ?Blob = null;
   var launchWasmHash : ?Blob = null;
   var pendingSettings : ?{ settings : S.Settings; at : Nat64 } = null;
@@ -743,6 +755,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case (?v) { snsRoot := v; pendingSnsRoot := null };
           case null {}
         };
+        switch (pendingMaxLauncherShareBps) {
+          case (?v) { maxLauncherShareBps := v; pendingMaxLauncherShareBps := null };
+          case null {}
+        };
         switch (pendingStanding) {
           case (?v) { standingSet := v; pendingStanding := null };
           case null {}
@@ -1099,7 +1115,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       if (x.token1 == tk) res += x.pool.reserve1;
     };
     for (l in Map.values(launches)) { res += curveHolds(l, tk) };
-    let total = res + get(daoBook, tk) + get(escrow, tk) + get(owed, tk);
+    let total = res + get(daoBook, tk) + get(shareTotal, tk) + get(escrow, tk) + get(owed, tk);
     var out = 0;
     for (lid in Map.keys(openLegs)) {
       switch (Map.get(legs, Nat.compare, lid)) {
@@ -3030,6 +3046,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   func commitAdd(r : Row, q : AddReq, refundAll : Text -> ()) {
+    // the share this opening asks for: taken here, so a refund below leaves no entry behind
+    let shareAsk = Map.take(openShares, Nat.compare, r.id);
     if (paused) return refundAll("deposits paused");
     if (now() > q.deadline) return refundAll("deadline passed");
     // Find or open the pool (opening happens here, after payment, so a failed payment leaves nothing).
@@ -3044,12 +3062,17 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (null, ?o) {
         switch (Map.get(pairs, Text.compare, pairKey(o.token0, o.token1, o.fee))) {
           case (?pid) {
+            if (shareAsk != null) return refundAll("this pool was opened by another call first; a share is named only by the call that opens the pool");
             switch (Map.get(pools, Nat.compare, pid)) {
               case (?x) x;
               case null return refundAll("no pool");
             };
           };
           case null {
+            switch (shareRefusal(r.caller, shareAsk)) {
+              case (?e) return refundAll(e);
+              case null {};
+            };
             if (not S.hasTier(settings, o.fee)) return refundAll("fee level not open");
             if (onCurve(o.token0) or onCurve(o.token1)) return refundAll("a launch token trades on its curve until it graduates");
             let ?pool = P.create(newId(), o.fee, o.sqrtPriceX96, settings.daoFeeDen) else return refundAll("bad price");
@@ -3079,6 +3102,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           Map.add(rings, Nat.compare, p.id, SO.newRing(sec(now())));
           Map.add(activity, Nat.compare, p.id, newRings(now()));
           Map.add(pairs, Text.compare, pairKey(rec.token0, rec.token1, p.fee), p.id);
+          switch shareAsk {
+            case (?sh) Map.add(poolShare, Nat.compare, p.id, sh);
+            case null {};
+          };
         };
         Map.add(positions, Nat.compare, posId, { owner = r.caller; pool = p.id; locked = false });
         own(r.caller, posId, a0, a1);
@@ -3102,7 +3129,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   public type AddArgs = {
     pool : ?Nat;
-    open : ?{ tokenA : Principal; tokenB : Principal; fee : Nat; sqrtPriceX96 : Nat };
+    /// open a pool; a registered launcher may name a share of the DAO's part of its fees
+    open : ?{ tokenA : Principal; tokenB : Principal; fee : Nat; sqrtPriceX96 : Nat; share : ?Share };
     lower : Int;
     upper : Int;
     amount0 : Nat;
@@ -3141,6 +3169,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not subOk(a.fromSubaccount)) return #err(SUB_MSG);
     if (paused) return #err("deposits paused");
+    let shareAsk : ?Share = switch (a.pool, a.open) {
+      case (null, ?o) o.share;
+      case (?_, ?o) { if (o.share != null) return #err("a share is named only by the call that opens the pool") else null };
+      case _ null;
+    };
+    switch (shareRefusal(caller, shareAsk)) {
+      case (?e) return #err(e);
+      case null {};
+    };
     let (t0, t1, open) = switch (a.pool, a.open) {
       case (?pid, _) {
         let ?rec = Map.get(pools, Nat.compare, pid) else return #err("no pool");
@@ -3196,11 +3233,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?e, _) return #err(e);
       case (_, ?e) return #err(e);
     };
+    switch (shareRefusal(caller, shareAsk)) {
+      case (?e) return #err(e);
+      case null {};
+    };
     let deadline = now() + Nat64.fromNat(Nat.min(switch (a.deadlineSec) {
       case (?d) d;
       case null settings.defaultDeadlineSec;
     }, 86_400) * 1_000_000_000);
     let r = newRow(caller, #add({ pool = a.pool; open; lower = a.lower; upper = a.upper; amount0 = a.amount0; amount1 = a.amount1; minLiquidity = a.minLiquidity; deadline }));
+    switch shareAsk {
+      case (?sh) Map.add(openShares, Nat.compare, r.id, { to = normAccount(sh.to); bps = sh.bps });
+      case null {};
+    };
     let from = { owner = caller; subaccount = a.fromSubaccount };
     if (a.amount0 > 0) ignore newPull(r, t0, from, a.amount0);
     if (a.amount1 > 0) ignore newPull(r, t1, from, a.amount1);
@@ -4395,6 +4440,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       } };
       case null {};
     };
+    switch (c.maxLauncherShareBps) {
+      case (?v) { switch (S.maxLauncherShareBpsCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
     let baseStd = switch (pendingStanding) {
       case (?v) v;
       case null standingSet;
@@ -4487,7 +4539,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       case null d4;
     };
-    #ok((s, ret, std, mods, d5 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
+    let d6 = switch (c.maxLauncherShareBps) {
+      case (?v) {
+        let was = switch (pendingMaxLauncherShareBps) {
+          case (?p) p;
+          case null maxLauncherShareBps;
+        };
+        let t = "maxLauncherShareBps " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d5 == "") t else d5 # "; " # t;
+      };
+      case null d5;
+    };
+    #ok((s, ret, std, mods, d6 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
@@ -4525,6 +4588,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingSnsRoot := (switch (c.snsRoot) {
           case (?v) ?v;
           case null pendingSnsRoot;
+        });
+        pendingMaxLauncherShareBps := (switch (c.maxLauncherShareBps) {
+          case (?v) ?v;
+          case null pendingMaxLauncherShareBps;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -4567,6 +4634,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingSnsRoot := (switch (c.snsRoot) {
           case (?v) ?v;
           case null pendingSnsRoot;
+        });
+        pendingMaxLauncherShareBps := (switch (c.maxLauncherShareBps) {
+          case (?v) ?v;
+          case null pendingMaxLauncherShareBps;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -5005,19 +5076,194 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   // DAO fees: the pools' DAO parts are collected into the DAO book, and the tokens the fee splitter shares are
   // sent to it.
 
-  /// The DAO part still inside the pools, for one token.
+  /// The launcher's part of a pool's DAO part `amt`: rounded down, so the rounding stays with the DAO.
+  func shareOf(pid : Nat, amt : Nat) : Nat {
+    switch (Map.get(poolShare, Nat.compare, pid)) {
+      case (?sh) amt * sh.bps / 10_000;
+      case null 0;
+    };
+  };
+  /// The DAO part still inside the pools, for one token, less the launchers' shares of it.
   func poolDao(tk : Principal) : Nat {
     var n = 0;
-    for (x in Map.values(pools)) { if (x.token0 == tk) n += x.pool.dao0; if (x.token1 == tk) n += x.pool.dao1 };
+    for (x in Map.values(pools)) {
+      if (x.token0 == tk) n += x.pool.dao0 - shareOf(x.pool.id, x.pool.dao0);
+      if (x.token1 == tk) n += x.pool.dao1 - shareOf(x.pool.id, x.pool.dao1);
+    };
     n;
   };
-  /// Moves the pools' DAO part of one token into the DAO book. The books' total is unchanged.
+  /// Moves a pool's DAO part `amt` of token `tk` out of its reserve: the launcher's share into shareBook, the rest into
+  /// the DAO book. The books' total is unchanged.
+  func movePoolDao(pid : Nat, tk : Principal, amt : Nat) {
+    let sh = shareOf(pid, amt);
+    if (sh > 0) {
+      switch (Map.get(poolShare, Nat.compare, pid)) {
+        case (?s) creditShare(s.to, tk, sh);
+        case null {};
+      };
+    };
+    addTo(daoBook, tk, amt - sh : Nat);
+  };
+  /// Moves the pools' DAO part of one token into the DAO book and the launchers' shares. The books' total is unchanged.
   func collectPoolDao(tk : Principal) {
     for (x in Map.values(pools)) {
       let p = x.pool;
-      if (x.token0 == tk and p.dao0 > 0) { p.reserve0 -= p.dao0; addTo(daoBook, tk, p.dao0); p.dao0 := 0 };
-      if (x.token1 == tk and p.dao1 > 0) { p.reserve1 -= p.dao1; addTo(daoBook, tk, p.dao1); p.dao1 := 0 };
+      if (x.token0 == tk and p.dao0 > 0) { p.reserve0 -= p.dao0; movePoolDao(p.id, tk, p.dao0); p.dao0 := 0 };
+      if (x.token1 == tk and p.dao1 > 0) { p.reserve1 -= p.dao1; movePoolDao(p.id, tk, p.dao1); p.dao1 := 0 };
     };
+  };
+
+  // Launcher shares.
+
+  /// A 32-byte subaccount of zeros is the default account, as ICRC-1 defines it.
+  func normAccount(a : Account) : Account {
+    switch (a.subaccount) {
+      case (?b) { if (Blob.toArray(b) == Array.repeat<Nat8>(0, 32)) { { owner = a.owner; subaccount = null } } else a };
+      case null a;
+    };
+  };
+  func shareKey(a : Account, tk : Principal) : Text {
+    let n = normAccount(a);
+    Principal.toText(n.owner) # "/" # (switch (n.subaccount) {
+      case (?b) hex(b);
+      case null "";
+    }) # "/" # Principal.toText(tk);
+  };
+  func creditShare(a : Account, tk : Principal, v : Nat) {
+    let k = shareKey(a, tk);
+    let was = switch (Map.get(shareBook, Text.compare, k)) {
+      case (?(_, _, n)) n;
+      case null 0;
+    };
+    Map.add(shareBook, Text.compare, k, (normAccount(a), tk, was + v));
+    addTo(shareTotal, tk, v);
+  };
+  /// Why a share asked for by `caller` at a pool's opening is refused now, or null (no share asked is never refused).
+  func shareRefusal(caller : Principal, ask : ?Share) : ?Text {
+    let ?sh = ask else return null;
+    let ?cap = Map.get(launchers, Principal.compare, caller) else return ?"only a registered launcher names a share";
+    if (sh.bps == 0) return ?"a share of 0 basis points: leave the share out";
+    if (sh.bps > cap) return ?("above this launcher's largest share of " # Nat.toText(cap) # " basis points");
+    if (sh.bps > maxLauncherShareBps) return ?("above maxLauncherShareBps of " # Nat.toText(maxLauncherShareBps) # " basis points");
+    if (not acctOk(?sh.to)) return ?SUB_MSG;
+    if (Principal.isAnonymous(sh.to.owner)) return ?"the share's account is anonymous";
+    null;
+  };
+
+  public type LauncherArg = { launcher : Principal; maxShareBps : Nat };
+  func launcherPlain(a : LauncherArg) : { #ok : Text; #err : Text } {
+    if (Principal.isAnonymous(a.launcher) or a.launcher == self_() or a.launcher == Principal.fromText("aaaaa-aa")) return #err("not a launcher's principal");
+    if (a.maxShareBps == 0 or a.maxShareBps > maxLauncherShareBps) return #err("maxShareBps from 1 to maxLauncherShareBps (" # Nat.toText(maxLauncherShareBps) # ")");
+    let was = switch (Map.get(launchers, Principal.compare, a.launcher)) {
+      case (?b) " (was " # Nat.toText(b) # ")";
+      case null " (new)";
+    };
+    #ok("Register " # Principal.toText(a.launcher) # " as a launcher: a pool it opens may give an account up to " # Nat.toText(a.maxShareBps) # " basis points of the DAO's part of that pool's fees" # was);
+  };
+  public shared func validate_dao_register_launcher(a : LauncherArg) : async Validation { val(launcherPlain(a)) };
+  public shared ({ caller }) func dao_register_launcher(a : LauncherArg) : async () {
+    requireGov(caller);
+    switch (launcherPlain(a)) {
+      case (#err e) Runtime.trap(e);
+      case (#ok _) {};
+    };
+    Map.add(launchers, Principal.compare, a.launcher, a.maxShareBps);
+  };
+  func unlauncherPlain(p : Principal) : { #ok : Text; #err : Text } {
+    if (Map.get(launchers, Principal.compare, p) == null) return #err("not a registered launcher");
+    #ok("Remove " # Principal.toText(p) # " from the launchers: pools it opens from now on take no share; the shares of the pools it opened stay");
+  };
+  public shared func validate_dao_remove_launcher(p : Principal) : async Validation { val(unlauncherPlain(p)) };
+  public shared ({ caller }) func dao_remove_launcher(p : Principal) : async () {
+    requireGov(caller);
+    switch (unlauncherPlain(p)) {
+      case (#err e) Runtime.trap(e);
+      case (#ok _) {};
+    };
+    Map.remove(launchers, Principal.compare, p);
+  };
+
+  /// The account named by a pool's share moves it to another account. Nobody changes its basis points.
+  public shared ({ caller }) func setShareAccount(pool : Nat, to : Account) : async { #ok : Share; #err : Text } {
+    if (not B.id(pool)) return #err(B.ID_MSG);
+    if (not acctOk(?to)) return #err(SUB_MSG);
+    if (Principal.isAnonymous(to.owner)) return #err("the share's account is anonymous");
+    let ?sh = Map.get(poolShare, Nat.compare, pool) else return #err("this pool has no share");
+    if (sh.to.owner != caller) return #err("only the share's account moves it");
+    let next = { to = normAccount(to); bps = sh.bps };
+    Map.add(poolShare, Nat.compare, pool, next);
+    let r = newRow(caller, #exit({ position = 0; what = "share account" }));
+    r.result := "pool " # Nat.toText(pool) # " share to " # Principal.toText(to.owner);
+    r.stage := #committed;
+    await* advance(r);
+    #ok(next);
+  };
+
+  /// Take what a share account is owed in one token (an exit, docs/INVARIANTS.md): `subaccount` names which of the
+  /// caller's accounts, `to` where it is paid (that same account by default). Refused when the amount is at or below
+  /// the ledger fee; it stays and keeps adding up.
+  public shared ({ caller }) func collectShare(token : Principal, subaccount : ?Blob, to : ?Account) : async { #ok : Receipt; #err : Text } {
+    if (not subOk(subaccount) or not acctOk(to)) return #err(SUB_MSG);
+    let mine = normAccount({ owner = caller; subaccount });
+    let k = shareKey(mine, token);
+    // what is owed: the book, and the share of the DAO part still inside the pools; every refusal comes before any write
+    let booked = switch (Map.get(shareBook, Text.compare, k)) {
+      case (?(_, _, n)) n;
+      case null 0;
+    };
+    if (booked + shareInPools(mine, token) == 0) return #err("no share owed in this token");
+    if (booked + shareInPools(mine, token) <= feeOf(token)) return #err("the share owed is at or below the ledger fee; it stays and keeps adding up");
+    collectPoolDao(token);
+    let ?(_, _, amt) = Map.get(shareBook, Text.compare, k) else Runtime.trap("share book: the collected share is missing");
+    Map.remove(shareBook, Text.compare, k);
+    subFrom(shareTotal, token, amt);
+    let r = newRow(caller, #exit({ position = 0; what = "share" }));
+    addLeg(r, token, caller, switch to { case (?x) x; case null mine }, amt, "launcher share");
+    r.stage := #committed;
+    await* advance(r);
+    #ok(receipt(r));
+  };
+
+  /// The share of account `a` in token `tk` still inside the pools' DAO parts.
+  func shareInPools(a : Account, tk : Principal) : Nat {
+    var n = 0;
+    for (x in Map.values(pools)) {
+      switch (Map.get(poolShare, Nat.compare, x.pool.id)) {
+        case (?sh) {
+          if (shareKey(sh.to, tk) == shareKey(a, tk)) {
+            if (x.token0 == tk) n += shareOf(x.pool.id, x.pool.dao0);
+            if (x.token1 == tk) n += shareOf(x.pool.id, x.pool.dao1);
+          };
+        };
+        case null {};
+      };
+    };
+    n;
+  };
+
+  public query func getLaunchers() : async { maxLauncherShareBps : Nat; pending : ?Nat; launchers : [(Principal, Nat)] } {
+    { maxLauncherShareBps; pending = pendingMaxLauncherShareBps; launchers = Iter.toArray(Map.entries(launchers)) };
+  };
+  /// What each share account of `owner` is owed, per token, including the part still inside the pools.
+  public query func myShares(owner : Principal) : async [{ account : Account; token : Principal; owed : Nat; inPools : Nat }] {
+    let out = List.empty<{ account : Account; token : Principal; owed : Nat; inPools : Nat }>();
+    for ((_, (a, tk, n)) in Map.entries(shareBook)) {
+      if (a.owner == owner) List.add(out, { account = a; token = tk; owed = n; inPools = 0 });
+    };
+    for (x in Map.values(pools)) {
+      switch (Map.get(poolShare, Nat.compare, x.pool.id)) {
+        case (?sh) {
+          if (sh.to.owner == owner) {
+            for ((tk, d) in [(x.token0, x.pool.dao0), (x.token1, x.pool.dao1)].values()) {
+              let v = shareOf(x.pool.id, d);
+              if (v > 0) List.add(out, { account = sh.to; token = tk; owed = 0; inPools = v });
+            };
+          };
+        };
+        case null {};
+      };
+    };
+    List.toArray(out);
   };
 
   type Splitter = actor { books : shared query () -> async [{ token : Principal }] };
@@ -5859,6 +6105,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     fg1 : Nat;
     ticks : Nat;
     positions : Nat;
+    /// the account taking a share of the DAO's part, and its basis points
+    share : ?Share;
   };
   func poolView(x : PoolRec) : PoolView {
     let p = x.pool;
@@ -5878,6 +6126,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       fg1 = p.fg1;
       ticks = Map.size(p.ticks);
       positions = Map.size(p.positions);
+      share = Map.get(poolShare, Nat.compare, p.id);
     };
   };
   public query func getPool(id : Nat) : async ?PoolView {
@@ -5943,7 +6192,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   func natsBytes(v : [Nat]) : Nat { var n = natBytes(v.size()); for (x in v.values()) n += natBytes(x); n };
 
   func poolViewBytes(v : PoolView) : Nat {
-    natBytes(v.id) + prinBytes(v.token0) + prinBytes(v.token1) + natBytes(v.fee) + natBytes(v.sqrtPriceX96) + intBytes(v.tick) + natBytes(v.liquidity) + natBytes(v.reserve0) + natBytes(v.reserve1) + natBytes(v.dao0) + natBytes(v.dao1) + natBytes(v.fg0) + natBytes(v.fg1) + natBytes(v.ticks) + natBytes(v.positions);
+    natBytes(v.id) + prinBytes(v.token0) + prinBytes(v.token1) + natBytes(v.fee) + natBytes(v.sqrtPriceX96) + intBytes(v.tick) + natBytes(v.liquidity) + natBytes(v.reserve0) + natBytes(v.reserve1) + natBytes(v.dao0) + natBytes(v.dao1) + natBytes(v.fg0) + natBytes(v.fg1) + natBytes(v.ticks) + natBytes(v.positions) + (switch (v.share) {
+      case (?sh) 1 + prinBytes(sh.to.owner) + 34 + natBytes(sh.bps);
+      case null 1;
+    });
   };
   func launchViewBytes(v : LaunchView) : Nat {
     natBytes(v.id) + prinBytes(v.creator) + textBytes(v.name) + textBytes(v.symbol) + (switch (v.ledger) {
@@ -6050,6 +6302,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         for (l in Map.values(launches)) { res += curveHolds(l, tk) };
         res += get(daoBook, tk);
+        res += get(shareTotal, tk);
         let e = get(escrow, tk);
         let o = get(owed, tk);
         ?{ token = tk; reserves = res; escrow = e; owed = o; total = res + e + o; inFlight = t.inFlight };
@@ -6229,6 +6482,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       for (l in Map.values(launches)) { res += curveHolds(l, tk) };
       res += get(daoBook, tk);
+      res += get(shareTotal, tk);
       let e = get(escrow, tk);
       let o = get(owed, tk);
       List.add(out, { token = tk; reserves = res; escrow = e; owed = o; total = res + e + o; inFlight = t.inFlight });
@@ -6303,6 +6557,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           };
           for ((t, v) in Map.entries(daoBook)) {
             if (v > 0) { if (want()) s #= debug_show (("dao", t, v)); if (more) break booksLoop };
+          };
+          for ((k, (_, _, v)) in Map.entries(shareBook)) {
+            if (v > 0) { if (want()) s #= debug_show (("share", k, v)); if (more) break booksLoop };
           };
         };
       };
@@ -7856,6 +8113,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #removeLiquidity : () -> (Nat, ?Nat, ?Account);
       #collectFees : () -> (Nat, ?Account);
       #takeClaim : () -> (Nat, ?Account);
+      #collectShare : () -> (Principal, ?Blob, ?Account);
+      #setShareAccount : () -> (Nat, Account);
+      #getLaunchers : () -> ();
+      #myShares : () -> Principal;
+      #dao_register_launcher : () -> LauncherArg;
+      #validate_dao_register_launcher : () -> LauncherArg;
+      #dao_remove_launcher : () -> Principal;
+      #validate_dao_remove_launcher : () -> Principal;
       #lockPosition : () -> (Nat, ?Nat64);
       #mergeClaims : () -> (Principal, ?Account);
       #runSweep : () -> ();
@@ -7914,16 +8179,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
-      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument
       case (#activateSettings _ or #forwardDaoFees _ or #runSweep _ or #clearRounds _) arg.size() <= 64;
       // governance's doors and the validators of its proposals
-      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_settings _) isGov(caller);
+      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_settings _) isGov(caller);
       // paidRead is for canisters only: users read the queries, which are free
       case (#paidRead _) false;
       // a method without an arm of its own is refused at ingress until it has one (test/py/inspect_lint.py)
