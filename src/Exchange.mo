@@ -7601,6 +7601,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     r.result := "standing order " # Nat.toText(o.id) # " " # why # ": " # Nat.toText(o.left) # " returned";
     r.stage := #committed;
     o.left := 0;
+    o.rows := Array.concat<Nat>(o.rows, [r.id]); // the order's view lists the row that returned what was left
     ?r;
   };
 
@@ -7862,6 +7863,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     nextAt : ?Nat64;
     slicesDone : Nat;
     placeRow : Nat;
+    /// the order's fill rows, then the row that returned what was left (on cancel, expiry, finish or a fill
+    /// below the fee), so every payout of the order has its row here
     rows : [Nat];
     fires : [Fire];
     firings : Nat;

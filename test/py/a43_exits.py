@@ -78,6 +78,7 @@ def run_state(state, upgraded):
             p1.append(f'{name}: refused: {str(st)[:200]}'); continue
         ok = st['ok']
         if name == 'cancel order' and ok.get('stage', '').startswith('in round'): e.step_until_out_of_rounds([c['order']])
+        if name == 'standing cancel' and not ok.get('rows'): p1.append(f'standing cancel: no row in the reply: {str(ok)[:400]}'); continue
         rows[name] = ('row', c['order']) if name == 'cancel order' else ('row', ok['rows'][-1]) if name == 'standing cancel' \
             else [g['id'] for g in ok['legs']] if 'legs' in ok else [ok['id']]
         if not exit_legs(e, rows[name]): p1.append(f'{name}: no payout written'); continue
