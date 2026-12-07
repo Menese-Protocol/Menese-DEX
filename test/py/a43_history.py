@@ -100,11 +100,12 @@ def main(run_dir):
 
     # 2: 30 hours of swaps, two days of buckets
     INFO['30h swaps not ok'] = []
-    routed = []
+    routed, direct = [], []
     for h in range(30):
         for k in range(3):
             x = e.swap(users[h % 4], t0 if (h + k) % 2 else t1, (1 + k) * E, [pA], t1 if (h + k) % 2 else t0)
             if 'ok' not in x: INFO['30h swaps not ok'].append((h, k, 'pA', str(x)[:160]))
+            elif not x['ok']['stage'].startswith('in '): direct.append(x['ok']['row'])
             if h % 3 == 0:
                 x = e.swap(users[(h + 1) % 4], t0, E, [pA, pB], t2)
                 if 'ok' not in x: INFO['30h swaps not ok'].append((h, k, 'pA,pB', str(x)[:160]))
@@ -119,6 +120,13 @@ def main(run_dir):
     e.settle()
     f, info = HC.check(e, [pA, pB])
     INFO['check_after_30h'] = info
+    # line 1 over every swap of the loop filled at once on pA: exactly one log row of kind swap carries its row id
+    logA = HC.all_steps(e, pA)[0]
+    by_row = {}
+    for x in logA:
+        if HC.variant(x['kind']) == 'swap': by_row[x['row']] = by_row.get(x['row'], 0) + 1
+    missing = [rid for rid in direct if by_row.get(rid) != 1]
+    line(1, len(direct) >= 20 and not missing, f'swaps filled at once in the 30 hours: {len(direct)}; without exactly one log row: {missing[:10]}')
     INFO['routed swaps after 30h (row, stage, result, legs)'] = [
         (rid, v[0]['stage'], v[0]['result'], [(g['why'], g['amount'], pstr(g['token'])) for g in v[0]['legs']])
         for rid in routed[:12] for v in [e.q(e.x, 'getRow', (Nat, rid))] if v]
@@ -173,16 +181,24 @@ def main(run_dir):
     e.settle()
     R2 = {p: HC.all_steps(e, p)[0] for p in pids}
     line(4, all(R2[p][:len(R0[p])] == R0[p] and len(R2[p]) == len(R0[p]) + 10 for p in pids), f'more rows: {[(len(R0[p]), len(R2[p])) for p in pids]}')
-    # a second move once the log grows again, to the same archive
-    while e.q(e.x, 'getHistoryInfo')['swapRows'] < e.q(e.x, 'getHistoryInfo')['swapBase'] + 3 * 256 + 10:
-        e.swap(b, t0, E, [pA, pB], t2)
+    # a second move once the log grows again, to the same archive. The clock stays still while the log grows, so no
+    # move runs meanwhile; the log then holds more whole pages than one move call takes (MOVE_PAGES = 16) plus two,
+    # so the first call moves 16 pages and whole pages stay behind it (the case test/plants/archive_drop_page.py needs)
+    grow_to = e.q(e.x, 'getHistoryInfo')['swapBase'] + (16 + 3) * 256 + 10
+    while e.q(e.x, 'getHistoryInfo')['swapRows'] < grow_to:
+        x = e.swap(b, t0, E // 100, [pA, pB], t2)
+        if 'ok' not in x: raise AssertionError(f'growing the log: a swap was refused: {str(x)[:200]}')
     # the sweep runs on its timer: the clock moves so that it runs (moves are made by its archive task)
     e.settle()
     for _ in range(5): e.p.advance_time(6 * 10 ** 9); e.run(4)
     hi2 = e.q(e.x, 'getHistoryInfo')
-    R3 = {p: HC.all_steps(e, p)[0] for p in pids}
-    line(4, hi2['swapBase'] > hi['swapBase'] and len(hi2['archives']) == 1 and all(R3[p][:len(R2[p])] == R2[p] for p in pids),
-         f'second move: base {hi["swapBase"]} -> {hi2["swapBase"]}; archives {len(hi2["archives"])}; info after {hi2}')
+    try:
+        R3 = {p: HC.all_steps(e, p)[0] for p in pids}
+        f3, _info3 = HC.check(e, pids)     # every row of each pool, seqs 0..n-1, across the archive, candles from the log
+    except AssertionError as ex:
+        R3, f3 = {p: [] for p in pids}, [f'reading the log failed: {ex}']
+    line(4, hi2['swapBase'] >= hi['swapBase'] + 16 * 256 and len(hi2['archives']) == 1 and all(R3[p][:len(R2[p])] == R2[p] for p in pids) and not f3,
+         f'second move: base {hi["swapBase"]} -> {hi2["swapBase"]}; archives {len(hi2["archives"])}; findings {f3[:3]}; info after {hi2}')
 
     # 5: compaction
     pos = pos_id(e.add(c, pA, -6000, 6000, 50 * E, 50 * E)['ok'])

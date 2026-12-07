@@ -2,7 +2,7 @@
 
   python3 test/py/regress.py <run_dir>
 """
-import os, sys, json, time
+import os, re, sys, json, time
 sys.path.insert(0, os.path.dirname(__file__))
 from xc import *
 import v3ref as R
@@ -248,6 +248,7 @@ def r5(at_commit):
     e.remove(att, posid); e.settle()
     g = gains(before, holdings(e, att))
     fees = (pos['owed0'], pos['owed1'])
+    how = re.sub(r'^E_[A-Z0-9_]+: ', '', how)   # refusal texts carry their code from src/Refuse.mo
     ok = all(x <= 0 for x in g) and how.startswith(('refused', 'output below')) and e.books_ok() and all(a for _, a in e.q(e.x, 'audits'))
     check(f'R5 refunded swap gives no fees ({"refused at commit" if at_commit else "refused before payment"})', ok,
           f'swap: {how}; attacker gain token0 {g[0]} token1 {g[1]}; fees owed to the range before withdrawal {fees}')

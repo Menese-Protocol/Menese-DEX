@@ -149,7 +149,11 @@ def world(shared):
 
 
 def main(run_dir):
-    S = world(True); N = world(False)
+    try:
+        S = world(True); N = world(False)
+    except ValueError as ex:      # a call the exchange rejected (a trap): a finding, recorded, not a test error
+        line('trap', False, f'a call was rejected by the exchange: {str(ex)[:300]}')
+        S = N = {'lp': None, 'books': [False]}
     line(2, S['lp'] == N['lp'] and S['lp'], f'LP fees with a share {S["lp"]} without {N["lp"]}')
     line(6, all(S['books']) and all(N['books']), f'books {S["books"]} {N["books"]}')
     res = {'lines': LINES, 'pass': all(LINES.values()) and len(LINES) == 6, 'lp': S['lp']}

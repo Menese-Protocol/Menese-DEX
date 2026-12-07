@@ -12,6 +12,7 @@ from xc import *
 import blockcheck as BC
 
 E = 10 ** 8
+NOTES_SETTINGS = []   # rounds the settings stage waited after the quiet check (information)
 
 
 def setup():
@@ -150,8 +151,16 @@ def stage_settings():
     e.stop_upgrade_start()
     e.p.set_time(at + 10 ** 9)
     def extra():
+        # After an upgrade to a different module (the steady twin of a migrating build, XC_UPGRADE_WASM) PocketIC
+        # answers the canister's first messages 3 rounds later than after an upgrade to the same module (measured:
+        # an explicit activateSettings is answered at tick 4, not 1; every tick takes milliseconds). So the stage
+        # gives the canister up to 10 rounds, without moving the clock, before it reads the setting, and records them.
+        k = 0
+        while e.q(e.x, 'getSettings')['roundSec'] != 30 and k < 10:
+            e.run(1); k += 1
+        NOTES_SETTINGS.append(k)
         s = e.q(e.x, 'getSettings')
-        return [] if s['roundSec'] == 30 else [f'pending setting not active after the delay (roundSec {s["roundSec"]})']
+        return [] if s['roundSec'] == 30 else [f'pending setting not active after the delay (roundSec {s["roundSec"]}, {k} more rounds)']
     return finish(e, pid, 'settings pending', [], extra)
 
 
@@ -289,4 +298,4 @@ if __name__ == '__main__':
         print(('PASS ' if not r['proof1'] and not r['proof2'] else 'FAIL ') + r['stage'], {k: v for k, v in r.items() if k not in ('stage',)}, flush=True)
     n = sum(1 for r in rep if not r['proof1'] and not r['proof2'])
     print(f'RESULT {n} of {len(rep)} stages  ({time.time() - t:.0f}s)')
-    json.dump({'pass': n == len(rep), 'stages': rep}, open(os.path.join(run_dir, 'upgrade.json'), 'w'), indent=1, default=str)
+    json.dump({'pass': n == len(rep), 'stages': rep, 'settings stage: rounds waited after the quiet check': NOTES_SETTINGS}, open(os.path.join(run_dir, 'upgrade.json'), 'w'), indent=1, default=str)
