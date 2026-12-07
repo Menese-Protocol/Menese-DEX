@@ -2,7 +2,7 @@
   1 log rows: a direct swap writes one row on its pool (kind swap, its row id, amount0/amount1 as the pool saw them,
     the pool's price, tick, liquidity and reserves after it); a two-pool swap writes one row on each pool with the
     same row id; a cleared round writes one round row;
-  2 candles: across 30 hours of swaps, the hourly and daily candles recomputed from the log equal the stored ones
+  2 candles: across 30 hours of swaps (each hour's rounds cleared before the clock moves on), the hourly and daily candles recomputed from the log equal the stored ones
     (test/py/history_check.py); the open bucket ends the list; a bucket that ended with no later row is written by the
     sweep;
   3 upgrade: every pool's log, candles and the history sizes read the same after an upgrade;
@@ -25,6 +25,13 @@ HOUR = 3_600 * 10 ** 9
 LINES, INFO = {}, {}
 STEP_FIELDS = {'seq', 'kind', 'pool', 'row', 'time', 'zeroForOne', 'amount0', 'amount1', 'sqrtPriceX96', 'tick', 'liquidity',
                'in0', 'in1', 'fee0', 'fee1', 'reserve0', 'reserve1'}
+
+
+def plain(x):
+    """a decoded value with principals as text: decoded principals compare by identity, not by value"""
+    if isinstance(x, dict): return {k: plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)): return [plain(v) for v in x]
+    return x.to_str() if hasattr(x, 'to_str') else x
 
 
 def line(k, ok, why=''):
@@ -92,16 +99,34 @@ def main(run_dir):
          f'round: stage {st}; round rows {[(x["row"], x["amount0"], x["amount1"]) for x in rr][:3]}; big row {big.get("ok", {}).get("row")}')
 
     # 2: 30 hours of swaps, two days of buckets
+    INFO['30h swaps not ok'] = []
+    routed = []
     for h in range(30):
         for k in range(3):
-            e.swap(users[h % 4], t0 if (h + k) % 2 else t1, (1 + k) * E, [pA], t1 if (h + k) % 2 else t0)
-            if h % 3 == 0: e.swap(users[(h + 1) % 4], t0, E, [pA, pB], t2)
+            x = e.swap(users[h % 4], t0 if (h + k) % 2 else t1, (1 + k) * E, [pA], t1 if (h + k) % 2 else t0)
+            if 'ok' not in x: INFO['30h swaps not ok'].append((h, k, 'pA', str(x)[:160]))
+            if h % 3 == 0:
+                x = e.swap(users[(h + 1) % 4], t0, E, [pA, pB], t2)
+                if 'ok' not in x: INFO['30h swaps not ok'].append((h, k, 'pA,pB', str(x)[:160]))
+                else: routed.append(x['ok']['row'])
+        # the hour's rounds clear (settle moves the clock to their due time) before the clock moves on; a swap whose
+        # round is due after its deadline is refused (DESIGN §7), which would leave pB with no rows
+        e.settle()
         e.p.advance_time(HOUR + 7 * 60 * 10 ** 9); e.run(2)
+    e.settle()
+    # a row in the current hour on both pools, so that each has a bucket still open when the candles are read
+    e.swap(users[0], t0, E, [pA], t1); e.swap(users[1], t0, E, [pA, pB], t2)
     e.settle()
     f, info = HC.check(e, [pA, pB])
     INFO['check_after_30h'] = info
+    INFO['routed swaps after 30h (row, stage, result, legs)'] = [
+        (rid, v[0]['stage'], v[0]['result'], [(g['why'], g['amount'], pstr(g['token'])) for g in v[0]['legs']])
+        for rid in routed[:12] for v in [e.q(e.x, 'getRow', (Nat, rid))] if v]
+    INFO['per pool after 30h'] = {p: {'rows': len(HC.all_steps(e, p)[0]), 'hour candles': len(HC.stored_candles(e, p, 'hour')),
+                                      'hour candles closed': sum(1 for x in HC.stored_candles(e, p, 'hour') if x['seq'])} for p in (pA, pB)}
     hours = HC.stored_candles(e, pA, 'hour')
-    line(2, not f and info['candles'] > 60 and not hours[-1]['seq'] and all(x['seq'] for x in hours[:-1]), f'{f[:3]} {info}; last seq {hours[-1]["seq"] if hours else None}')
+    # pA has rows in each of the 30 hours and in the current one: 30 closed hourly candles and the open one
+    line(2, not f and len(hours) == 31 and not hours[-1]['seq'] and all(x['seq'] for x in hours[:-1]), f'{f[:3]} {info}; pA hourly {len(hours)}; last seq {hours[-1]["seq"] if hours else None}')
     # a quiet bucket: no row after it; the sweep writes it once it has ended
     closed_before = sum(1 for x in HC.stored_candles(e, pB, 'hour') if x['seq'])
     e.p.advance_time(2 * HOUR); e.settle(); e.p.advance_time(6 * 10 ** 9); e.run(4)
@@ -151,17 +176,26 @@ def main(run_dir):
     # a second move once the log grows again, to the same archive
     while e.q(e.x, 'getHistoryInfo')['swapRows'] < e.q(e.x, 'getHistoryInfo')['swapBase'] + 3 * 256 + 10:
         e.swap(b, t0, E, [pA, pB], t2)
-    e.settle(); [e.run(4) for _ in range(3)]
+    # the sweep runs on its timer: the clock moves so that it runs (moves are made by its archive task)
+    e.settle()
+    for _ in range(5): e.p.advance_time(6 * 10 ** 9); e.run(4)
     hi2 = e.q(e.x, 'getHistoryInfo')
     R3 = {p: HC.all_steps(e, p)[0] for p in pids}
     line(4, hi2['swapBase'] > hi['swapBase'] and len(hi2['archives']) == 1 and all(R3[p][:len(R2[p])] == R2[p] for p in pids),
-         f'second move: base {hi["swapBase"]} -> {hi2["swapBase"]}; archives {len(hi2["archives"])}')
+         f'second move: base {hi["swapBase"]} -> {hi2["swapBase"]}; archives {len(hi2["archives"])}; info after {hi2}')
 
     # 5: compaction
     pos = pos_id(e.add(c, pA, -6000, 6000, 50 * E, 50 * E)['ok'])
-    e.swap(a, t0, 3 * E, [pA], t1); e.swap(a, t1, 3 * E, [pA], t0)
-    e.collect(c, pos); e.remove(c, pos, e.position(pos)['liquidity'] // 2)
-    e.swap(a, t0, 2 * E, [pA], t1, min_out=10 ** 30)     # refused at commit: output below the minimum
+    # one direction per round: two opposite swaps in one round net out and the pool earns no fee from them
+    for _ in range(3):
+        e.swap(a, t0, 30 * E, [pA], t1); e.settle()
+        e.swap(a, t1, 30 * E, [pA], t0); e.settle()
+    INFO['collect at 5'] = str(e.collect(c, pos))[:300]
+    e.remove(c, pos, e.position(pos)['liquidity'] // 2)
+    # a refused row: a swap whose round clears after its deadline (refused at the clear, DESIGN §7)
+    # (a large swap waits in a round, as line 1's does; deadlineSec counts seconds from now)
+    INFO['refused at 5'] = str(e.swap(c, t0, 30_000 * E, [pA], t1, deadline=1))[:200]
+    e.p.advance_time(5 * 10 ** 9)
     e.settle()
     for rid in range(e.q(e.x, 'rowCount')):
         v = e.q(e.x, 'getRow', (Nat, rid))
@@ -177,7 +211,7 @@ def main(run_dir):
         compacted += 1
         k = HC.variant(o)
         kinds[k] = kinds.get(k, 0) + 1
-        if v[0]['outcome'] and v[0]['outcome'][0] == o: same += 1
+        if v[0]['outcome'] and plain(v[0]['outcome'][0]) == plain(o): same += 1
         else: diff.append((rid, o, v[0]['outcome']))
     INFO['compaction'] = {'rows_with_outcome': len(before), 'compacted': compacted, 'kinds': kinds, 'differ': diff[:5]}
     line(5, compacted >= len(before) * 9 // 10 and not diff and set(kinds) >= {'added', 'removed', 'collected', 'swapped', 'refused'},
