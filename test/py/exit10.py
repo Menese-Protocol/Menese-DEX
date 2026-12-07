@@ -48,7 +48,7 @@ def setup(tag):
     lr = e.launch(creator, 'Exit token', 'EXIT', 10_000)
     if 'ok' not in lr: raise Fail(f'launch {lr}')
     lid = lr['ok']['id']
-    led = e.view(lid)['ledger'][0]
+    led = e.built(lid)['ledger'][0]
     e.launch_ledgers[led] = 10_000
     b = e.buy(uSell, lid, 5 * E)
     if 'ok' not in b: raise Fail(f'buy {b}')

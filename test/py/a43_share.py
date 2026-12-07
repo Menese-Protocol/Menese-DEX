@@ -13,12 +13,19 @@ sys.path.insert(0, os.path.dirname(__file__))
 from gate_g import *
 
 
+def plain(x):
+    """a decoded value with principals as text: decoded principals compare by identity, not by value"""
+    if isinstance(x, dict): return {k: plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)): return [plain(v) for v in x]
+    return x.to_str() if hasattr(x, 'to_str') else x
+
+
 def my_shares(e, owner):
-    """every entry of myShares(owner), page by page (start from each page's next)"""
+    """every entry of myShares(owner), page by page (start from each page's next), principals as text"""
     out, start = [], 0
     while True:
         r = e.q(e.x, 'myShares', (Prin, owner.to_str()), (Nat, start), (Nat, 100))
-        out += r['items']
+        out += plain(r['items'])
         if not r['next']: return out
         start = r['next'][0]
 
@@ -89,9 +96,10 @@ def world(shared):
     e.swap(T, t0, 2 * 10 ** 6, [pid], t1); e.settle()
     if shared:
         before = my_shares(e, A)
-        r = e.call(A, e.x, 'collectShare', (Prin, t0.to_str()), (Opt(Blob), []), (Opt(Account), []))
-        line(5, 'err' in r and 'below the ledger fee' in r['err'], f'collect below fee: {r}')
-        line(5, my_shares(e, A) == before, 'a refused collect moved the share')
+        rc = e.call(A, e.x, 'collectShare', (Prin, t0.to_str()), (Opt(Blob), []), (Opt(Account), []))
+        line(5, 'err' in rc and 'below the ledger fee' in rc['err'], f'collect below fee: {rc}')
+        after = my_shares(e, A)
+        line(5, after == before, f'a refused collect moved the share: before {before}, after {after}')
     for _ in range(10):
         e.swap(T, t0, 40 * E, [pid], t1); e.swap(T, t1, 40 * E, [pid], t0)
     e.settle()
@@ -125,13 +133,14 @@ def world(shared):
         # myShares reads the owner index (sharePoolsByOwner): after the move the pool is listed for A2 only, once per token
         pa = [x for x in my_shares(e, A) if x['inPools'] or x['owed'] == 0]
         pb = [x for x in my_shares(e, A2) if x['owed'] == 0]
-        line(4, not pa and len(pb) == 2 and {x['token'].to_str() for x in pb} == {t0.to_str(), t1.to_str()},
+        line(4, not pa and len(pb) == 2 and {x['token'] for x in pb} == {t0.to_str(), t1.to_str()},
              f'the owner index after the move: A {pa}, A2 {pb}')
         for _ in range(4): e.swap(T, t0, 40 * E, [pid], t1)
         e.settle()
-        before = (e.pool(pid)['share'], my_shares(e, A2))
+        before = (plain(e.pool(pid)['share']), my_shares(e, A2))
         e.stop_upgrade_start()
-        line(6, (e.pool(pid)['share'], my_shares(e, A2)) == before and before[1], f'share across the upgrade {before}')
+        after = (plain(e.pool(pid)['share']), my_shares(e, A2))
+        line(6, after == before and before[1], f'share across the upgrade: before {before}, after {after}')
         r = e.call(A2, e.x, 'collectShare', (Prin, t0.to_str()), (Opt(Blob), [bytes([7]) * 32]), (Opt(Account), []))
         line(4, 'ok' in r, f'the moved account could not collect: {r}')
         e.settle()

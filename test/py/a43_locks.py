@@ -83,6 +83,7 @@ def main(run_dir):
     launch_module(e, up)
     lr = e.launch(creator, 'Lock token', 'LCK', 10_000)
     lid = lr['ok']['id']
+    e.built(lid)
     e.p.advance_time((G7.OPEN_SEC + 1) * 10 ** 9); e.run(4)
     e.buy(buyer, lid, 3 * G7.TARGET, 0)
     e.settle()

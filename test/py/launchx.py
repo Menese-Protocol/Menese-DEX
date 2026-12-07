@@ -81,6 +81,17 @@ class LEnv(Env):
         v = self.q(self.x, 'getLaunch', (Nat, lid))
         return v[0] if v else None
 
+    BUILDING = ('paying', 'creating', 'installing', 'verifying', 'handing')
+
+    def built(self, lid, limit_s=300):
+        """the launch's view once the sweep has built its ledger (launch() returns while it is built,
+        §1): the clock moves 2 s and three rounds run until the stage leaves the build, at most limit_s seconds"""
+        for _ in range(limit_s // 2):
+            v = self.view(lid)
+            if v is None or v['stage'] not in self.BUILDING: return v
+            self.p.advance_time(2 * 10 ** 9); self.run(3)
+        raise AssertionError(f'launch {lid} still being built after {limit_s} s: {self.view(lid)}')
+
     def buy(self, u, lid, gross, min_out=0, deadline=None):
         return self.call(u, self.x, 'launchBuy', (BuyArgs, {'launch': lid, 'amountIn': gross, 'minOut': min_out,
                                                            'deadlineSec': [] if deadline is None else [deadline], 'to': [], 'fromSubaccount': []}))
