@@ -90,7 +90,10 @@ def leg_of_any(e, lid):
 
 
 def blocks_off(e, t1, on):
-    e.call(GOV, t1, 'setFaults', (Text, 'icrc3_get_blocks'), (Vec(Mode), [{'rejectBefore': None}] * 5000 if on else []))
+    """every icrc3_get_blocks refused while on: the ledger's random faults at 1,000 permille on that method alone (a
+    scripted list of 5,000 modes is over the ledger's Candid decoding limit)"""
+    e.call(GOV, t1, 'setRandomFaults', (Nat, 1), (Nat, 1000 if on else 0), (Vec(Mode), [{'rejectBefore': None}] if on else []),
+           (Vec(Text), ['icrc3_get_blocks'] if on else []))
 
 
 def exit_leg(e, u, pos, t1, mode):

@@ -1,6 +1,6 @@
 """Exactly once and typed replies ("Replies" and "Exactly once"). Lines:
   1 swap with an opId: a second call, a third after an upgrade, and getByOp give one row, one set of legs and the
-    same receipt; rowCount grows by one;
+    same receipt; exactly one row is made (rowCount, the id counter, also counts pulls and legs);
   2 two calls with the same opId submitted together (the second arrives while the first awaits): one row;
   3 another caller with the same opId: a separate operation;
   4 removeLiquidity, collectFees, lockPosition and takeClaim with an opId, each called twice: the second writes
@@ -19,6 +19,19 @@ SwapO = Rec({'tokenIn': Prin, 'amountIn': Nat, 'route': Vec(Nat), 'tokenOut': Pr
              'deadlineSec': Opt(Nat), 'to': Opt(Account), 'fromSubaccount': Opt(Blob), 'opId': Opt(Blob)})
 AddO = Rec({'pool': Opt(Nat), 'open': Opt(OpenT), 'lower': Int, 'upper': Int, 'amount0': Nat, 'amount1': Nat, 'minLiquidity': Nat,
             'deadlineSec': Opt(Nat), 'fromSubaccount': Opt(Blob), 'opId': Opt(Blob)})
+
+
+def plain(x):
+    """a decoded value with principals as text: decoded principals compare by identity, not by value"""
+    if isinstance(x, dict): return {k: plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)): return [plain(v) for v in x]
+    return x.to_str() if hasattr(x, 'to_str') else x
+
+
+def rows_since(e, n0):
+    """the rows made since the id counter stood at n0 (rowCount is the counter rows, pulls and legs share; an id that
+    is not a row answers null from getRow)"""
+    return [i for i in range(n0, e.q(e.x, 'rowCount')) if e.q(e.x, 'getRow', (Nat, i))]
 
 
 def line(k, ok, why=''):
@@ -50,8 +63,9 @@ def main(run_dir):
     r3 = swap_o(e, a, t0, 2 * E, pid, t1, b'\x01' * 8)
     g = e.q(e.x, 'getByOp', (Prin, a.to_str()), (Blob, b'\x01' * 8))
     ok = all('ok' in r for r in (r1, r2, r3)) and r1['ok']['row'] == r2['ok']['row'] == r3['ok']['row'] == g[0]['row']
-    ok = ok and legs_of(r2['ok']) == legs_of(r3['ok']) == legs_of(g[0]) and e.q(e.x, 'rowCount') == n0 + 1
-    line(1, ok, (r1.get('ok', r1).get('row') if 'ok' in r1 else r1, r2.get('ok', {}).get('row'), r3.get('ok', {}).get('row'), e.q(e.x, 'rowCount') - n0))
+    made = rows_since(e, n0)
+    ok = ok and legs_of(r2['ok']) == legs_of(r3['ok']) == legs_of(g[0]) and made == [r1['ok']['row']]
+    line(1, ok, (r1.get('ok', r1).get('row') if 'ok' in r1 else r1, r2.get('ok', {}).get('row'), r3.get('ok', {}).get('row'), 'rows made', made))
     # 2: the second arrives while the first awaits (both submitted before any round runs)
     sa = e.swap_args(b, t0, 2 * E, [pid], t1); sa['opId'] = [b'\x02' * 8]
     m1 = e.submit(b, e.x, 'swap', (SwapO, sa)); m2 = e.submit(b, e.x, 'swap', (SwapO, sa))
@@ -77,9 +91,9 @@ def main(run_dir):
     outs = {}
     for m, args in calls:
         first = e.call(lp, e.x, m, *args); e.settle()
-        before = (e.position(pos), e.q(e.x, 'rowCount'))
+        before = (plain(e.position(pos)), e.q(e.x, 'rowCount'))
         again = e.call(lp, e.x, m, *args); e.settle()
-        after = (e.position(pos), e.q(e.x, 'rowCount'))
+        after = (plain(e.position(pos)), e.q(e.x, 'rowCount'))
         same = 'ok' in first and 'ok' in again and (m == 'lockPosition' or legs_of(first['ok']) == legs_of(again['ok']))
         line(4, same and before == after, f'{m}: first {str(first)[:100]} again {str(again)[:100]} changed {before != after}')
         outs[m] = first
