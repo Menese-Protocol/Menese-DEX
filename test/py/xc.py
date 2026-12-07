@@ -394,8 +394,10 @@ class Env:
         st = self.status(m)
         assert st is not None, 'canister did not stop'
         assert not (isinstance(st, dict) and 'reject' in st), f'stop refused: {st}'
-        self.pic.upgrade(self.x, wasm or self.xw, self.install_arg())
-        self.xw_now = wasm or self.xw
+        # XC_UPGRADE_WASM: the module an upgrade of the build under test goes to, when that build carries a one-way
+        # migration (it upgrades only from older builds): release/build.sh's exchange-steady.wasm
+        self.pic.upgrade(self.x, wasm or os.environ.get('XC_UPGRADE_WASM') or self.xw, self.install_arg())
+        self.xw_now = wasm or os.environ.get('XC_UPGRADE_WASM') or self.xw
         m2 = self.mgmt_submit('start_canister', self.x)
         for _ in range(20):
             if self.status(m2) is not None: break

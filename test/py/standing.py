@@ -290,7 +290,7 @@ def upgrade_walk(w, wk, wasm):
         e.p.advance_time(10 ** 6); e.run(1)
     st = e.status(m)
     assert st is not None and not (isinstance(st, dict) and 'reject' in st), f'stop: {st}'
-    e.pic.upgrade(e.x, wasm or e.xw, enc((Rec({'governance': Prin}), {'governance': GOV.to_str()})))
+    e.pic.upgrade(e.x, wasm or os.environ.get('XC_UPGRADE_WASM') or e.xw, enc((Rec({'governance': Prin}), {'governance': GOV.to_str()})))
     m2 = e.mgmt_submit('start_canister', e.x)
     for _ in range(20):
         if e.status(m2) is not None: break

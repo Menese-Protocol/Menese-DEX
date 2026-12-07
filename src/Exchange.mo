@@ -51,7 +51,9 @@ import SO "engine/Standing";
 import Sha256 "mo:sha2/Sha256";
 import H "History";
 import HA "HistoryArchive";
+import Migration "Migration";
 
+(with migration = Migration.migrate)
 persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule] }) = self {
 
   // ── Types ──────────────────────────────────────────────────────────────────────────
@@ -88,7 +90,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// #paid: the ledger block that paid it. #settled: paid as the balance reconciliation found, the
   /// journal row that recorded the reading; no block was found for it.
-  public type LegState = { #queued; #sending; #unknown; #paid : Nat; #claim : Text; #merged : Nat; #returned; #settled : Nat };
+  public type LegState = Migration.LegState;
   public type Leg = {
     id : Nat;
     row : Nat;
