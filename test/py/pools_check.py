@@ -79,6 +79,7 @@ class Checker:
         if self.st is None or self.st.e is not e:
             if self.st is not None: self.leave()
             self.st = EnvState(e); self.counts['envs'] += 1
+            self.__dict__.pop('_fx', None)   # row and payout ids belong to one exchange: a new one starts a new index
         return self.st
 
     def submitted(self, e, msg, who_, m, tv):
@@ -135,6 +136,36 @@ class Checker:
             for p in touched_pos: self.check_basis(st, p)
 
     # ── checks ───────────────────────────────────────────────────────────────
+    def folded_into(self, e, rebuild=False):
+        """{leg id: the below-fee claims folded into it} (E-01), read from every row as ML-15's FoldIndex and gate 3 read
+        them: a leg's or block's own amount is its amount less the claims whose state is "merged into <that leg>"; claims
+        merged by mergeClaims are that leg's own amount and are not subtracted. Mutant: POOLS_NO_FOLD=1
+        reads the recorded way (no fold), which must stay red on a run with folds."""
+        if os.environ.get('POOLS_NO_FOLD') == '1': return {}
+        if not hasattr(self, '_fx'): self._fx = {'seen': 0, 'open': set(), 'legs': {}}
+        fx = self._fx; n = e.q(e.x, 'rowCount')
+        # A row leaves the open set only when it can gain no more legs (its stage is past pulling and rounds) and every
+        # leg it has is final. A row read while still pulling has no legs yet: it stays open, so that its legs, and a
+        # later "merged into" on one of them, are read (docs/TESTS.md, pools check).
+        # rebuild=True re-reads every row id (the final check), keeping what was read of rows compacted since.
+        ids = range(n) if rebuild else sorted(fx['open'] | set(range(fx['seen'], n)))
+        for rid in ids:
+            r = e.q(e.x, 'getRow', (X.Nat, rid))
+            if not r: fx['open'].discard(rid); continue
+            stage = r[0]['stage']
+            if stage == 'compacted': fx['open'].discard(rid); continue
+            fin = not (stage == 'pulling' or stage.startswith('in '))
+            for l in r[0]['legs']:
+                fx['legs'][l['id']] = (l['amount'], l['state'], l['why'])
+                if not (l['state'].startswith('paid') or l['state'].startswith('merged') or l['state'].startswith('returned')): fin = False
+            (fx['open'].discard if fin else fx['open'].add)(rid)
+        fx['seen'] = n
+        into = {}
+        for lid, (a, st_, why) in fx['legs'].items():
+            m = re.match(r'merged into (\d+)', st_)
+            if m and fx['legs'].get(int(m.group(1)), (0, '', ''))[2] != 'merged claims': into[int(m.group(1))] = into.get(int(m.group(1)), 0) + a
+        return into
+
     def find(self, what):
         if len(self.findings) < 2000: self.findings.append(what)
 
@@ -200,18 +231,20 @@ class Checker:
             for q in pulls:
                 if q['state'].startswith('credited'): cred[q['token'].to_str()] += q['amount']
             unused = {t0: 0, t1: 0}
+            into = self.folded_into(e)
             for g in row['legs']:
-                if g['why'] == 'unused deposit': unused[g['token'].to_str()] += g['amount']
+                if g['why'] == 'unused deposit': unused[g['token'].to_str()] += g['amount'] - into.get(g['id'], 0)
             put = (cred[t0] - unused[t0], cred[t1] - unused[t1])
             if (b['put0'], b['put1']) != put: self.find(f'call {st.calls}: 3-3 proof 1 position {p}: put {(b["put0"], b["put1"])} != receipts {put}')
         if p in st.grad:
             if (b['back0'], b['back1']) != (0, 0): self.find(f'call {st.calls}: graduation position {p}: back {(b["back0"], b["back1"])} on a locked position')
             return
         out = {t0: 0, t1: 0}
+        into = self.folded_into(e)
         for rid in st.exits.get(p, []):
             row, _ = row_pulls(self, st, rid)
             for g in row['legs']:
-                if g['why'] in ('withdrawal', 'fees'): out[g['token'].to_str()] += g['amount']
+                if g['why'] in ('withdrawal', 'fees'): out[g['token'].to_str()] += g['amount'] - into.get(g['id'], 0)
         if (b['back0'] + b['fees0Paid'], b['back1'] + b['fees1Paid']) != (out[t0], out[t1]):
             self.find(f'call {st.calls}: 3-3 proof 1 position {p}: back+feesPaid {(b["back0"] + b["fees0Paid"], b["back1"] + b["fees1Paid"])} != legs {(out[t0], out[t1])}')
         bu = st.burns.get(p, [0, 0])
@@ -268,6 +301,7 @@ class Checker:
             for bl in BC.parse(e, l):
                 m = bl['memo']
                 if m and len(m) == 11 and m[:2] == b'MX': by.setdefault((l.to_str(), m[2], int.from_bytes(m[3:], 'big')), []).append(bl)
+        into2 = self.folded_into(e)
         for p in list(st.owner_of):
             if p in st.grad or p in st.old: continue
             v = e.position(p)
@@ -287,7 +321,7 @@ class Checker:
                     tok = g['token'].to_str()
                     bs = by.get((tok, BC.PAY, g['id']), [])
                     if len(bs) != 1: unpaid = True; continue
-                    amt = bs[0]['amt'] + fees[tok]
+                    amt = bs[0]['amt'] + fees[tok] - into2.get(g['id'], 0)
                     if i == 0: put[tok] -= amt
                     else: got[tok] += amt
             if unpaid: self.counts['proof2_skipped_unpaid'] += 1; continue
@@ -300,6 +334,7 @@ class Checker:
         st = self.st
         if st is None: return
         try:
+            self.folded_into(st.e, rebuild=True)
             self.full(st)
             self.proof2(st)
         except Exception as ex:
