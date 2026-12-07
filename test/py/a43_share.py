@@ -12,6 +12,16 @@ import json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from gate_g import *
 
+
+def my_shares(e, owner):
+    """every entry of myShares(owner), page by page (start from each page's next)"""
+    out, start = [], 0
+    while True:
+        r = e.q(e.x, 'myShares', (Prin, owner.to_str()), (Nat, start), (Nat, 100))
+        out += r['items']
+        if not r['next']: return out
+        start = r['next'][0]
+
 E = 10 ** 8
 LINES = {}
 BPS, CAP = 2_500, 3_000
@@ -78,10 +88,10 @@ def world(shared):
     # one small swap: the share is below the ledger fee
     e.swap(T, t0, 2 * 10 ** 6, [pid], t1); e.settle()
     if shared:
-        before = e.q(e.x, 'myShares', (Prin, A.to_str()))
+        before = my_shares(e, A)
         r = e.call(A, e.x, 'collectShare', (Prin, t0.to_str()), (Opt(Blob), []), (Opt(Account), []))
         line(5, 'err' in r and 'below the ledger fee' in r['err'], f'collect below fee: {r}')
-        line(5, e.q(e.x, 'myShares', (Prin, A.to_str())) == before, 'a refused collect moved the share')
+        line(5, my_shares(e, A) == before, 'a refused collect moved the share')
     for _ in range(10):
         e.swap(T, t0, 40 * E, [pid], t1); e.swap(T, t1, 40 * E, [pid], t0)
     e.settle()
@@ -112,11 +122,16 @@ def world(shared):
         # the account moves; the next share goes to A2's subaccount
         r = e.call(A, e.x, 'setShareAccount', (Nat, pid), (Account, ac(A2, bytes([7]) * 32)))
         line(4, 'ok' in r, f'the share account could not move it: {r}')
+        # myShares reads the owner index (sharePoolsByOwner): after the move the pool is listed for A2 only, once per token
+        pa = [x for x in my_shares(e, A) if x['inPools'] or x['owed'] == 0]
+        pb = [x for x in my_shares(e, A2) if x['owed'] == 0]
+        line(4, not pa and len(pb) == 2 and {x['token'].to_str() for x in pb} == {t0.to_str(), t1.to_str()},
+             f'the owner index after the move: A {pa}, A2 {pb}')
         for _ in range(4): e.swap(T, t0, 40 * E, [pid], t1)
         e.settle()
-        before = (e.pool(pid)['share'], e.q(e.x, 'myShares', (Prin, A2.to_str())))
+        before = (e.pool(pid)['share'], my_shares(e, A2))
         e.stop_upgrade_start()
-        line(6, (e.pool(pid)['share'], e.q(e.x, 'myShares', (Prin, A2.to_str()))) == before and before[1], f'share across the upgrade {before}')
+        line(6, (e.pool(pid)['share'], my_shares(e, A2)) == before and before[1], f'share across the upgrade {before}')
         r = e.call(A2, e.x, 'collectShare', (Prin, t0.to_str()), (Opt(Blob), [bytes([7]) * 32]), (Opt(Account), []))
         line(4, 'ok' in r, f'the moved account could not collect: {r}')
         e.settle()
