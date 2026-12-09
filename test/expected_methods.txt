@@ -95,7 +95,22 @@ validate_dao_list_token
 validate_dao_pause
 validate_dao_pay
 validate_dao_settings
+candlesPage
+collectShare
+dao_register_launcher
+dao_remove_launcher
+getByOp
+getHistoryInfo
 getLaunchControl    # added by apply_launch_control.py
+getLaunchers
+getReconciliations
 ledgerAudits    # added by apply_solvency_audit.py
 ledgerSendRefusals    # added by apply_send_refused.py
+lockPosition
+myShares
+paidHistoryRead
 paidRead    # added by apply_read_fee_door.py
+setShareAccount
+swapsPage
+validate_dao_register_launcher
+validate_dao_remove_launcher
