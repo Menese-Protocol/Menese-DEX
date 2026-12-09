@@ -2,8 +2,8 @@
 Lines:
   1 locked until T: removeLiquidity refused at T - 1 s with the lock named, accepted at T;
   2 collectFees accepted while locked (fees paid);
-  3 a shorter until refused; an equal or later one accepted (extend only);
-  4 a lock with no end refuses every later lockPosition and every removal (also after an upgrade);
+  3 a shorter until refused; an equal or subsequent one accepted (extend only);
+  4 a lock with no end refuses every subsequent lockPosition and every removal (also after an upgrade);
   5 a stranger's lockPosition refused; a launch's locked position refused;
   6 each lock is a journal row (exit, "lock"); PositionView shows the lock; every lock reads the same after an upgrade;
   7 the lock entry is gone once the position is emptied (lock reads null, the id is not a position).
@@ -60,9 +60,9 @@ def main(run_dir):
     r = remove(e, a, pa)
     line(1, 'err' in r and 'locked until' in r['err'], f'remove at T-1: {r}')
     line(1, e.position(pa) is not None and e.position(pa)['liquidity'] > 0, 'position changed by a refused removal')
-    # a later until extends the lock
+    # a subsequent until extends the lock
     T2 = T + 600
-    line(3, 'ok' in lock(e, a, pa, T2), 'a later until refused')
+    line(3, 'ok' in lock(e, a, pa, T2), 'a subsequent until refused')
     e.p.set_time(T * 10 ** 9); e.run(1)
     line(1, 'err' in remove(e, a, pa), 'removal at T after the extension to T2')
     e.p.set_time(T2 * 10 ** 9); e.run(1)
@@ -74,7 +74,7 @@ def main(run_dir):
     # 4: no end, on b's position
     r = lock(e, b, pb, None)
     line(4, 'ok' in r and r['ok']['lock'] == [{'owner': []}], f'lock with no end: {r}')
-    line(4, 'err' in lock(e, b, pb, sec(e) + 10 ** 9), 'a lock with no end accepted a later until')
+    line(4, 'err' in lock(e, b, pb, sec(e) + 10 ** 9), 'a lock with no end accepted a subsequent until')
     line(4, 'err' in lock(e, b, pb, None), 'a lock with no end accepted another')
     line(4, 'err' in remove(e, b, pb), 'a lock with no end allowed a removal')
 

@@ -334,7 +334,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   let daoBook = Map.empty<Principal, Nat>(); // the DAO's funds outside pools: launch fees, curve fees, its share of launch-pool fees
   /// Launcher shares: a registered launcher that opens a pool may name an account that takes a
-  /// share of the DAO's part of that pool's fees. The share is fixed at the opening (nobody can raise it later), comes
+  /// share of the DAO's part of that pool's fees. The share is fixed at the opening (nobody can raise it afterwards), comes
   /// out of the DAO's part only, and is moved into shareBook where collectPoolDao moves the rest into daoBook.
   public type Share = { to : Account; bps : Nat };
   let launchers = Map.empty<Principal, Nat>(); // launcher -> its largest share, in basis points of the DAO's part
@@ -2612,7 +2612,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     opId : ?Blob;
   };
   /// `status` and `outcome` are the typed forms of `stage` and `result` (docs/DESIGN.md §2, "Replies"). Both are
-  /// options: a variant case a client does not know decodes to null there, so cases can be added later.
+  /// options: a variant case a client does not know decodes to null there, so cases can be added afterwards.
   public type Receipt = {
     row : Nat;
     stage : Text;

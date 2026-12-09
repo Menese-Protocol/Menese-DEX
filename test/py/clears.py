@@ -67,7 +67,7 @@ def open_rounds(e, pids): return {pid for pid in pids if e.q(e.x, 'getRound', (N
 
 def still_due(e, pid, due):
     """the round that was due on pid is still open: with carry a cleared round's rest past the
-    band carries into a later round on the pool, which is not the round that was due"""
+    band carries into a subsequent round on the pool, which is not the round that was due"""
     rd = e.q(e.x, 'getRound', (Nat, pid))
     return bool(rd) and rd[0]['dueAt'] == due[pid]
 

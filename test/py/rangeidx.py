@@ -5,7 +5,7 @@
   python3 test/py/rangeidx.py <run_dir> cost <old.wasm> <new.wasm>      R1: getRow's instructions at 1x and 10x the passes
 
 The workload: one pool; over simulated days, small swaps (instant, finished at once), large swaps (they join rounds
-and carry, so they finish and are compacted later than their neighbours, which breaks the chain order) and adds.
+and carry, so they finish and are compacted after their neighbours, which breaks the chain order) and adds.
 Retention is one day. The clock then passes the retention and sweeps run until compaction stops.
 The index's expected size is computed here from the answers alone: compacted rows in chain order, a row extending the
 last segment when its id is above the segment's last id and its chain position follows, a lower id counted as a late
@@ -174,15 +174,15 @@ def upgrade(run_dir, old, new, seed=20261201, n1=1200, n2=400):
     diff = [i for i in before if before[i] != after.get(i)]
     workload(e, users, pid, rng, n2)
     settle_past_retention(e)
-    later = answers(e); jl = journal(e)
+    after_more = answers(e); jl = journal(e)
     old_ids = [i for i in before]
-    changed_old = [i for i in old_ids if json.loads(before[i]) and json.loads(before[i])[0].get('compacted') and before[i] != later.get(i)]
-    new_chain = sorted(json.loads(later[i])[0]['compacted'][0]['chainIndex'] for i in later
-                       if json.loads(later[i]) and json.loads(later[i])[0].get('compacted') and not (json.loads(before.get(i, 'null') or 'null') or [{}])[0].get('compacted'))
-    res.update({'journal before': jb, 'journal after the upgrade': ja, 'journal later': jl,
+    changed_old = [i for i in old_ids if json.loads(before[i]) and json.loads(before[i])[0].get('compacted') and before[i] != after_more.get(i)]
+    new_chain = sorted(json.loads(after_more[i])[0]['compacted'][0]['chainIndex'] for i in after_more
+                       if json.loads(after_more[i]) and json.loads(after_more[i])[0].get('compacted') and not (json.loads(before.get(i, 'null') or 'null') or [{}])[0].get('compacted'))
+    res.update({'journal before': jb, 'journal after the upgrade': ja, 'journal after more compaction': jl,
                 'ids that answer differently across the upgrade': diff[:20], 'ids compared': len(before),
                 'expected segments after the upgrade': sg, 'expected late rows after the upgrade': lt, 'compacted rows after the upgrade': len(pairs),
-                'old compacted rows that changed later': changed_old[:20],
+                'old compacted rows changed by more compaction': changed_old[:20],
                 'new compactions': len(new_chain), 'first new chain index': new_chain[0] if new_chain else None})
     res['lines'] = {'every id answers the same across the upgrade': not diff,
                     'index entries == expected segments + late rows after the upgrade': ja['batches'] == sg + lt,

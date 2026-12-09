@@ -32,7 +32,7 @@ LOCKSTEP = os.environ.get('DIFF4_LOCKSTEP') == '1'
 def canon_hash(e):
     """The state hash, with the position ids of stateText's pools-reads part (the owner index and the basis
     map) replaced by their rank among those ids. The rest of stateText names no position by id (positions show in id
-    order), and ids are shared with rows, so a refused injected request shifts the ids of later positions without
+    order), and ids are shared with rows, so a refused injected request shifts the ids of subsequent positions without
     changing any state; a history names positions by their order of creation (docs/TESTS.md, gate 4
     proof 2). A build without that part hashes as before."""
     t = e.state_text()

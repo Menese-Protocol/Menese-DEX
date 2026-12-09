@@ -108,7 +108,7 @@ def world(shared):
     e.settle()
     out['books'].append(e.books_ok())
     if shared:
-        # 4: only A moves the account; a higher cap later leaves bps
+        # 4: only A moves the account; a subsequently higher cap leaves bps
         line(4, 'err' in e.call(S, e.x, 'setShareAccount', (Nat, pid), (Account, ac(S))), 'a stranger moved the share')
         e.call(GOV, e.x, 'dao_register_launcher', (LauncherArg, {'launcher': L.to_str(), 'maxShareBps': 5_000}))
         line(4, e.pool(pid)['share'][0]['bps'] == BPS, 'bps changed by a new cap')

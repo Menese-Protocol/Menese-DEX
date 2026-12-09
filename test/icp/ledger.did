@@ -66,7 +66,7 @@ type TransferError = variant {
   // This is a non-recoverable error.
   TxTooOld : record { allowed_window_nanos : nat64 };
   // The caller specified `created_at_time` that is too far in future.
-  // The caller can retry the request later.
+  // The caller can retry the request after a while.
   TxCreatedInFuture : null;
   // The ledger has already executed the request.
   // `duplicate_of` field is equal to the index of the block containing the original transaction.

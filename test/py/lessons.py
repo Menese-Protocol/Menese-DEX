@@ -901,7 +901,7 @@ def trap_in_clear(e_wasm):
     e.p.set_time(max(e.now(), due + 10 ** 9))
     for _ in range(3):
         e.p.advance_time(10 ** 9); e.run(1)
-    # A round that was due is cleared when it is gone, or when the round open on its pool is a later one: with
+    # A round that was due is cleared when it is gone, or when the round open on its pool is a subsequent one: with
     # carry a large order's rest past the round's band carries into the pool's next round
     def still_due(pid):
         rd = e.q(e.x, 'getRound', (Nat, pid))

@@ -241,12 +241,12 @@ def build_walk(seed, n_orders, pools, owners, during, extra=None):
     return rng, w, wk, plan[nb:]
 
 
-def run_walk(rng, w, wk, later, steps, upgrade_at=None, wasm=None):
+def run_walk(rng, w, wk, scheduled, steps, upgrade_at=None, wasm=None):
     pids = sorted(w.pools)
     drift = {pid: rng.choice((-1, 1)) for pid in pids}
     big = {k: rng.choice(pids) for k in range(300, steps, 300)}
     sched = {}
-    for j, item in enumerate(later): sched.setdefault(j * steps // max(1, len(later)), []).append(item)
+    for j, item in enumerate(scheduled): sched.setdefault(j * steps // max(1, len(scheduled)), []).append(item)
     t = time.time()
     for k in range(steps):
         def act():
@@ -372,7 +372,7 @@ def replay(w, wk, avg_pool, avg_time, start_of):
                     back = sum(1 for x in wk.xrows.values() if x['order'] == a['id'] and x['kept'] > 0 and x.get('sec_seen') == a['sec'])
                     slices[a['id']] = max(0, slices[a['id']] - max(back, 1))
                     if a['id'] in timed: continue
-                    # drawn slice times: after a #keep return at r the next due is drawn in [r + I - j, r + I]
+                    # drawn slice times: after a #keep return at r the next due is drawn in [r + T - j, r + T]
                     I_ = k['intervalSec'] * 10 ** 9; j_ = (k['intervalSec'] // 2) * 10 ** 9
                     nd = due_fired_after(a['id'], a['check'])
                     if nd is not None and not (lo + I_ - j_ <= nd < hi + I_): notes.append(f'order {a["id"]}: re-armed due {nd}, the draw gives [{lo + I_ - j_}, {hi + I_})')
@@ -406,7 +406,7 @@ def replay(w, wk, avg_pool, avg_time, start_of):
             if name == 'dca':
                 slices[oid] += 1
                 if slices[oid] < k['slices']:
-                    # drawn slice times: the next slice's due is drawn in [t + I - j, t + I], read from the next
+                    # drawn slice times: the next slice's due is drawn in [t + T - j, t + T], read from the next
                     # execution's standingExec(row).due
                     I_ = k['intervalSec'] * 10 ** 9; j_ = (k['intervalSec'] // 2) * 10 ** 9
                     nd = next_due(oid, t)
@@ -722,9 +722,9 @@ def save(run_dir, name, w, wk, res):
 
 def walk_case(run_dir, name, seed, n_orders, pools, owners, during, steps, tail=True):
     t = time.time()
-    rng, w, wk, later = build_walk(seed, n_orders, pools, owners, during)
+    rng, w, wk, scheduled = build_walk(seed, n_orders, pools, owners, during)
     print(f'built: {len(wk.orders)} orders on {len(w.pools)} pools ({time.time() - t:.0f}s)', flush=True)
-    run_walk(rng, w, wk, later, steps)
+    run_walk(rng, w, wk, scheduled, steps)
     print(f'walked: {len(wk.runs)} runs, {len(wk.fires)} fires ({time.time() - t:.0f}s)', flush=True)
     print(f'drain: {getattr(wk, "drain_end", None)}', flush=True)
     res = analyze(w, wk)
@@ -1335,8 +1335,8 @@ def so8_case(run_dir, build, steps, at):
     t = time.time()
     out = {}
     for name, up in (('plain', None), ('upgraded', at)):
-        rng, w, wk, later = build_walk(*build)
-        run_walk(rng, w, wk, later, steps, upgrade_at=up, wasm=os.environ['XC_WASM'])
+        rng, w, wk, scheduled = build_walk(*build)
+        run_walk(rng, w, wk, scheduled, steps, upgrade_at=up, wasm=os.environ['XC_WASM'])
         out[name] = (w, wk, final_state(w))
         print(f'{name}: {len(wk.runs)} runs, {len(wk.fires)} fires ({time.time() - t:.0f}s)', flush=True)
     wk = out['upgraded'][1]

@@ -146,7 +146,7 @@ class Checker:
         fx = self._fx; n = e.q(e.x, 'rowCount')
         # A row leaves the open set only when it can gain no more legs (its stage is past pulling and rounds) and every
         # leg it has is final. A row read while still pulling has no legs yet: it stays open, so that its legs, and a
-        # later "merged into" on one of them, are read (docs/TESTS.md, pools check).
+        # subsequent "merged into" on one of them, are read (docs/TESTS.md, pools check).
         # rebuild=True re-reads every row id (the final check), keeping what was read of rows compacted since.
         ids = range(n) if rebuild else sorted(fx['open'] | set(range(fx['seen'], n)))
         for rid in ids:

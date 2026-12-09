@@ -100,7 +100,7 @@ class PoolReplay:
     """The price orders of one pool through its checks (section 8, readings 3 and 4).
 
     Level orders are armed, or waiting to re-arm after a #keep miss: one waiting is armed at the first check whose
-    average is back across its level (counted as re-armed), and fires at a later check that reaches it.
+    average is back across its level (counted as re-armed), and fires at a subsequent check that reaches it.
     A trailing order's highest value starts at the value it was armed at (value = average for an order selling
     token0, -average for token1); when the pool had no average then, it starts at the first check that has one. It
     is then raised by the checks, and fires when the value falls its distance below that high.

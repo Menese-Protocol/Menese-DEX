@@ -33,7 +33,7 @@ _finish = U.finish
 def finish(e, pid, name, asks, extra=None):
     if name == 'settings pending' and extra is not None:
         # the sweeper applies a due setting; after an upgrade to another module the timers first run a replica round
-        # or two later (to S, two rounds after the stage's time jump), so the stage's own check reads once no setting
+        # or two after (to S, two rounds after the stage's time jump), so the stage's own check reads once no setting
         # is pending, or after 10 rounds with the clock held (docs/TESTS.md, the SO-8-from corrections)
         own = extra
         def extra():

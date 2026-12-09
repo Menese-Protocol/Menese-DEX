@@ -152,7 +152,7 @@ def stage_settings():
     e.p.set_time(at + 10 ** 9)
     def extra():
         # After an upgrade to a different module (the steady twin of a migrating build, XC_UPGRADE_WASM) PocketIC
-        # answers the canister's first messages 3 rounds later than after an upgrade to the same module (measured:
+        # answers the canister's first messages 3 rounds more slowly than after an upgrade to the same module (measured:
         # an explicit activateSettings is answered at tick 4, not 1; every tick takes milliseconds). So the stage
         # gives the canister up to 10 rounds, without moving the clock, before it reads the setting, and records them.
         k = 0

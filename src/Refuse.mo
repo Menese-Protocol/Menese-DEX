@@ -12,7 +12,7 @@ module {
     #notFound; // no such row, position, pool, launch, claim, order or share
     #notOwner; // it belongs to someone else, or needs a role the caller does not have
     #locked; // a launch lock or an owner lock holds it
-    #busy; // a ledger is busy or another step is under way: the same call may succeed later
+    #busy; // a ledger is busy or another step is under way: the same call may succeed when retried
     #deadline; // the deadline passed, or the order or round ended
     #slippage; // the output is below the caller's minimum, or the price moved past its limit
     #payment; // the payment did not arrive, or the allowance or balance is short

@@ -3,7 +3,7 @@
     the pool's price, tick, liquidity and reserves after it); a two-pool swap writes one row on each pool with the
     same row id; a cleared round writes one round row;
   2 candles: across 30 hours of swaps (each hour's rounds cleared before the clock moves on), the hourly and daily candles recomputed from the log equal the stored ones
-    (test/py/history_check.py); the open bucket ends the list; a bucket that ended with no later row is written by the
+    (test/py/history_check.py); the open bucket ends the list; a bucket that ended with no subsequent row is written by the
     sweep;
   3 upgrade: every pool's log, candles and the history sizes read the same after an upgrade;
   4 archive: with historyArchiveBytes at its smallest (131,072), the sweep moves whole pages to an archive canister

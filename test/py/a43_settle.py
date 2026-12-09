@@ -6,7 +6,7 @@ never sends one.
 Lines (docs/TESTS.md, settling doubt):
   1 (i)   not applied (d = 0): left for governance, no transfer made: the payout stays unpaid with one call at the
           ledger, the reading says d = 0 and governance, no "settled by reconciliation" row; books equal the ledger.
-          When the first request applies later, the payout is paid from its block, once;
+          When the first request applies afterwards, the payout is paid from its block, once;
   2 (ii)  applied, alone (d = its amount): marked paid as "paid (settled by reconciliation, row N)", row N a journal
           row "settled by reconciliation" with balance, books and d; no second transfer; books equal the ledger;
   3 (iii) a 1-unit gift before the reading, with a doubtful payout applied and with it not applied: nothing is sent
@@ -15,7 +15,7 @@ Lines (docs/TESTS.md, settling doubt):
   5 (v)   a token in auditStop is never read or settled this way;
   6 (vi)  the module back on ledgerModules: repeats resume without a vote, each payout is paid once;
   7       no reading is taken while a payout in the token is in flight (the "nothing in flight" wait);
-  8       a payout repeated after doubt is on the duplicate watch: when its first request applies later, the second
+  8       a payout repeated after doubt is on the duplicate watch: when its first request applies afterwards, the second
           block is found and the token's payouts stop at once (auditStop, reason "two blocks"), before the audit;
   9       past the dedupe window, a doubtful payout of a noRepeat token is not sent again with a new key;
   10      after governance clears the breaker, it is sent again with a new key, paid once and put on the duplicate
