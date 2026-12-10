@@ -47,6 +47,7 @@ License v3.0 or later, with his authorship as recorded.
 
 ## Commit map
 
+Up to commit 633f1b9 (module b69f5ade):
 Source commit of the development record for this build: `ae9a935424647d83df09fe0b3d81f8a6272e9be4`.
 
 | This repository | Source | Source commit |

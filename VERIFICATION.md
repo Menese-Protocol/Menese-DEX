@@ -1,5 +1,7 @@
 # Verification
 
+Sections 1 to 3 record commit 3643e4e (module b69f5ade); the section "Release c2bd652d" records the current head.
+
 How anyone can reproduce the build hash and run the checks, and the results on this commit.
 
 ## 1. Reproduce the build
