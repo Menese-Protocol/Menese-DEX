@@ -676,6 +676,16 @@ type JournalView =
    retentionSec: nat;
    rows: nat;
  };
+type IncreaseArgs = 
+ record {
+   amount0: nat;
+   amount1: nat;
+   deadlineSec: opt nat;
+   fromSubaccount: opt blob;
+   minLiquidity: nat;
+   opId: opt blob;
+   position: nat;
+ };
 type HistoryReply = 
  variant {
    candlesPage: vec CandleView;
@@ -1029,6 +1039,10 @@ service : {
       current: Standing;
       pending: opt Standing;
     }) query;
+  increaseLiquidity: (a: IncreaseArgs) -> (variant {
+                                             err: text;
+                                             ok: Receipt;
+                                           });
   isPaused: () -> (bool) query;
   launch: (a: LaunchArgs) -> (variant {
                                 err: text;

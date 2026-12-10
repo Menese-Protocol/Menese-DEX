@@ -110,10 +110,11 @@ def run_swap_like(case, make):
 
 def case_swap():
     # An instant swap whose minOut is above its quote is refused at entry, before any pull, so nothing comes back.
-    # The refusal at commit is reached this way: U's minOut is exactly U's quote, and a swap the same way, submitted
-    # just before in the same round, commits first and lowers the price; U's commit then gives less than minOut and
-    # the whole pulled input comes back as a "refund". The front swap moves the price by about a quarter of
-    # largeOrderBps, so both are instant.
+    # The refusal at commit is reached this way: U's minOut is exactly U's quote; U's entry passes and its payment is
+    # held at the ledger (a fault gate on its icrc2_transfer_from); a swap the same way then commits and lowers the
+    # price; the gate opens, U's commit gives less than minOut and the whole pulled input comes back as a "refund".
+    # The order is set by the gate, not by the order the two messages happen to run in. The front swap moves the
+    # price by about a quarter of largeOrderBps, so both are instant.
     def make(e, t0, t1, pid):
         amt = 10 ** 9
         lob = e.q(e.x, 'getSettings')['largeOrderBps']
@@ -121,14 +122,25 @@ def case_swap():
         quote = e.q(e.x, 'bestRoute', (Prin, t0.to_str()), (Nat, amt), (Prin, t1.to_str()))[0]['out']
         fa = e.swap_args(LP, t0, front, [pid], t1)
         ua = e.swap_args(U, t0, amt, [pid], t1, min_out=quote); ua['fromSubaccount'] = [list(SUB)]; ua['to'] = [acct(U, list(SUB))]
-        fm = e.submit(LP, e.x, 'swap', (SwapArgs, fa))
+        e.call(GOV, t0, 'setGate', (Text, 'u'), (Bool, False))
+        e.call(GOV, t0, 'setFaults', (Text, 'icrc2_transfer_from'), (Vec(Mode), [{'hold': 'u'}]))
+        rows0 = e.q(e.x, 'rowCount')
         um = e.submit(U, e.x, 'swap', (SwapArgs, ua))
+        for _ in range(60):
+            e.run(1)
+            if e.q(e.x, 'rowCount') > rows0: break
+        held = e.q(e.x, 'rowCount') > rows0 and e.status(um) is None
+        fm = e.submit(LP, e.x, 'swap', (SwapArgs, fa))
+        for _ in range(60):
+            e.run(1)
+            if e.status(fm) is not None: break
+        e.call(GOV, t0, 'setGate', (Text, 'u'), (Bool, True))
         r = None
         for _ in range(60):
             e.run(1)
             r = e.status(um)
-            if r is not None and e.status(fm) is not None: break
-        make.info = {'largeOrderBps': lob, 'front': front, 'quote': quote, 'front_reply': str(e.status(fm))[:160]}
+            if r is not None: break
+        make.info = {'largeOrderBps': lob, 'front': front, 'quote': quote, 'held_before_front': held, 'front_reply': str(e.status(fm))[:160]}
         return r, amt, t0, 'refund'
     out, p1, p2 = run_swap_like('swap', make)
     out.update(getattr(make, 'info', {}))

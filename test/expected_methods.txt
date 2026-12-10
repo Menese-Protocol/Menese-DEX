@@ -116,3 +116,4 @@ validate_dao_register_launcher
 validate_dao_remove_launcher
 launcherListToken
 releaseReservation
+increaseLiquidity

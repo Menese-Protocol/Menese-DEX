@@ -2205,6 +2205,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not allOk) {
       refundAll("payment did not arrive");
+      Map.remove(increaseOf, Nat.compare, r.id);
       launchFeeRefused(r);
       standingRefused(r);
       // a request that moved no money leaves nothing: every pull failed on the doubt rule's proof that it
@@ -3524,7 +3525,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// Sizes a new position (pure): the largest liquidity whose rounded-up amounts fit in what is paid,
   /// and every size check. Used at entry (before any payment) and again at commit.
-  func sizeAdd(p : P.Pool, token0 : Principal, token1 : Principal, lower : Int, upper : Int, amount0 : Nat, amount1 : Nat, minLiquidity : Nat, owner : Principal) : {
+  /// cap: the owner's position cap applies (a new position); an increase of an existing position makes none.
+  func sizeAdd(p : P.Pool, token0 : Principal, token1 : Principal, lower : Int, upper : Int, amount0 : Nat, amount1 : Nat, minLiquidity : Nat, owner : Principal, cap : Bool) : {
     #ok : Nat;
     #err : Text;
   } {
@@ -3554,13 +3556,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?ti1 = Map.get(tokens, Principal.compare, token1) else return #err("token not listed");
     if (n0 < ti0.minPosition and n1 < ti1.minPosition) return #err("position below the minimum size");
     if (p.reserve0 + n0 >= P.RESERVE_CAP or p.reserve1 + n1 >= P.RESERVE_CAP) return #err("pool at its reserve cap");
-    if (ownedCount(owner) >= settings.maxPositionsPerOwner) return #err("too many positions");
+    if (cap and ownedCount(owner) >= settings.maxPositionsPerOwner) return #err("too many positions");
     #ok liq;
   };
 
   func commitAdd(r : Row, q : AddReq, refundAll : Text -> ()) {
     // the share this opening asks for: taken here, so a refund below leaves no entry behind
     let shareAsk = Map.take(openShares, Nat.compare, r.id);
+    let incr = Map.take(increaseOf, Nat.compare, r.id);
     if (paused) return refundAll("deposits paused");
     if (now() > q.deadline) return refundAll("deadline passed");
     // Find or open the pool (opening happens here, after payment, so a failed payment leaves nothing).
@@ -3606,8 +3609,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?e, _) return refundAll(e);
       case (_, ?e) return refundAll(e);
     };
+    switch incr {
+      case (?pos) return commitIncrease(r, q, rec, pos, refundAll);
+      case null {};
+    };
     let p = rec.pool;
-    let liq = switch (sizeAdd(p, rec.token0, rec.token1, q.lower, q.upper, q.amount0, q.amount1, q.minLiquidity, r.caller)) {
+    let liq = switch (sizeAdd(p, rec.token0, rec.token1, q.lower, q.upper, q.amount0, q.amount1, q.minLiquidity, r.caller, true)) {
       case (#ok l) l;
       case (#err e) return refundAll(e);
     };
@@ -3644,6 +3651,135 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null U.MAX_U256;
     } };
     if (p.tick < lower) (u(SP.getAmount0Delta(sl, su, liq, true)), 0) else if (p.tick < upper) (u(SP.getAmount0Delta(p.sqrtPriceX96, su, liq, true)), u(SP.getAmount1Delta(sl, p.sqrtPriceX96, liq, true))) else (0, u(SP.getAmount1Delta(sl, su, liq, true)));
+  };
+
+  /// The add rows of increaseLiquidity: row -> the position it adds to, until the row commits or is refused. The row
+  /// itself is an ordinary #add row on the position's pool and range.
+  let increaseOf = Map.empty<Nat, Nat>();
+  let INC_LAUNCH_MSG = "a launch's locked position takes no more liquidity";
+
+  public type IncreaseArgs = {
+    position : Nat;
+    amount0 : Nat;
+    amount1 : Nat;
+    minLiquidity : Nat;
+    deadlineSec : ?Nat;
+    fromSubaccount : ?Blob;
+    /// the caller's key for this operation
+    opId : ?Blob;
+  };
+
+  /// Add liquidity to one of your positions, on its pool and range, as v3's increaseLiquidity: the fees it earned up
+  /// to then are credited to it first, and no new position is made (no position cap applies). The same payment, size
+  /// and commit path as addLiquidity. Allowed under an owner lock; refused on a launch's locked position, and while
+  /// deposits are paused, a token is delisted or stopped, or the pool is stopped.
+  public shared ({ caller }) func increaseLiquidity(a : IncreaseArgs) : async { #ok : Receipt; #err : Text } {
+    if (not opOk(a.opId)) return #err(RC.coded(OPID_MSG));
+    switch (opFind(caller, a.opId)) {
+      case (?#row id) return opReplay(id);
+      case (?#leg _) return #err(RC.coded(OPID_OTHER_MSG));
+      case null {};
+    };
+    switch (
+      B.first([
+        (B.id(a.position), B.ID_MSG),
+        (B.amount(a.amount0), B.AMOUNT_MSG),
+        (B.amount(a.amount1), B.AMOUNT_MSG),
+        (B.amount(a.minLiquidity), B.AMOUNT_MSG),
+        (B.deadline(a.deadlineSec), B.DEADLINE_MSG),
+      ])
+    ) {
+      case (?e) return #err(RC.coded(e));
+      case null {};
+    };
+    if (not subOk(a.fromSubaccount)) return #err(RC.coded(SUB_MSG));
+    if (paused) return #err(RC.coded("deposits paused"));
+    let ?pr = Map.get(positions, Nat.compare, a.position) else return #err(RC.coded("no position"));
+    if (pr.owner != caller) return #err(RC.coded("not your position"));
+    if (pr.locked) return #err(RC.coded(INC_LAUNCH_MSG));
+    let ?rec = Map.get(pools, Nat.compare, pr.pool) else return #err(RC.coded("no pool"));
+    let ?pq = Map.get(rec.pool.positions, Nat.compare, a.position) else return #err(RC.coded("no position"));
+    switch (poolStopped(pr.pool)) {
+      case (?e) return #err(RC.coded(e));
+      case null {};
+    };
+    switch (tokenOpen(rec.token0), tokenOpen(rec.token1)) {
+      case (null, null) {};
+      case (?e, _) return #err(RC.coded(e));
+      case (_, ?e) return #err(RC.coded(e));
+    };
+    if (a.amount0 == 0 and a.amount1 == 0) return #err(RC.coded("nothing to add"));
+    switch (sizeAdd(rec.pool, rec.token0, rec.token1, pq.lower, pq.upper, a.amount0, a.amount1, a.minLiquidity, caller, false)) {
+      case (#err e) return #err(RC.coded(e));
+      case (#ok _) {};
+    };
+    let payFrom = { owner = caller; subaccount = a.fromSubaccount };
+    let needs = Array.concat<(Principal, Account, Nat)>(if (a.amount0 > 0)[(rec.token0, payFrom, a.amount0)] else [], if (a.amount1 > 0)[(rec.token1, payFrom, a.amount1)] else []);
+    switch (await* payable(needs)) {
+      case (?e) return #err(RC.coded(e));
+      case null {}
+    };
+    // asked again after the awaits: the position may have moved to another owner or been removed meanwhile
+    if (paused) return #err(RC.coded("deposits paused"));
+    switch (Map.get(positions, Nat.compare, a.position)) {
+      case (?now0) { if (now0.owner != caller) return #err(RC.coded("not your position")) };
+      case null return #err(RC.coded("no position"));
+    };
+    switch (tokenOpen(rec.token0), tokenOpen(rec.token1)) {
+      case (null, null) {};
+      case (?e, _) return #err(RC.coded(e));
+      case (_, ?e) return #err(RC.coded(e));
+    };
+    let deadline = now() + Nat64.fromNat(Nat.min(switch (a.deadlineSec) {
+      case (?d) d;
+      case null settings.defaultDeadlineSec;
+    }, 86_400) * 1_000_000_000);
+    switch (opFind(caller, a.opId)) {
+      case (?#row id) return opReplay(id);
+      case (?#leg _) return #err(RC.coded(OPID_OTHER_MSG));
+      case null {};
+    };
+    let r = newRow(caller, #add({ pool = ?pr.pool; open = null; lower = pq.lower; upper = pq.upper; amount0 = a.amount0; amount1 = a.amount1; minLiquidity = a.minLiquidity; deadline }));
+    opBindRow(caller, a.opId, r.id);
+    Map.add(increaseOf, Nat.compare, r.id, a.position);
+    if (a.amount0 > 0) ignore newPull(r, rec.token0, payFrom, a.amount0);
+    if (a.amount1 > 0) ignore newPull(r, rec.token1, payFrom, a.amount1);
+    await* advance(r);
+    entryReply(r);
+  };
+
+  /// The commit of an increaseLiquidity row: the same checks as an add, on the position as it is now.
+  func commitIncrease(r : Row, q : AddReq, rec : PoolRec, pos : Nat, refundAll : Text -> ()) {
+    let ?pr = Map.get(positions, Nat.compare, pos) else return refundAll("no position");
+    if (pr.owner != r.caller) return refundAll("not your position");
+    if (pr.locked) return refundAll(INC_LAUNCH_MSG);
+    if (pr.pool != rec.pool.id) return refundAll("no position");
+    switch (poolStopped(pr.pool)) {
+      case (?e) return refundAll(e);
+      case null {};
+    };
+    let p = rec.pool;
+    let liq = switch (sizeAdd(p, rec.token0, rec.token1, q.lower, q.upper, q.amount0, q.amount1, q.minLiquidity, r.caller, false)) {
+      case (#ok l) l;
+      case (#err e) return refundAll(e);
+    };
+    // Pool.modify credits the fees earned up to now to the position before the liquidity changes (v3 _updatePosition)
+    switch (P.mint(p, pos, q.lower, q.upper, liq)) {
+      case (#err e) return refundAll("mint: " # e);
+      case (#ok((a0, a1))) {
+        switch (Map.get(positionBasis, Nat.compare, pos)) {
+          case (?b) { b.put0 += a0; b.put1 += a1 };
+          case null {};
+        };
+        subFrom(escrow, rec.token0, q.amount0);
+        subFrom(escrow, rec.token1, q.amount1);
+        addLeg(r, rec.token0, r.caller, backTo(r, rec.token0), q.amount0 - a0 : Nat, "unused deposit");
+        addLeg(r, rec.token1, r.caller, backTo(r, rec.token1), q.amount1 - a1 : Nat, "unused deposit");
+        r.result := "position " # Nat.toText(pos) # " increased by liquidity " # Nat.toText(liq);
+        Map.add(outcomes, Nat.compare, r.id, #added({ position = pos; liquidity = liq; used0 = a0; used1 = a1 }));
+        r.stage := #committed;
+      };
+    };
   };
 
   public type AddArgs = {
@@ -3750,7 +3886,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (null, null) null;
     };
     let ?pv = view else return #err(RC.coded("no pool"));
-    switch (sizeAdd(pv, t0, t1, a.lower, a.upper, a.amount0, a.amount1, a.minLiquidity, caller)) {
+    switch (sizeAdd(pv, t0, t1, a.lower, a.upper, a.amount0, a.amount1, a.minLiquidity, caller, true)) {
       case (#err e) return #err(RC.coded(e));
       case (#ok _) {};
     };
@@ -9051,6 +9187,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #getNextRound : () -> Nat;
       #getRound : () -> Nat;
       #addLiquidity : () -> AddArgs;
+      #increaseLiquidity : () -> IncreaseArgs;
       #launcherListToken : () -> LaunchListArg;
       #releaseReservation : () -> Principal;
       #launch : () -> LaunchArgs;
@@ -9161,7 +9298,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
-      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument
