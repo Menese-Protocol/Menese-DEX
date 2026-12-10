@@ -96,7 +96,7 @@ def raw(e, sender, method, b):
 
 
 def validation(e, method, b):
-    st, r = raw(e, who(999), 'validate_' + method, b)
+    st, r = raw(e, GOV, 'validate_' + method, b)
     if st != 'ok': return ('reject', r)
     v = dec(r)
     return ('Ok', v['Ok']) if 'Ok' in v else ('Err', v['Err'])
@@ -299,11 +299,14 @@ def proof1(e, users, splitter, pkg, subs, listing):
         u = e.q(e.x, 'launchWasmUpload')
         if 'ok' not in r or 'err' not in r2 or 'not in the approved module' not in r2['err'] or u['inUse'] or u['received'] != held or held != len(ps[0]):
             f1(f'wrong piece: first {r}, second {r2}, upload {u}')
-        r3 = e.call(stranger, e.x, 'uploadLaunchWasm', (Blob, list(ps[0])))
+        # a piece already held, sent again, is larger than any piece still missing: refused at ingress, nothing changed
+        st3, r3 = raw(e, stranger, 'uploadLaunchWasm', enc((Blob, list(ps[0]))))
+        if st3 != 'reject' or 'inspect' not in r3 or e.q(e.x, 'launchWasmUpload')['received'] != held:
+            f1(f'held piece sent again: {st3} {r3}')
         r4 = e.call(stranger, e.x, 'uploadLaunchWasm', (Blob, list(ps[1])))
         u = e.q(e.x, 'launchWasmUpload')
-        if 'ok' not in r3 or 'already held' not in r3['ok'] or 'ok' not in r4 or not u['inUse'] or bytes(u['inUse'][0]) != e.me_sha:
-            f1(f'right pieces: {r3} {r4}, upload {u}')
+        if 'ok' not in r4 or not u['inUse'] or bytes(u['inUse'][0]) != e.me_sha:
+            f1(f'right pieces: {r4}, upload {u}')
     else:
         w = e.me_wasm; half = len(w) // 2
         e.p.set_sender(stranger)
