@@ -104,6 +104,7 @@ release compiler from upstream Motoko 1.4.1 and the patches in `compiler/`.
 
 ## Tests
 
+`docs/INVARIANTS.md` states the rules kept across upgrades, among them that an exit always commits.
 `docs/TESTS.md` lists every test and gate, its pass line and the broken build it must fail on, and how to run each.
 `VERIFICATION.md` gives the results on this commit.
 `.github/workflows/verify.yml` rebuilds the compiler and the module and runs the proofs and the test suites on
@@ -126,4 +127,5 @@ every push to `main` and every pull request.
 | `BUILD.md`, `build.sh` | how to build the canister and check its hash |
 | `VERIFICATION.md` | how to reproduce the build and run the checks, and the results on this commit |
 | `PROVENANCE.md` | where this work comes from, and the commit map |
+| `docs/INVARIANTS.md` | the rules the exchange keeps across upgrades: exits |
 | `docs/TESTS.md` | every test and gate |
