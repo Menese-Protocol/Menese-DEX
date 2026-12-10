@@ -54,9 +54,17 @@ FUNCS = [  # id, method, name, description, topic of its calls, critical
     (1206, 'dao_pay', 'Exchange: pay from the DAO\'s exchange fees',
      'Pays an amount of one token from the DAO\'s exchange fees (launch fees, curve fees, standing-order execution fees and the DAO\'s part of pool fees) to an account. Tokens the fee splitter shares are sent to it without a proposal; this function moves the others.',
      'TreasuryAssetManagement', True),
+    (1207, 'dao_register_launcher', 'Exchange: register a launcher',
+     'Registers a launcher (a principal that opens pools, such as a launch service) with its largest share, in basis points of the DAO\'s part of pool fees: from 1 to maxLauncherShareBps (a money setting of function 1201). Only a registered launcher may name a share when it opens a pool. The share goes to an account the launcher names, is fixed at the opening (nobody can raise it afterwards), and comes out of the DAO\'s part of that pool\'s fees only; the LPs\' part is unchanged. A pool\'s share is at most the launcher\'s largest share and at most maxLauncherShareBps. Registering a launcher again changes its largest share for the pools it opens from then on. The validator refuses an anonymous or management principal, the exchange itself, and a share of 0 or above maxLauncherShareBps, and describes the change.',
+     'CriticalDappOperations', True),
+    (1208, 'dao_remove_launcher', 'Exchange: remove a launcher',
+     'Removes a launcher: the pools it opens from then on take no share. The shares of the pools it already opened stay, with their accounts and basis points. The validator refuses a principal that is not a registered launcher.',
+     'CriticalDappOperations', True),
 ]
+REG_FILE = {1207: 20, 1208: 21}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
 ARG_T = {'dao_settings': 'Change', 'dao_fee_settings': 'Change', 'dao_list_token': 'ListArg', 'dao_pause': 'bool',
-         'dao_breaker': 'BreakerArg', 'dao_launch_wasm': 'WasmArg', 'dao_pay': 'PayArg'}
+         'dao_breaker': 'BreakerArg', 'dao_launch_wasm': 'WasmArg', 'dao_pay': 'PayArg',
+         'dao_register_launcher': 'LauncherArg', 'dao_remove_launcher': 'principal'}
 
 
 def head(n, title, ptype, topic, critical, after, alongside):
@@ -157,7 +165,7 @@ output next to the submission record.
 | # | Check | Read | Pass |
 |---|---|---|---|
 | 1 | Governance is in normal mode | `dfx canister --network ic call --query {GOV} get_mode '(record {{}})'` | `mode = opt (1 : int32)` |
-| 2 | Function ids 1200-1206 are free | `… call --query {GOV} list_nervous_system_functions '()'` | no id in 1200-1206 among the functions or the reserved ids (1000-1016 belong to the private-swaps package, 1100-1103 to the fee splitter) |
+| 2 | Function ids 1200-1208 are free | `… call --query {GOV} list_nervous_system_functions '()'` | no id in 1200-1208 among the functions or the reserved ids (1000-1016 belong to the private-swaps package, 1100-1103 to the fee splitter) |
 | 3 | The empty exchange canister exists | `dfx canister --network ic info {X}` | controllers = `{ROOT}` only; module hash None |
 | 4 | The fee splitter is a dapp of the DAO | `… call --query {ROOT} list_sns_canisters '(record {{}})'` | `<fee splitter id>` among `dapps` |
 | 5 | The fee splitter shares the tokens the exchange will forward | `… call --query <fee splitter id> books '()'` | ICP listed (ckBTC when its shielded ledger is registered) |
@@ -209,8 +217,9 @@ SHA-256 {hashlib.sha256(init).hexdigest()}, {len(init)} bytes. Reproduce: didc e
 
 n = 3
 for fid, method, name, desc, topic, crit in FUNCS:
+    n = REG_FILE.get(fid, n)
     fn = f'{n:02d}-register-function-{fid}.md'
-    files[fn] = head(n, f'Register DAO function {fid}: {name}', 'AddGenericNervousSystemFunction', 'CriticalDappOperations', CRIT, '02 executed', '03-09') + \
+    files[fn] = head(n, f'Register DAO function {fid}: {name}', 'AddGenericNervousSystemFunction', 'CriticalDappOperations', CRIT, '02 executed', '03-09, 20-21') + \
         f"\nThe function it registers is on **{topic}** ({'critical' if crit else 'not critical'}).\n" + blocks(
         f'Register DAO function {fid}: {name}', f"""
 Registers `{method}` of the exchange ({X}) as DAO function {fid}.

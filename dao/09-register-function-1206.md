@@ -6,7 +6,7 @@
 | Topic | CriticalDappOperations |
 | Critical | yes (20% of all voting power and 67% of the votes cast) |
 | Submit after | 02 executed |
-| Can be open at the same time as | 03-09 |
+| Can be open at the same time as | 03-09, 20-21 |
 
 The function it registers is on **TreasuryAssetManagement** (critical).
 

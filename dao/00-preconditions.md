@@ -6,7 +6,7 @@ output next to the submission record.
 | # | Check | Read | Pass |
 |---|---|---|---|
 | 1 | Governance is in normal mode | `dfx canister --network ic call --query c7nfk-eiaaa-aaaaq-aafja-cai get_mode '(record {})'` | `mode = opt (1 : int32)` |
-| 2 | Function ids 1200-1206 are free | `… call --query c7nfk-eiaaa-aaaaq-aafja-cai list_nervous_system_functions '()'` | no id in 1200-1206 among the functions or the reserved ids (1000-1016 belong to the private-swaps package, 1100-1103 to the fee splitter) |
+| 2 | Function ids 1200-1208 are free | `… call --query c7nfk-eiaaa-aaaaq-aafja-cai list_nervous_system_functions '()'` | no id in 1200-1208 among the functions or the reserved ids (1000-1016 belong to the private-swaps package, 1100-1103 to the fee splitter) |
 | 3 | The empty exchange canister exists | `dfx canister --network ic info <exchange canister id>` | controllers = `cwoow-saaaa-aaaaq-aafiq-cai` only; module hash None |
 | 4 | The fee splitter is a dapp of the DAO | `… call --query cwoow-saaaa-aaaaq-aafiq-cai list_sns_canisters '(record {})'` | `<fee splitter id>` among `dapps` |
 | 5 | The fee splitter shares the tokens the exchange will forward | `… call --query <fee splitter id> books '()'` | ICP listed (ckBTC when its shielded ledger is registered) |

@@ -20,17 +20,57 @@ type TokenView =
    reason: text;
    symbol: text;
  };
+type TokenAudit = 
+ record {
+   at: nat64;
+   books: nat;
+   inFlight: nat;
+   ledger: nat;
+   outFlight: nat;
+   startedDuring: nat;
+   verdict: text;
+ };
+type SwapsPage = 
+ record {
+   archive: opt principal;
+   count: nat;
+   rows: vec StepView;
+ };
 type SwapArgs = 
  record {
    amountIn: nat;
    deadlineSec: opt nat;
    fromSubaccount: opt blob;
    minOut: nat;
+   opId: opt blob;
    route: vec nat;
    sqrtPriceLimitX96: opt nat;
    to: opt Account;
    tokenIn: principal;
    tokenOut: principal;
+ };
+type StepView = 
+ record {
+   amount0: int;
+   amount1: int;
+   fee0: nat;
+   fee1: nat;
+   in0: nat;
+   in1: nat;
+   kind: variant {
+           round;
+           swap;
+         };
+   liquidity: nat;
+   pool: nat;
+   reserve0: nat;
+   reserve1: nat;
+   row: nat;
+   seq: nat;
+   sqrtPriceX96: nat;
+   tick: int;
+   time: nat64;
+   zeroForOne: bool;
  };
 type StandingView = 
  record {
@@ -104,6 +144,27 @@ type Standing =
    standingMaxLifeSec: nat;
    standingMinIntervalSec: nat;
  };
+type Stage = 
+ variant {
+   committed;
+   done;
+   inOpening: nat;
+   inRound: nat;
+   pulling;
+   refused: text;
+ };
+type ShareEntry = 
+ record {
+   account: Account;
+   inPools: nat;
+   owed: nat;
+   token: principal;
+ };
+type Share = 
+ record {
+   bps: nat;
+   to: Account;
+ };
 type Settings = 
  record {
    callTimeoutSec: nat;
@@ -149,13 +210,41 @@ type RoundView =
    orders: vec nat;
    pool: nat;
  };
+type RefuseCode = 
+ variant {
+   belowFee;
+   breaker;
+   busy;
+   deadline;
+   inProgress;
+   invalid;
+   limit;
+   locked;
+   notFound;
+   notListed;
+   notOwner;
+   paused;
+   payment;
+   slippage;
+ };
+type Reconciliation = 
+ record {
+   at: nat64;
+   balance: nat;
+   books: nat;
+   d: int;
+   doubtful: vec nat;
+   verdict: text;
+ };
 type Receipt = 
  record {
    compacted: opt record {chainIndex: nat;};
    legs: vec LegView;
+   outcome: opt Outcome;
    result: text;
    row: nat;
    stage: text;
+   status: opt Stage;
  };
 type Quote = 
  record {
@@ -183,6 +272,11 @@ type PullView =
    state: text;
    token: principal;
  };
+type Price = 
+ record {
+   sqrtPriceX96: nat;
+   tick: int;
+ };
 type PositionView = 
  record {
    basis: opt BasisView;
@@ -190,6 +284,10 @@ type PositionView =
    earned1: nat;
    id: nat;
    liquidity: nat;
+   lock: opt variant {
+               launch;
+               owner: opt nat64;
+             };
    locked: bool;
    lower: int;
    owed0: nat;
@@ -210,6 +308,7 @@ type PoolView =
    positions: nat;
    reserve0: nat;
    reserve1: nat;
+   share: opt Share;
    sqrtPriceX96: nat;
    tick: int;
    ticks: nat;
@@ -227,27 +326,144 @@ type PlaceArgs =
    to: opt Account;
    tokenIn: principal;
  };
+type Period = 
+ variant {
+   day;
+   hour;
+ };
 type PayArg = 
  record {
    amount: nat;
    to: Account;
    token: principal;
  };
-type Page_6 = 
- record {
-   items: vec Book;
-   next: opt nat;
-   total: nat;
+type PaidReply = 
+ variant {
+   bestRoute:
+    opt
+     record {
+       complete: bool;
+       out: nat;
+       route: vec nat;
+       shortlist: vec vec nat;
+     };
+   booksPage: Page_1;
+   launchQuoteBuy: opt Buy;
+   listMyStanding: Page_2;
+   listPoolsPage: Page_3;
+   myClaimsPage: Page_4;
+   myPositions: vec PositionView;
+   poolTicksPage: Page;
+   quote: variant {
+            err: text;
+            ok: Quote;
+          };
+   routeCandidates: vec vec nat;
+   standingMeters:
+    record {
+      backlog: record {
+                 expiries: nat;
+                 pools: nat;
+                 timed: nat;
+               };
+      budget: nat;
+      check: nat64;
+      checkMax: nat64;
+      checks: nat;
+      execMax: nat64;
+      expired: nat;
+      fired: nat;
+      lastRefusal: text;
+      open: nat;
+      pendingBudget: opt nat;
+      pools: nat;
+      popped: nat;
+      queued: nat;
+      sendsRefused: nat;
+      unitMax: nat64;
+    };
+   stateTextPage: record {
+                    next: opt nat;
+                    "text": text;
+                  };
  };
-type Page_5 = 
+type PaidRead = 
+ variant {
+   bestRoute: record {
+                principal;
+                nat;
+                principal;
+              };
+   booksPage: record {
+                nat;
+                nat;
+              };
+   launchQuoteBuy: record {
+                     nat;
+                     nat;
+                   };
+   listMyStanding: record {
+                     principal;
+                     nat;
+                     nat;
+                   };
+   listPoolsPage: record {
+                    nat;
+                    nat;
+                  };
+   myClaimsPage: record {
+                   principal;
+                   nat;
+                   nat;
+                 };
+   myPositions: record {
+                  principal;
+                  opt nat;
+                  nat;
+                };
+   poolTicksPage: record {
+                    nat;
+                    nat;
+                    nat;
+                  };
+   quote: record {
+            principal;
+            nat;
+            vec nat;
+            opt nat;
+          };
+   routeCandidates: record {
+                      principal;
+                      principal;
+                    };
+   standingMeters;
+   stateTextPage: record {
+                    nat;
+                    opt nat;
+                    nat;
+                  };
+ };
+type Page_7 = 
  record {
    items: vec LaunchView;
    next: opt nat;
    total: nat;
  };
+type Page_6 = 
+ record {
+   items: vec TokenView;
+   next: opt nat;
+   total: nat;
+ };
+type Page_5 = 
+ record {
+   items: vec ShareEntry;
+   next: opt nat;
+   total: nat;
+ };
 type Page_4 = 
  record {
-   items: vec StandingView;
+   items: vec LegView;
    next: opt nat;
    total: nat;
  };
@@ -259,13 +475,13 @@ type Page_3 =
  };
 type Page_2 = 
  record {
-   items: vec TokenView;
+   items: vec StandingView;
    next: opt nat;
    total: nat;
  };
 type Page_1 = 
  record {
-   items: vec LegView;
+   items: vec Book;
    next: opt nat;
    total: nat;
  };
@@ -277,6 +493,37 @@ type Page =
               };
    next: opt nat;
    total: nat;
+ };
+type Outcome = 
+ variant {
+   added: record {
+            liquidity: nat;
+            position: nat;
+            used0: nat;
+            used1: nat;
+          };
+   collected: record {
+                fees0: nat;
+                fees1: nat;
+                position: nat;
+              };
+   refused: RefuseCode;
+   removed:
+    record {
+      amount0: nat;
+      amount1: nat;
+      fees0: nat;
+      fees1: nat;
+      liquidity: nat;
+      position: nat;
+    };
+   swapped:
+    record {
+      amountIn: nat;
+      amountOut: nat;
+      tokenIn: principal;
+      tokenOut: principal;
+    };
  };
 type OpeningQuote = 
  record {
@@ -309,24 +556,46 @@ type LegView =
    amount: nat;
    id: nat;
    state: text;
+   status: opt LegState;
    to: Account;
    token: principal;
    why: text;
+ };
+type LegState = 
+ variant {
+   claim: text;
+   merged: nat;
+   paid: nat;
+   queued;
+   returned;
+   sending;
+   settled: nat;
+   unknown;
  };
 type LedgerModule = 
  record {
    hash: blob;
    name: text;
  };
+type LauncherArg = 
+ record {
+   launcher: principal;
+   maxShareBps: nat;
+ };
 type LaunchView = 
  record {
    attempts: nat;
+   controller: opt principal;
+   createsLost: nat;
+   createsSent: nat;
    creator: principal;
    creatorCapNet: nat;
+   creatorLimitsPerPrincipal: bool;
    creatorNet: nat;
    feeBps: nat;
    id: nat;
    ledger: opt principal;
+   ledgerCycles: opt nat;
    name: text;
    openingCapNet: nat;
    openingEnds: nat64;
@@ -340,6 +609,8 @@ type LaunchView =
    q0: nat;
    quote: principal;
    realQuote: nat;
+   registration: text;
+   rootReadAt: opt nat64;
    s: nat;
    sidePosition: opt nat;
    sold: nat;
@@ -348,6 +619,7 @@ type LaunchView =
    symbol: text;
    t: nat;
    t0: nat;
+   waiting: opt text;
  };
 type LaunchSellArgs = 
  record {
@@ -387,415 +659,31 @@ type JournalView =
    retentionSec: nat;
    rows: nat;
  };
+type HistoryReply = 
+ variant {
+   candlesPage: vec CandleView;
+   swapsPage: SwapsPage;
+ };
+type HistoryRead = 
+ variant {
+   candlesPage: record {
+                  nat;
+                  Period;
+                  opt nat64;
+                  nat;
+                };
+   swapsPage: record {
+                nat;
+                opt nat;
+                nat;
+              };
+ };
 type Fire = 
  record {
    at: nat64;
    avgTick: int;
    check: nat;
    triggerTick: int;
- };
-type Exchange = 
- service {
-   /// Anyone may call this once the delay has passed; the sweeper also does it.
-   activateSettings: () -> (bool);
-   /// Add liquidity to a pool, or open a pool and add its first liquidity, in one call.
-   /// For `open`, token0/token1 are tokenA/tokenB sorted by ledger id, and amount0/amount1 follow that order.
-   addLiquidity: (a: AddArgs) -> (variant {
-                                    err: text;
-                                    ok: Receipt;
-                                  });
-   /// Pool audits: positions at the current price + fees owed + DAO fees fit in reserves; fees credited <= fees paid.
-   audits: () -> (vec record {
-                        nat;
-                        bool;
-                      }) query;
-   /// The route an unrouted swap of this size would take now, with the shortlist the search planned. complete is
-   /// false when the query's budget stopped the search; a swap's own search has the larger update budget.
-   bestRoute: (tokenIn: principal, amountIn: nat, tokenOut: principal) ->
-    (opt
-      record {
-        complete: bool;
-        out: nat;
-        route: vec nat;
-        shortlist: vec vec nat;
-      }) query;
-   books: () -> (vec Book) query;
-   /// books, a page at a time (one book per listed token, in the order of books).
-   booksPage: (start: nat, limit: nat) -> (Page_6) query;
-   /// Cancel a large order before its round clears; the input comes back through the journal.
-   /// An exit: no pause check.
-   cancelOrder: (row: nat) -> (variant {
-                                 err: text;
-                                 ok: Receipt;
-                               });
-   /// Cancels an open order: what is left goes back to the account it was pulled from. Never blocked by the pause.
-   cancelStanding: (id: nat) -> (variant {
-                                   err: text;
-                                   ok: StandingView;
-                                 });
-   /// One round's clear, in a message of its own. Only the exchange calls it; the round must still be due.
-   clearOne: (pid: nat) -> ();
-   /// Anyone: runs a clearing pass now (the same pass as the timer's; it returns at once while one runs).
-   clearRounds: () -> ();
-   /// Collect the fees a position has earned, leaving its liquidity in place.
-   collectFees: (position: nat, to: opt Account) ->
-    (variant {
-       err: text;
-       ok: Receipt;
-     });
-   /// Collects the locked position's fees: the creator's share as payouts, the rest to the DAO. Anyone may call.
-   collectLaunchFees: (id: nat) -> (variant {
-                                      err: text;
-                                      ok: Receipt;
-                                    });
-   daoBookView: () -> (vec record {
-                             principal;
-                             nat;
-                           }) query;
-   daoFees: () ->
-    (record {
-       book: vec record {
-                   principal;
-                   nat;
-                 };
-       inPools: vec record {
-                      principal;
-                      nat;
-                    };
-       lastForward: nat64;
-       note: text;
-     }) query;
-   dao_breaker: (a: BreakerArg) -> ();
-   dao_fee_settings: (c: Change) -> ();
-   dao_launch_wasm: (a: WasmArg) -> ();
-   dao_list_token: (a: ListArg) -> ();
-   dao_pause: (p: bool) -> ();
-   dao_pay: (a: PayArg) -> ();
-   dao_settings: (c: Change) -> ();
-   duplicates: () ->
-    (record {
-       found: vec DupRecord;
-       shortfall: vec record {
-                        principal;
-                        nat;
-                      };
-       watching: nat;
-     }) query;
-   /// One execution, in a message of its own. Only the exchange calls it; the order must still be fired.
-   execStanding: (id: nat) -> ();
-   /// Anyone: forwards now if it is due (same rules as the sweeper).
-   forwardDaoFees: () -> (text);
-   /// A pool's average tick over `window` seconds (the setting when null, 60..3,600), and its sqrt price; null while
-   /// its observations do not reach back that far.
-   getAverage: (pool: nat, window: opt nat) ->
-    (opt record {
-           sqrtPriceX96: nat;
-           tick: int;
-           window: nat;
-         }) query;
-   /// What is left of an order that rounds filled in part, the output it has had, the rounds it was filled in, and
-   /// the output held for it (paid in one leg when the order ends).
-   getCarry: (id: nat) -> (opt CarryView) query;
-   getJournal: () -> (JournalView) query;
-   getLaunch: (id: nat) -> (opt LaunchView) query;
-   getLaunchWasmHash: () -> (opt blob) query;
-   getLedgerModules: () ->
-    (record {
-       current: vec LedgerModule;
-       pending: opt vec LedgerModule;
-     }) query;
-   /// The orders waiting for the round after the open one on a pool, and the open round's flow and ways.
-   getNextRound: (pid: nat) -> (NextRoundView) query;
-   getPendingSettings: () ->
-    (opt record {
-           at: nat64;
-           settings: Settings;
-         }) query;
-   getPool: (id: nat) -> (opt PoolView) query;
-   getPosition: (id: nat) -> (opt PositionView) query;
-   getPulls: (row: nat) -> (vec PullView) query;
-   getRound: (pid: nat) -> (opt RoundView) query;
-   /// The route search's settings: the plan count, its pending value, and the two budgets.
-   getRouteSettings: () ->
-    (record {
-       budget: nat64;
-       pending: opt nat;
-       queryBudget: nat64;
-       routePlans: nat;
-     }) query;
-   getRow: (id: nat) -> (opt Receipt) query;
-   getSettings: () -> (Settings) query;
-   getStanding: (id: nat) -> (opt StandingView) query;
-   getStandingSettings: () ->
-    (record {
-       current: Standing;
-       pending: opt Standing;
-     }) query;
-   isPaused: () -> (bool) query;
-   /// Starts a launch: pulls the launch fee, then creates, installs, checks and hands over its ledger.
-   launch: (a: LaunchArgs) -> (variant {
-                                 err: text;
-                                 ok: LaunchView;
-                               });
-   launchBuy: (a: LaunchBuyArgs) -> (variant {
-                                       err: text;
-                                       ok: Receipt;
-                                     });
-   launchQuoteBuy: (id: nat, gross: nat) -> (opt Buy) query;
-   /// During a launch's opening round: what a buy of `gross` gets if no other buy joins the round (each further buy
-   /// raises the round's rate, so this is the most it can get), the round's net with it, and whether it fits under
-   /// the round's cap. Null outside the opening round.
-   launchQuoteOpening: (id: nat, gross: nat) -> (opt OpeningQuote) query;
-   launchQuoteSell: (id: nat, n: nat) -> (opt Sell) query;
-   /// Selling back to the curve is an exit: no pause check, no breaker check.
-   launchSell: (a: LaunchSellArgs) -> (variant {
-                                         err: text;
-                                         ok: Receipt;
-                                       });
-   /// The upload's state: the approval in force, bytes held, which listed pieces are held, and the module in use.
-   launchWasmUpload: () ->
-    (record {
-       approved: opt WasmArg;
-       held: vec bool;
-       inUse: opt blob;
-       ready: bool;
-       received: nat;
-     }) query;
-   listLaunches: () -> (vec LaunchView) query;
-   /// listLaunches, a page at a time.
-   listLaunchesPage: (start: nat, limit: nat) -> (Page_5) query;
-   /// An owner's standing orders, a page at a time, in placement order.
-   listMyStanding: (owner: principal, start: nat, limit: nat) ->
-    (Page_4) query;
-   listPools: () -> (vec PoolView) query;
-   /// listPools, a page at a time.
-   listPoolsPage: (start: nat, limit: nat) -> (Page_3) query;
-   /// Every token the exchange knows, listed or delisted, with its smallest position and breaker.
-   listTokens: () -> (vec TokenView) query;
-   /// listTokens, a page at a time.
-   listTokensPage: (start: nat, limit: nat) -> (Page_2) query;
-   /// Merge all of the caller's undelivered claims in one token into one payout.
-   mergeClaims: (token: principal, to: opt Account) ->
-    (variant {
-       err: text;
-       ok: LegView;
-     });
-   meters: () ->
-    (record {
-       clear: nat64;
-       clearMax: nat64;
-       clearSkips: nat;
-       clears: nat;
-       commit: nat64;
-       commitMax: nat64;
-       entry: nat64;
-       entryMax: nat64;
-       lastClear: nat64;
-       passesMax: nat;
-     }) query;
-   myClaims: (owner: principal) -> (vec LegView) query;
-   /// myClaims, a page at a time. Positions run over all of the owner's payouts; paid and merged ones are left out
-   /// of the items, as in myClaims.
-   myClaimsPage: (owner: principal, start: nat, limit: nat) -> (Page_1) query;
-   /// An owner's positions in id order, starting after `after`, at most `take` of them and never more than 100.
-   myPositions: (owner: principal, after: opt nat, take: nat) ->
-    (vec PositionView) query;
-   /// Open pulls and legs, and of them those whose block search is under way (past their dedupe window and not yet
-   /// settled from the ledger's blocks:). An item counts from the first sweep that searches for it.
-   openWork: () -> (record {
-                      legs: nat;
-                      pulls: nat;
-                      searching: nat;
-                    }) query;
-   /// Places a standing order: its whole input is pulled now, through the journal, and held until it executes, is
-   /// cancelled or expires.
-   placeStanding: (a: PlaceArgs) -> (variant {
-                                       err: text;
-                                       ok: StandingView;
-                                     });
-   poolActivity: (pid: nat) -> (opt ActivityView) query;
-   poolFor: (tokenA: principal, tokenB: principal, fee: nat) ->
-    (opt nat) query;
-   /// Initialized ticks of a pool with their net liquidity (the second implementations replay swaps from these).
-   poolTicks: (pid: nat) -> (vec record {
-                                   int;
-                                   int;
-                                 }) query;
-   /// poolTicks, a page at a time.
-   poolTicksPage: (pid: nat, start: nat, limit: nat) -> (Page) query;
-   quote: (tokenIn: principal, amountIn: nat, route: vec nat,
-    sqrtPriceLimitX96: opt nat) -> (variant {
-                                      err: text;
-                                      ok: Quote;
-                                    }) query;
-   /// Remove liquidity (all of it when `liquidity` is null) and collect everything owed.
-   removeLiquidity: (position: nat, liquidity: opt nat, to: opt Account) ->
-    (variant {
-       err: text;
-       ok: Receipt;
-     });
-   routeCandidates: (tokenIn: principal, tokenOut: principal) ->
-    (vec vec nat) query;
-   rowCount: () -> (nat) query;
-   runSweep: () -> ();
-   /// One launch opening's settle, in a message of its own. Only the exchange calls it; it must still be due.
-   settleOne: (lid: nat) -> ();
-   /// A pool's last check, and the sizes of its indexes.
-   standingCheck: (pool: nat) ->
-    (opt
-      record {
-        at: nat64;
-        avgTick: opt int;
-        checks: nat;
-        groupsDown: nat;
-        groupsUp: nat;
-        open: nat;
-        pending: nat;
-      }) query;
-   /// An execution row's record: its order, what it took (gross), its input, fee reserve and rate, its minimum, and
-   /// the firing it executes.
-   standingExec: (row: nat) ->
-    (opt
-      record {
-        bps: nat;
-        due: opt nat64;
-        fee: nat;
-        fire: Fire;
-        gross: nat;
-        input: nat;
-        kept: nat;
-        minOut: nat;
-        order: nat;
-        reserve: nat;
-        settled: bool;
-        used: nat;
-      }) query;
-   /// The fire log from sequence `from`: (sequence, order), at most 1,000.
-   standingFireLog: (from: nat, limit: nat) -> (vec record {
-                                                      nat;
-                                                      nat;
-                                                    }) query;
-   standingMeters: () ->
-    (record {
-       check: nat64;
-       checkMax: nat64;
-       checks: nat;
-       execMax: nat64;
-       expired: nat;
-       fired: nat;
-       lastRefusal: text;
-       open: nat;
-       pools: nat;
-       popped: nat;
-       queued: nat;
-       sendsRefused: nat;
-     }) query;
-   /// The pool checks from sequence `from`: (sequence, run, pool, average tick), at most 1,000.
-   standingPoolChecks: (from: nat, limit: nat) ->
-    (vec record {
-           nat;
-           nat;
-           nat;
-           opt int;
-         }) query;
-   /// The fired queue, head first (at most 1,000).
-   standingQueue: () -> (vec nat) query;
-   /// A pool's observations, oldest first, a page at a time (at most 1,000).
-   standingRing: (pool: nat, start: nat, limit: nat) ->
-    (record {
-       items: vec record {
-                    int;
-                    int;
-                  };
-       total: nat;
-     }) query;
-   /// The check runs from run `from`, at most 1,000.
-   standingRuns: (from: nat, limit: nat) ->
-    (vec record {
-           nat;
-           StandingRun;
-         }) query;
-   /// A pool's trailing groups, oldest first, with their high and orders (at most 1,000 groups from start).
-   standingTrail: (pool: nat, up: bool, start: nat) ->
-    (record {
-       groups: vec record {
-                     int;
-                     vec nat;
-                   };
-       total: nat;
-     }) query;
-   /// Canonical text of the engine state and the books (not the journal), read in pages: equal text = equal state.
-   /// Pools and positions are listed in creation order without their ids, and zero book entries are
-   /// left out, so two histories that differ only by refused requests (which use up ids) compare equal.
-   /// Sections, each a list of items: 0 pools (each pool's tuple, then each of its ticks, then each of its
-   /// positions), 1 the books (escrow, owed, dao), 2 launches, 3 the owner index, 4 basis, 5 activity (one item per
-   /// position id, with its hour and day buckets). The first page of section 3 starts with "|pools-reads|": after it
-   /// come the Pools page's reads. The owner index and the basis name positions by id, so a
-   /// comparison across such histories maps those ids by their order.
-   /// `after` is the number of items of the section already read (null = 0); `take` is read as 1..500. `next` is the
-   /// `after` of the following page, or null at the section's end. Sections 0 to 5 read in order, every page until
-   /// `next` is null, give one canonical text. Pages read between two state changes are not one snapshot.
-   stateTextPage: (section: nat, after: opt nat, take: nat) ->
-    (record {
-       next: opt nat;
-       "text": text;
-     }) query;
-   /// The stopped pools and openings, with their reasons.
-   stopped: () ->
-    (record {
-       openings: vec record {
-                       nat;
-                       text;
-                     };
-       pools: vec record {
-                    nat;
-                    text;
-                  };
-     }) query;
-   swap: (a: SwapArgs) -> (variant {
-                             err: text;
-                             ok: Receipt;
-                           });
-   /// Take a claim (a payout that was not delivered) to any account. Only claims proven undelivered
-   /// can be redirected; an attempt whose outcome is still unknown is first resolved.
-   takeClaim: (leg: nat, to: opt Account) ->
-    (variant {
-       err: text;
-       ok: LegView;
-     });
-   tokenState: (t: principal) ->
-    (opt
-      record {
-        breaker: bool;
-        delisted: bool;
-        fee: nat;
-        inFlight: nat;
-        reason: text;
-      }) query;
-   /// Transfers between their send and the exchange's record of the outcome: the legs and pulls in #sending, and their
-   /// amounts per token. While there are none, every transfer the ledgers applied is in the books, so books() equals
-   /// the ledger balances exactly.
-   transfersSending: () ->
-    (record {
-       amounts: vec record {
-                      principal;
-                      nat;
-                    };
-       legs: nat;
-       pulls: nat;
-     }) query;
-   /// Anyone: one piece of the approved module, in any order. Kept only when its SHA-256 is on the approved list.
-   uploadLaunchWasm: (bytes: blob) -> (variant {
-                                         err: text;
-                                         ok: text;
-                                       });
-   validate_dao_breaker: (a: BreakerArg) -> (Validation);
-   validate_dao_fee_settings: (c: Change) -> (Validation);
-   validate_dao_launch_wasm: (a: WasmArg) -> (Validation);
-   validate_dao_list_token: (a: ListArg) -> (Validation);
-   validate_dao_pause: (p: bool) -> (Validation);
-   validate_dao_pay: (a: PayArg) -> (Validation);
-   validate_dao_settings: (c: Change) -> (Validation);
  };
 type DupRecord = 
  record {
@@ -817,6 +705,7 @@ type Change =
    creatorFeeBps: opt nat;
    creatorMaxBuyBps: opt nat;
    curveFeeBps: opt nat;
+   cyclesReserve: opt nat;
    daoFeeDen: opt nat;
    defaultDeadlineSec: opt nat;
    feeSplitter: opt opt principal;
@@ -824,6 +713,7 @@ type Change =
    forwardMinFees: opt nat;
    forwardSec: opt nat;
    graduationTarget: opt nat;
+   historyArchiveBytes: opt nat;
    hubs: opt vec principal;
    instantCapBps: opt nat;
    largeOrderBps: opt nat;
@@ -835,6 +725,7 @@ type Change =
    launchSupply: opt nat;
    ledgerModules: opt vec LedgerModule;
    maxInFlightPerToken: opt nat;
+   maxLauncherShareBps: opt nat;
    maxOrdersPerRound: opt nat;
    maxPositionsPerOwner: opt nat;
    maxStandingPerOwner: opt nat;
@@ -845,7 +736,9 @@ type Change =
    roundSec: opt nat;
    routePlans: opt nat;
    settingsDelaySec: opt nat;
+   snsRoot: opt opt principal;
    standingAvgWindowSec: opt nat;
+   standingCheckBudget: opt nat;
    standingExecPerCheck: opt nat;
    standingFeeBps: opt nat;
    standingMaxLifeSec: opt nat;
@@ -858,6 +751,24 @@ type CarryView =
    left: nat;
    out: nat;
    rounds: nat;
+ };
+type CandleView = 
+ record {
+   close: Price;
+   fee0: nat;
+   fee1: nat;
+   high: Price;
+   in0: nat;
+   in1: nat;
+   low: Price;
+   open: Price;
+   period: Period;
+   pool: nat;
+   reserve0: nat;
+   reserve1: nat;
+   seq: opt nat;
+   start: nat64;
+   swaps: nat;
  };
 type Buy = 
  record {
@@ -901,10 +812,12 @@ type AddArgs =
    fromSubaccount: opt blob;
    lower: int;
    minLiquidity: nat;
+   opId: opt blob;
    open:
     opt
      record {
        fee: nat;
+       share: opt Share;
        sqrtPriceX96: nat;
        tokenA: principal;
        tokenB: principal;
@@ -925,24 +838,433 @@ type Account =
    owner: principal;
    subaccount: opt blob;
  };
-/// Exchange.mo: the Menese exchange canister.
-/// 
-/// One canister holds every pool, the journal and the two books:
-///   - each pool's reserves (src/engine/Pool.mo), and
-///   - what is owed to people (payout legs not yet delivered, including visible claims),
-///   - plus escrow: tokens pulled in for a request that has not committed yet, and the output a carried order's
-///     rounds have given it, held until the order ends and then paid in one leg.
-/// Per token, reserves + escrow + owed must equal the ledger balance of this canister.
-/// 
-/// Every request is a journal row. Every ledger transfer (pull in, pay out) has a fixed memo made
-/// from its id and a fixed created_at_time, so a repeat is refused by the ledger as a duplicate, and
-/// every reply is checked against the block the ledger recorded. A request commits in one
-/// synchronous step after its last await: plan, check (minimum, price limit, deadline, reserves),
-/// then write all of it or none of it.
-/// 
-/// Exits (remove liquidity, collect fees, take a claim) have no pause check and no breaker check.
-service : (init: record {
-                   governance: principal;
-                   ledgerModules: opt vec LedgerModule;
-                   paused: opt bool;
-                 }) -> Exchange
+service : {
+  activateSettings: () -> (bool);
+  addLiquidity: (a: AddArgs) -> (variant {
+                                   err: text;
+                                   ok: Receipt;
+                                 });
+  audits: () -> (vec record {
+                       nat;
+                       bool;
+                     }) query;
+  bestRoute: (tokenIn: principal, amountIn: nat, tokenOut: principal) ->
+   (opt
+     record {
+       complete: bool;
+       out: nat;
+       route: vec nat;
+       shortlist: vec vec nat;
+     }) query;
+  books: () -> (vec Book) query;
+  booksPage: (start: nat, limit: nat) -> (Page_1) query;
+  cancelOrder: (row: nat) -> (variant {
+                                err: text;
+                                ok: Receipt;
+                              });
+  cancelStanding: (id: nat) -> (variant {
+                                  err: text;
+                                  ok: StandingView;
+                                });
+  candlesPage: (pool: nat, period: Period, from: opt nat64, take: nat) ->
+   (vec CandleView) query;
+  clearOne: (pid: nat) -> ();
+  clearRounds: () -> ();
+  collectFees: (position: nat, to: opt Account, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: Receipt;
+    });
+  collectLaunchFees: (id: nat) -> (variant {
+                                     err: text;
+                                     ok: Receipt;
+                                   });
+  collectShare: (token: principal, subaccount: opt blob, to: opt Account) ->
+   (variant {
+      err: text;
+      ok: Receipt;
+    });
+  daoBookView: () -> (vec record {
+                            principal;
+                            nat;
+                          }) query;
+  daoFees: () ->
+   (record {
+      book: vec record {
+                  principal;
+                  nat;
+                };
+      inPools: vec record {
+                     principal;
+                     nat;
+                   };
+      lastForward: nat64;
+      note: text;
+    }) query;
+  dao_breaker: (a: BreakerArg) -> ();
+  dao_fee_settings: (c: Change) -> ();
+  dao_launch_wasm: (a: WasmArg) -> ();
+  dao_list_token: (a: ListArg) -> ();
+  dao_pause: (p: bool) -> ();
+  dao_pay: (a: PayArg) -> ();
+  dao_register_launcher: (a: LauncherArg) -> ();
+  dao_remove_launcher: (p: principal) -> ();
+  dao_settings: (c: Change) -> ();
+  duplicates: () ->
+   (record {
+      found: vec DupRecord;
+      shortfall: vec record {
+                       principal;
+                       nat;
+                     };
+      watching: nat;
+    }) query;
+  execStanding: (id: nat) -> ();
+  forwardDaoFees: () -> (text);
+  getAverage: (pool: nat, window: opt nat) ->
+   (opt record {
+          sqrtPriceX96: nat;
+          tick: int;
+          window: nat;
+        }) query;
+  getByOp: (caller: principal, opId: blob) -> (opt Receipt) query;
+  getCarry: (id: nat) -> (opt CarryView) query;
+  getHistoryInfo: () ->
+   (record {
+      archiveBytes: nat;
+      archives: vec record {
+                      canister: principal;
+                      first: nat;
+                      top: nat;
+                    };
+      candleRegionBytes: nat;
+      candleRows: nat;
+      creates: nat;
+      fails: nat;
+      lastError: text;
+      moves: nat;
+      moving: bool;
+      openCandles: nat;
+      outcomeBytes: nat;
+      pendingArchiveBytes: opt nat;
+      swapBase: nat;
+      swapHeldBytes: nat;
+      swapRegionBytes: nat;
+      swapRows: nat;
+    }) query;
+  getJournal: () -> (JournalView) query;
+  getLaunch: (id: nat) -> (opt LaunchView) query;
+  getLaunchControl: () ->
+   (record {
+      launchController: principal;
+      launchControllerSetting: opt principal;
+      pendingSnsRoot: opt opt principal;
+      snsRoot: opt principal;
+    }) query;
+  getLaunchWasmHash: () -> (opt blob) query;
+  getLaunchers: () ->
+   (record {
+      launchers: vec record {
+                       principal;
+                       nat;
+                     };
+      maxLauncherShareBps: nat;
+      pending: opt nat;
+    }) query;
+  getLedgerModules: () ->
+   (record {
+      current: vec LedgerModule;
+      pending: opt vec LedgerModule;
+    }) query;
+  getNextRound: (pid: nat) -> (NextRoundView) query;
+  getPendingSettings: () ->
+   (opt record {
+          at: nat64;
+          settings: Settings;
+        }) query;
+  getPool: (id: nat) -> (opt PoolView) query;
+  getPosition: (id: nat) -> (opt PositionView) query;
+  getPulls: (row: nat) -> (vec PullView) query;
+  getReconciliations: () -> (vec record {
+                                   principal;
+                                   Reconciliation;
+                                 }) query;
+  getRound: (pid: nat) -> (opt RoundView) query;
+  getRouteSettings: () ->
+   (record {
+      budget: nat64;
+      pending: opt nat;
+      queryBudget: nat64;
+      routePlans: nat;
+    }) query;
+  getRow: (id: nat) -> (opt Receipt) query;
+  getSettings: () -> (Settings) query;
+  getStanding: (id: nat) -> (opt StandingView) query;
+  getStandingSettings: () ->
+   (record {
+      current: Standing;
+      pending: opt Standing;
+    }) query;
+  isPaused: () -> (bool) query;
+  launch: (a: LaunchArgs) -> (variant {
+                                err: text;
+                                ok: LaunchView;
+                              });
+  launchBuy: (a: LaunchBuyArgs) -> (variant {
+                                      err: text;
+                                      ok: Receipt;
+                                    });
+  launchQuoteBuy: (id: nat, gross: nat) -> (opt Buy) query;
+  launchQuoteOpening: (id: nat, gross: nat) -> (opt OpeningQuote) query;
+  launchQuoteSell: (id: nat, n: nat) -> (opt Sell) query;
+  launchSell: (a: LaunchSellArgs) -> (variant {
+                                        err: text;
+                                        ok: Receipt;
+                                      });
+  launchWasmUpload: () ->
+   (record {
+      approved: opt WasmArg;
+      held: vec bool;
+      inUse: opt blob;
+      ready: bool;
+      received: nat;
+    }) query;
+  ledgerAudits: () ->
+   (record {
+      audits: vec record {
+                    principal;
+                    TokenAudit;
+                  };
+      payoutsStopped: vec record {
+                            principal;
+                            text;
+                          };
+    }) query;
+  ledgerSendRefusals: () -> (vec record {
+                                   principal;
+                                   nat;
+                                 }) query;
+  listLaunches: () -> (vec LaunchView) query;
+  listLaunchesPage: (start: nat, limit: nat) -> (Page_7) query;
+  listMyStanding: (owner: principal, start: nat, limit: nat) ->
+   (Page_2) query;
+  listPools: () -> (vec PoolView) query;
+  listPoolsPage: (start: nat, limit: nat) -> (Page_3) query;
+  listTokens: () -> (vec TokenView) query;
+  listTokensPage: (start: nat, limit: nat) -> (Page_6) query;
+  lockPosition: (position: nat, until: opt nat64, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: PositionView;
+    });
+  mergeClaims: (token: principal, to: opt Account) ->
+   (variant {
+      err: text;
+      ok: LegView;
+    });
+  meters: () ->
+   (record {
+      clear: nat64;
+      clearMax: nat64;
+      clearSkips: nat;
+      clears: nat;
+      commit: nat64;
+      commitMax: nat64;
+      cycles:
+       record {
+         balance: nat;
+         lowSince: opt nat64;
+         reserve: nat;
+         spentByLaunches: nat;
+       };
+      entry: nat64;
+      entryMax: nat64;
+      lastClear: nat64;
+      passesMax: nat;
+    }) query;
+  myClaims: (owner: principal) -> (vec LegView) query;
+  myClaimsPage: (owner: principal, start: nat, limit: nat) -> (Page_4) query;
+  myPositions: (owner: principal, after: opt nat, take: nat) ->
+   (vec PositionView) query;
+  myShares: (owner: principal, start: nat, limit: nat) -> (Page_5) query;
+  openWork: () -> (record {
+                     legs: nat;
+                     pulls: nat;
+                     searching: nat;
+                   }) query;
+  paidHistoryRead: (r: HistoryRead) -> (HistoryReply);
+  paidRead: (r: PaidRead) -> (PaidReply);
+  placeStanding: (a: PlaceArgs) -> (variant {
+                                      err: text;
+                                      ok: StandingView;
+                                    });
+  poolActivity: (pid: nat) -> (opt ActivityView) query;
+  poolFor: (tokenA: principal, tokenB: principal, fee: nat) ->
+   (opt nat) query;
+  poolTicks: (pid: nat) -> (vec record {
+                                  int;
+                                  int;
+                                }) query;
+  poolTicksPage: (pid: nat, start: nat, limit: nat) -> (Page) query;
+  quote: (tokenIn: principal, amountIn: nat, route: vec nat,
+   sqrtPriceLimitX96: opt nat) -> (variant {
+                                     err: text;
+                                     ok: Quote;
+                                   }) query;
+  removeLiquidity: (position: nat, liquidity: opt nat, to: opt Account, opId:
+   opt blob) -> (variant {
+                   err: text;
+                   ok: Receipt;
+                 });
+  routeCandidates: (tokenIn: principal, tokenOut: principal) ->
+   (vec vec nat) query;
+  rowCount: () -> (nat) query;
+  runSweep: () -> ();
+  setShareAccount: (pool: nat, to: Account) ->
+   (variant {
+      err: text;
+      ok: Share;
+    });
+  settleOne: (lid: nat) -> ();
+  standingCheck: (pool: nat) ->
+   (opt
+     record {
+       at: nat64;
+       avgTick: opt int;
+       checks: nat;
+       groupsDown: nat;
+       groupsUp: nat;
+       open: nat;
+       pending: nat;
+     }) query;
+  standingExec: (row: nat) ->
+   (opt
+     record {
+       bps: nat;
+       due: opt nat64;
+       fee: nat;
+       fire: Fire;
+       gross: nat;
+       input: nat;
+       kept: nat;
+       minOut: nat;
+       order: nat;
+       reserve: nat;
+       settled: bool;
+       used: nat;
+     }) query;
+  standingFireLog: (from: nat, limit: nat) -> (vec record {
+                                                     nat;
+                                                     nat;
+                                                   }) query;
+  standingMeters: () ->
+   (record {
+      backlog: record {
+                 expiries: nat;
+                 pools: nat;
+                 timed: nat;
+               };
+      budget: nat;
+      check: nat64;
+      checkMax: nat64;
+      checks: nat;
+      execMax: nat64;
+      expired: nat;
+      fired: nat;
+      lastRefusal: text;
+      open: nat;
+      pendingBudget: opt nat;
+      pools: nat;
+      popped: nat;
+      queued: nat;
+      sendsRefused: nat;
+      unitMax: nat64;
+    }) query;
+  standingPoolChecks: (from: nat, limit: nat) ->
+   (vec record {
+          nat;
+          nat;
+          nat;
+          opt int;
+        }) query;
+  standingQueue: () -> (vec nat) query;
+  standingRing: (pool: nat, start: nat, limit: nat) ->
+   (record {
+      items: vec record {
+                   int;
+                   int;
+                 };
+      total: nat;
+    }) query;
+  standingRuns: (from: nat, limit: nat) ->
+   (vec record {
+          nat;
+          StandingRun;
+        }) query;
+  standingTrail: (pool: nat, up: bool, start: nat) ->
+   (record {
+      groups: vec record {
+                    int;
+                    vec nat;
+                  };
+      total: nat;
+    }) query;
+  stateTextPage: (section: nat, after: opt nat, take: nat) ->
+   (record {
+      next: opt nat;
+      "text": text;
+    }) query;
+  stopped: () ->
+   (record {
+      openings: vec record {
+                      nat;
+                      text;
+                    };
+      pools: vec record {
+                   nat;
+                   text;
+                 };
+    }) query;
+  swap: (a: SwapArgs) -> (variant {
+                            err: text;
+                            ok: Receipt;
+                          });
+  swapsPage: (pool: nat, afterSeq: opt nat, take: nat) -> (SwapsPage) query;
+  takeClaim: (leg: nat, to: opt Account, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: LegView;
+    });
+  tokenState: (t: principal) ->
+   (opt
+     record {
+       breaker: bool;
+       delisted: bool;
+       fee: nat;
+       inFlight: nat;
+       reason: text;
+     }) query;
+  transfersSending: () ->
+   (record {
+      amounts: vec record {
+                     principal;
+                     nat;
+                   };
+      legs: nat;
+      pulls: nat;
+    }) query;
+  uploadLaunchWasm: (bytes: blob) -> (variant {
+                                        err: text;
+                                        ok: text;
+                                      });
+  validate_dao_breaker: (a: BreakerArg) -> (Validation);
+  validate_dao_fee_settings: (c: Change) -> (Validation);
+  validate_dao_launch_wasm: (a: WasmArg) -> (Validation);
+  validate_dao_list_token: (a: ListArg) -> (Validation);
+  validate_dao_pause: (p: bool) -> (Validation);
+  validate_dao_pay: (a: PayArg) -> (Validation);
+  validate_dao_register_launcher: (a: LauncherArg) -> (Validation);
+  validate_dao_remove_launcher: (p: principal) -> (Validation);
+  validate_dao_settings: (c: Change) -> (Validation);
+}
+
