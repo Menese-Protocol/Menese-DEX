@@ -99,11 +99,15 @@ sha256sum .build/exchange.wasm
 
 `BUILD.md` names the compiler and packages and gives the expected SHA-256 of the module and of its steady form. `compiler/rebuild-moc.sh` builds the
 release compiler from upstream Motoko 1.4.1 and the patches in `compiler/`.
+`tools/setup.sh` fetches every other tool and module the checks use, each checked against a pinned SHA-256
+(`VERIFICATION.md`).
 
 ## Tests
 
 `docs/TESTS.md` lists every test and gate, its pass line and the broken build it must fail on, and how to run each.
 `VERIFICATION.md` gives the results on this commit.
+`.github/workflows/verify.yml` rebuilds the compiler and the module and runs the proofs and the test suites on
+every push to `main` and every pull request.
 
 ## Repository
 
@@ -117,6 +121,8 @@ release compiler from upstream Motoko 1.4.1 and the patches in `compiler/`.
 | `proofs/lean/` | Lean 4 proofs: the payment journal's safety for every finite world, and getTickAtSqrtRatio correct for every price (`proofs/lean/README.md`) |
 | `dao/` | the SNS proposals that install and configure the exchange |
 | `compiler/` | the release compiler: Motoko 1.4.1, three patches, and the script that rebuilds it to its SHA-256 |
+| `tools/` | `setup.sh`, which fetches and checks the tools and modules; `env.sh`; the SMT and TLA+ checks |
+| `.github/workflows/` | the continuous checks |
 | `BUILD.md`, `build.sh` | how to build the canister and check its hash |
 | `VERIFICATION.md` | how to reproduce the build and run the checks, and the results on this commit |
 | `PROVENANCE.md` | where this work comes from, and the commit map |

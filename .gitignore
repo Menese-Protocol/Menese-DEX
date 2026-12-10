@@ -10,3 +10,12 @@ tools/fv-venv/
 tools/tla/*.jar
 .mops/
 .steady.*/
+tools/bin/
+tools/downloads/
+tools/mops/
+tools/moc-release/
+tools/moc-1.4.1/
+tools/src/
+tools/test-venv/
+pocket-ic/
+!test/modules/*.wasm

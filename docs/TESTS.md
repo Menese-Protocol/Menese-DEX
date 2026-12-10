@@ -703,7 +703,7 @@ also stays "unknown".
 | `plant-noproof-leg-41.cfg`, `plant-noproof-leg-double-41.cfg` | the same, with the search only after doubt (`SearchUnknown = FALSE`) | violated |
 | `safety-nodedup.cfg` | `TypeOK`, `Safety` on a ledger that does not refuse a repeat (`Dedup = FALSE`) | holds |
 | `nodedup-late.cfg` | `NoDouble`, `Dedup = FALSE` and IC-1 dropped | violated |
-| `live-nodedup-late.cfg` | `DoubleDetected`: every second block for one memo trips the breaker | holds |
+| `live-nodedup-late.cfg` | `DoubleDetected`: every second block for one memo trips the breaker | no verdict: the temporal check did not finish within 12 h (26,291,920 distinct states) |
 | `plant-resend-nodedup.cfg`, `plant-unknown-resend-nodedup.cfg` | `NoDouble`, `Dedup = FALSE`, a repeat with no search / the search only after doubt | violated |
 
 ### Trace validation (TV)
@@ -717,6 +717,9 @@ also stays "unknown".
 ---
 
 ## Running
+
+`tools/setup.sh` fetches every tool and module named below, each checked against a pinned SHA-256, and builds the
+modules; `source tools/env.sh` then sets the paths (`VERIFICATION.md`, section "Release c2bd652d").
 
 Build the modules once, then run a suite with the exchange's wasm in `XC_WASM`:
 

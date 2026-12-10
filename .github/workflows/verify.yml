@@ -1,0 +1,194 @@
+# Rebuilds the release compiler and the module, and runs the proofs and the test suites of VERIFICATION.md on
+# GitHub's runners, from this repository alone. Every tool and module comes from tools/setup.sh, which checks each
+# against a pinned SHA-256. Gate 2 (Foundry against v3-core) and the long runs are not part of this workflow; their
+# commands are in VERIFICATION.md.
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compiler:
+    name: release compiler (rebuilt from source)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - id: cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: moc-bin
+          key: moc-release-${{ hashFiles('compiler/**') }}
+      - name: Free disk space for the nix build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - uses: cachix/install-nix-action@c134e4c9e34bac6cab09cf239815f9339aaaf84e # v31.5.1
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: compiler/rebuild-moc.sh (checks the binary's SHA-256)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          compiler/rebuild-moc.sh "$RUNNER_TEMP/moc-build"
+          mkdir -p moc-bin && cp "$RUNNER_TEMP/moc-build/moc/bin/moc" moc-bin/moc
+      - name: The compiler's SHA-256
+        run: echo "6a2802400ccb121311c1dc7d34d066f1936cddfbb048a7d8a75789b9563212d3  moc-bin/moc" | sha256sum -c -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: moc-release
+          path: moc-bin/moc
+          retention-days: 7
+
+  build:
+    name: module hash
+    needs: compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: moc-release
+          path: tools/moc-release/moc/bin
+      - run: chmod +x tools/moc-release/moc/bin/moc && tools/setup.sh packages
+      - name: Build twice and compare with BUILD.md
+        run: |
+          source tools/env.sh
+          ./build.sh src/Exchange.mo .build/exchange-1.wasm
+          ./build.sh src/Exchange.mo .build/exchange-2.wasm
+          ./build.sh --steady src/Exchange.mo .build/exchange-steady.wasm
+          sha256sum .build/*.wasm
+          want=$(grep -o '`exchange.wasm` SHA-256 | `[0-9a-f]\{64\}`' BUILD.md | grep -o '[0-9a-f]\{64\}')
+          steady=$(grep -o '`exchange-steady.wasm` SHA-256 | `[0-9a-f]\{64\}`' BUILD.md | grep -o '[0-9a-f]\{64\}')
+          test -n "$want" && test -n "$steady"
+          echo "$want  .build/exchange-1.wasm" | sha256sum -c -
+          echo "$want  .build/exchange-2.wasm" | sha256sum -c -
+          echo "$steady  .build/exchange-steady.wasm" | sha256sum -c -
+
+  smt:
+    name: SMT proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: tools/setup.sh smt
+      - run: tools/fv-venv/bin/python tools/check_smt.py smt.txt
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smt-log
+          path: smt.txt
+
+  tla:
+    name: TLA+ model checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: tools/setup.sh tla
+      - run: TLC_THREADS=4 tools/check_tla.sh .runs/tla
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tla-logs
+          path: .runs/tla/*.txt
+
+  lean:
+    name: Lean proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: elan v4.5.0
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/elan-init.sh" https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh
+          echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $RUNNER_TEMP/elan-init.sh" | sha256sum -c -
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+      - name: Lean toolchain and Mathlib's build files
+        working-directory: proofs/lean
+        run: |
+          export PATH=$HOME/.elan/bin:$PATH
+          elan toolchain install "$(cat lean-toolchain)"
+          scripts/lk.sh exe cache get
+      - name: scripts/check.sh (build, source scan, axioms of every listed theorem)
+        working-directory: proofs/lean
+        run: scripts/check.sh
+
+  tests:
+    name: test suites
+    needs: compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GATE_TIMEOUT: '7200'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: moc-release
+          path: tools/moc-release/moc/bin
+      - run: chmod +x tools/moc-release/moc/bin/moc && tools/setup.sh packages tla tests modules
+      - name: Suites
+        run: |
+          source tools/env.sh
+          export XC_UPGRADE_WASM=$PWD/.build/exchange-steady.wasm XC_FROM=$PWD/.build/exchange-base.wasm
+          export GATE_TMPDIR=$RUNNER_TEMP/g && mkdir -p "$GATE_TMPDIR"
+          set -o pipefail
+          python3 test/py/err_before_write.py | tee -a results.txt
+          python3 test/py/inspect_lint.py .build/exchange.wasm src/Exchange.mo | tee -a results.txt
+          ./test/run_gates.sh .build/exchange.wasm ci 04:regress 05:gate5 B1:cancel_marks B2:gov_doors B5:refund_from \
+            09:upgrade G:gate_g | tee -a results.txt
+          for c in free by_hand one_unit; do
+            XC_WASM=.build/exchange.wasm python3 test/py/standing_fee.py $c .runs/sf-$c > .runs/sf-$c.txt 2>&1 || true
+            echo "standing_fee $c: $(grep RESULT .runs/sf-$c.txt | tail -1)" | tee -a results.txt
+          done
+          python3 test/py/tracecheck_selftest.py .runs/tv0 > .runs/tv0.txt 2>&1 || true
+          echo "tracecheck_selftest: $(grep -q '^TV-0 PASS' .runs/tv0.txt && echo 'RESULT PASS: TV-0 PASS' || echo 'RESULT FAIL: TV-0')" | tee -a results.txt
+          XC_WASM=.build/exchange.wasm python3 test/py/standing_upgrade.py .runs/su > .runs/su.txt 2>&1 || true
+          echo "standing_upgrade: $(grep RESULT .runs/su.txt | tail -1)" | tee -a results.txt
+      - name: Every suite passed
+        run: |
+          cat results.txt
+          n=$(grep -c 'RESULT' results.txt)
+          bad=$(grep 'RESULT' results.txt | grep -v -E 'RESULT (PASS|[0-9]+ of [0-9]+)' || true)
+          frac=$(grep -oE 'RESULT [0-9]+ of [0-9]+' results.txt | awk '$2 != $4' || true)
+          echo "RESULT lines: $n"
+          test "$n" -ge 14 && test -z "$bad" && test -z "$frac"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-runs
+          path: |
+            results.txt
+            .runs/**/stdout.txt
+            .runs/**/run-info.txt
+            .runs/su.txt
+            .runs/sf-*.txt
+            .runs/tv0.txt

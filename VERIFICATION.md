@@ -80,6 +80,10 @@ The tools, at the versions the results below were produced with:
 | TLA+ `safety-nodedup.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 64530541 states generated, 14331920 distinct states found, 0 states left on queue. |
 | TLA+ `safety.cfg` | TLC 2.19, 4 threads | pass: expected holds, got holds; Model checking completed. No error has been found. / 69833586 states generated, 16130934 distinct states found, 0 states left on queue. |
 
+The fourth row above is a check of how this repository was published, made with the publishing tools, which are not
+part of this repository. The other rows can be run from a clone with the tools `tools/setup.sh` fetches (section "Release
+c2bd652d").
+
 ### On the same module in the development record
 
 The development record ran these suites on the module with SHA-256 `b69f5ade3f852474d204a3aace4bc015de98652f3dcd65c5e9543adbf3692dc7`, the release build of this
@@ -120,11 +124,50 @@ The suites of `docs/TESTS.md` not listed above were not run on this module: thei
 The sections above are the record of commit `3643e4e` and its module `b69f5ade`. This section is the record of the
 module `c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139`, built from the current head.
 
+### Tools and the continuous checks
+
+`tools/setup.sh` fetches every tool and module the commands below use and checks each against a pinned SHA-256 (or a
+git commit and tree hash); nothing that fails its check is used. `source tools/env.sh` then sets `PATH`, `MOC`,
+`MOPS_PACKAGES` and `POCKET_IC_BIN`. Its steps (`tools/setup.sh <step>`; with no step: packages, smt, tla, tests,
+modules; `all`: every step):
+
+| Step | What | From |
+|---|---|---|
+| `compiler` | the release compiler, into `tools/moc-release` | `compiler/rebuild-moc.sh` (needs nix), checked against `BUILD.md` |
+| `packages` | mops `core` 2.5.0 and `sha2` 0.1.9, into `tools/mops/packages` | their git tags, checked by `build.sh`'s tree hashes |
+| `smt` | `z3-solver` 4.13.0, into `tools/fv-venv` | PyPI, by hash (`tools/requirements-fv.txt`) |
+| `tla` | `tools/tla/tla2tools.jar` | the TLA+ tools v1.7.4 release |
+| `tests` | PocketIC server 16.0.0, `didc`, `dfx` 0.32.0 into `tools/bin`; the Python packages into `tools/test-venv` | their releases; PyPI, by hash (`tools/requirements-tests.txt`) |
+| `modules` | `.build/icrc_me.wasm`, `.build/splitter.wasm`, `.build/sns/sns_governance.did`, `pocket-ic/ledger.wasm.gz`, `.build/exchange-prev.wasm`, `.build/exchange-base.wasm`, and this tree's modules (`test/build_modules.sh`, the steady module) | `test/modules/icrc_me.wasm`; `Menese-Protocol/mpv-fee-splitter` at `464ecf7`, built as its `build/BUILD.md` states with upstream Motoko 1.4.1; `dfinity/ic` at `c6d9ec1`; DFINITY's ICP ledger build at IC commit `69b7550` (the module `ryjl3` runs); this repository's history |
+| `gate2` | Foundry 1.10.0 and solc 0.7.6 into `oracle/foundry/bin`, Uniswap v3-core into `oracle/v3-core` | their releases; the commit in `oracle/V3_CORE_COMMIT` |
+
+- `test/modules/icrc_me.wasm` is the ICRC-ME ledger module the DAO package approves for launch ledgers
+  (`dao/11-money-settings.md`), SHA-256 `069fd55099aad8c7c65057df4352f69584b391069d42122247ea201cffbc524e`, built from
+  `Menese-Protocol/ICRC-ME` at `ecf19ec`.
+- `.build/exchange-prev.wasm` is this `build.sh` on the `src/` of commit `45f54b0`, SHA-256
+  `e7b0834eeb54f7aaf62e38634392f0702ccd76d62420aab7bee23b52b8957163`.
+- `.build/exchange-base.wasm` is commit `3643e4e`'s module built with that commit's own `build.sh`, which gives the
+  compiler the packages' absolute path. Its SHA-256 is `b69f5ade…` when the packages are at the path the release build
+  had them, and another hash elsewhere, from the same code.
+
+`.github/workflows/verify.yml` runs on every push to `main`, on every pull request, and by hand, on GitHub's runners
+and from this repository alone:
+
+- the release compiler rebuilt from source, and the module built twice to the hashes in `BUILD.md`;
+- the SMT proofs, checked by `tools/check_smt.py` against the statuses `docs/TESTS.md` states;
+- the twelve TLA+ safety and plant configs, checked by `tools/check_tla.sh` against the outcomes `docs/TESTS.md`
+  states (the four liveness configs take hours each, past a runner's limit, and run with `TLA_LIVE=1`);
+- the Lean proofs (`proofs/lean/scripts/check.sh`: the build, the source scan, the axioms of every listed theorem);
+- `err_before_write`, `inspect_lint`, regress, gate 5, B1, B2, B5, gate 9, gate G, the three standing fee cases,
+  TV-0 and the upgrade from the previous release.
+
+Gate 2, the A43 and route suites, and the longer runs are run with the commands below.
+
 ### 1. Reproduce the build
 
 1. Build the compiler named in `BUILD.md` with `compiler/rebuild-moc.sh`, which checks its SHA-256.
-2. Install the mops packages `core` 2.5.0 and `sha2` 0.1.9 (`mops install`, or place them under
-   `~/.cache/mops/packages/core@2.5.0` and `sha2@0.1.9`).
+2. Install the mops packages `core` 2.5.0 and `sha2` 0.1.9 (`tools/setup.sh packages` and `source tools/env.sh`,
+   `mops install`, or place them under `~/.cache/mops/packages/core@2.5.0` and `sha2@0.1.9`).
 3. From a fresh clone:
 
 ```sh
@@ -138,19 +181,25 @@ The SHA-256 must be the one in `BUILD.md`. Building twice gives the same bytes. 
 ### 2. Run the checks
 
 ```sh
+tools/setup.sh && source tools/env.sh                             # the tools and modules below
+export XC_FROM=$PWD/.build/exchange-base.wasm                      # the previous release
 ./build.sh --steady src/Exchange.mo .build/exchange-steady.wasm    # the module upgrades go to
 export XC_UPGRADE_WASM=$PWD/.build/exchange-steady.wasm
 ./test/build_modules.sh                                            # every module the tests install
-python3 test/py/err_before_write.py && python3 test/py/inspect_lint.py
+python3 test/py/err_before_write.py && python3 test/py/inspect_lint.py .build/exchange.wasm src/Exchange.mo
 ./test/run_gates.sh .build/exchange.wasm local 04:regress 05:gate5 B1:cancel_marks B2:gov_doors B5:refund_from 09:upgrade
 ./test/run_gates.sh .build/exchange.wasm local A43:a43_exits A43:a43_locks A43:a43_share A43:a43_settle A43:a43_opid \
     A43:a43_history A43:refuse_codes RT:route_worst RT:route_choice TV0:tracecheck_selftest
 python3 test/py/standing_fee.py free .runs/sf-free
 python3 test/py/standing_fee.py by_hand .runs/sf-by_hand
-XC_FROM=<module of the previous release> XC_WASM=.build/exchange.wasm python3 test/py/standing_fee.py one_unit .runs/sf-one_unit
-XC_FROM=<module of the previous release> XC_WASM=.build/exchange.wasm python3 test/py/standing_upgrade.py .runs/su
+XC_WASM=.build/exchange.wasm python3 test/py/standing_fee.py one_unit .runs/sf-one_unit
+XC_WASM=.build/exchange.wasm python3 test/py/standing_upgrade.py .runs/su
+tools/setup.sh gate2                                               # Foundry, solc, v3-core
 python3 test/py/gate2.py all .runs/gate2                           # the maths against v3-core
 tools/fv-venv/bin/python proofs/smt/run.py                         # SMT proofs
+tools/fv-venv/bin/python tools/check_smt.py                        # the same, checked against docs/TESTS.md
+tools/check_tla.sh                                                 # the TLA+ safety and plant configs, checked
+TLA_LIVE=1 tools/check_tla.sh                                      # with the four liveness configs (hours each)
 ```
 
 `docs/TESTS.md` gives every suite's pass line and the broken build each must fail on. Each suite prints a `RESULT`
