@@ -356,6 +356,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let launchListings = Map.empty<Principal, [Nat64]>(); // launcher -> the times of its listings in the last 24 hours
   /// The listings each launcher may make in any 24 hours. A money setting, held outside Settings.
   var maxLaunchListingsPerDay : Nat = S.MAX_LAUNCH_LISTINGS_PER_DAY_DEFAULT;
+  /// Reservations of a new token's first pools: while one holds (until a second), only its holder opens a pool that
+  /// contains the token, at any fee level and against any other token. A launcher's listing reserves the token for the
+  /// launcher; a DAO listing may name a holder. A reservation is only ever shortened (releaseReservation by its holder,
+  /// or a DAO listing that names an earlier end). Joining a pool that exists is never refused, and exits are untouched.
+  public type Reservation = { holder : Principal; until : Nat64 };
+  let reservations = Map.empty<Principal, Reservation>(); // token -> its reservation
+  /// The longest reservation, in seconds. A money setting, held outside Settings.
+  var maxReserveSec : Nat = S.MAX_RESERVE_SEC_DEFAULT;
 
   // ── Kept price history: stable-memory Regions, not heap ──
   /// One row per swap step that moved a pool, and per cleared round (src/History.mo); no caller in any row.
@@ -378,6 +386,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   var historyLastError = "";
   var pendingMaxLauncherShareBps : ?Nat = null;
   var pendingMaxLaunchListingsPerDay : ?Nat = null;
+  var pendingMaxReserveSec : ?Nat = null;
   var launchWasm : ?Blob = null;
   var launchWasmHash : ?Blob = null;
   var pendingSettings : ?{ settings : S.Settings; at : Nat64 } = null;
@@ -992,6 +1001,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingMaxLaunchListingsPerDay) {
           case (?v) { maxLaunchListingsPerDay := v; pendingMaxLaunchListingsPerDay := null };
+          case null {}
+        };
+        switch (pendingMaxReserveSec) {
+          case (?v) { maxReserveSec := v; pendingMaxReserveSec := null };
           case null {}
         };
         switch (pendingHistoryArchiveBytes) {
@@ -3575,6 +3588,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
             };
             if (not S.hasTier(settings, o.fee)) return refundAll("fee level not open");
             if (onCurve(o.token0) or onCurve(o.token1)) return refundAll("a launch token trades on its curve until it graduates");
+            // a reservation made after the entry check (while the payment was pulled) holds here as well
+            switch (reserveRefusal(r.caller, o.token0, o.token1)) {
+              case (?e) return refundAll(e);
+              case null {};
+            };
             let ?pool = P.create(newId(), o.fee, o.sqrtPriceX96, settings.daoFeeDen) else return refundAll("bad price");
             fresh := true;
             { pool; token0 = o.token0; token1 = o.token1 };
@@ -3697,6 +3715,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         let (x, y) = if (Principal.compare(o.tokenA, o.tokenB) == #less) (o.tokenA, o.tokenB) else (o.tokenB, o.tokenA);
         if (not S.hasTier(settings, o.fee)) return #err(RC.coded("fee level not open"));
         if (onCurve(o.tokenA) or onCurve(o.tokenB)) return #err(RC.coded("a launch token trades on its curve until it graduates"));
+        if (Map.get(pairs, Text.compare, pairKey(x, y, o.fee)) == null) {
+          switch (reserveRefusal(caller, x, y)) {
+            case (?e) return #err(RC.coded(e));
+            case null {};
+          };
+        };
         if (TM.getTickAtSqrtRatio(o.sqrtPriceX96) == null) return #err(RC.coded("bad price"));
         (x, y, ?{ token0 = x; token1 = y; fee = o.fee; sqrtPriceX96 = o.sqrtPriceX96 });
       };
@@ -3813,6 +3837,28 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null init.governance;
     };
   } };
+
+  /// Why opening a pool of these two tokens is refused to this caller by a reservation that holds now, or null.
+  func reserveRefusal(caller : Principal, a : Principal, b : Principal) : ?Text {
+    for (t in [a, b].values()) {
+      switch (Map.get(reservations, Principal.compare, t)) {
+        case (?rv) {
+          if (secNow() < rv.until and caller != rv.holder) {
+            return ?("the token " # Principal.toText(t) # " is reserved until second " # Nat64.toText(rv.until) # ": only " # Principal.toText(rv.holder) # " opens its pools until then");
+          };
+        };
+        case null {};
+      };
+    };
+    null;
+  };
+  /// The reservation of a token while it holds.
+  func liveReservation(t : Principal) : ?Reservation {
+    switch (Map.get(reservations, Principal.compare, t)) {
+      case (?rv) { if (secNow() < rv.until) ?rv else null };
+      case null null;
+    };
+  };
 
   func onCurve(t : Principal) : Bool {
     switch (Map.get(launchByLedger, Principal.compare, t)) {
@@ -4970,6 +5016,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       } };
       case null {};
     };
+    switch (c.maxReserveSec) {
+      case (?v) { switch (S.maxReserveSecCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
     switch (c.historyArchiveBytes) {
       case (?v) { switch (S.historyArchiveBytesCheck(v)) {
         case (?e) return #err(e);
@@ -5102,7 +5155,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       case null d7;
     };
-    #ok((s, ret, std, mods, d8 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
+    let d9 = switch (c.maxReserveSec) {
+      case (?v) {
+        let was = switch (pendingMaxReserveSec) {
+          case (?p) p;
+          case null maxReserveSec;
+        };
+        let t = "maxReserveSec " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d8 == "") t else d8 # "; " # t;
+      };
+      case null d8;
+    };
+    #ok((s, ret, std, mods, d9 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
@@ -5152,6 +5216,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingMaxLaunchListingsPerDay := (switch (c.maxLaunchListingsPerDay) {
           case (?v) ?v;
           case null pendingMaxLaunchListingsPerDay;
+        });
+        pendingMaxReserveSec := (switch (c.maxReserveSec) {
+          case (?v) ?v;
+          case null pendingMaxReserveSec;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -5207,6 +5275,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case (?v) ?v;
           case null pendingMaxLaunchListingsPerDay;
         });
+        pendingMaxReserveSec := (switch (c.maxReserveSec) {
+          case (?v) ?v;
+          case null pendingMaxReserveSec;
+        });
         pendingStanding := st;
         pendingModules := m;
       };
@@ -5216,7 +5288,39 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   // Listing.
 
-  public type ListArg = { ledger : Principal; minPosition : Nat; delist : Bool };
+  /// reserveFor: a reservation of the token's first pools for a holder, for a number of seconds from the execution (at
+  /// most maxReserveSec). On a token with a reservation that holds, it may only shorten it (same holder, an end no later);
+  /// seconds = 0 ends it.
+  public type ListArg = { ledger : Principal; minPosition : Nat; delist : Bool; reserveFor : ?{ holder : Principal; seconds : Nat } };
+  /// Why a DAO listing's reservation is refused now, or null.
+  func reservePlain(a : ListArg) : ?Text {
+    let ?rf = a.reserveFor else return null;
+    if (a.delist) return ?"a delisting names no reservation";
+    if (Principal.isAnonymous(rf.holder) or rf.holder == self_()) return ?"not a holder's principal";
+    if (rf.seconds > maxReserveSec) return ?("a reservation is at most maxReserveSec (" # Nat.toText(maxReserveSec) # " seconds)");
+    switch (liveReservation(a.ledger)) {
+      case (?rv) {
+        if (rv.holder != rf.holder) return ?("the token is reserved for " # Principal.toText(rv.holder) # " until second " # Nat64.toText(rv.until) # ": a reservation is only shortened, never given to another holder");
+        if (secNow() + Nat64.fromNat(rf.seconds) > rv.until) return ?("the token is reserved until second " # Nat64.toText(rv.until) # ": a reservation is only shortened, never lengthened");
+      };
+      case null { if (rf.seconds == 0) return ?"no reservation holds on this token: nothing to end" };
+    };
+    null;
+  };
+  func reserveText(a : ListArg) : Text {
+    let ?rf = a.reserveFor else return "";
+    let now0 = switch (liveReservation(a.ledger)) {
+      case (?rv) " (now: until second " # Nat64.toText(rv.until) # ")";
+      case null "";
+    };
+    if (rf.seconds == 0) "; ends the reservation of its first pools for " # Principal.toText(rf.holder) # now0
+    else "; reserves its first pools for " # Principal.toText(rf.holder) # " for " # Nat.toText(rf.seconds) # " seconds after execution" # now0;
+  };
+  func reserveApply(a : ListArg) {
+    let ?rf = a.reserveFor else return;
+    if (rf.seconds == 0) Map.remove(reservations, Principal.compare, a.ledger)
+    else Map.add(reservations, Principal.compare, a.ledger, { holder = rf.holder; until = secNow() + Nat64.fromNat(rf.seconds) });
+  };
   func listPlain(a : ListArg) : ?Text {
     if (Principal.isAnonymous(a.ledger) or a.ledger == self_()) return ?"not a ledger canister id";
     if (a.delist) {
@@ -5231,6 +5335,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   public shared func validate_dao_list_token(a : ListArg) : async Validation {
     if (not B.amount(a.minPosition)) return #Err(B.AMOUNT_MSG);
     switch (listPlain(a)) {
+      case (?e) return #Err(e);
+      case null {}
+    };
+    switch (reservePlain(a)) {
       case (?e) return #Err(e);
       case null {}
     };
@@ -5261,7 +5369,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       #Ok(
         "List " # s # " by its ledger " # Principal.toText(a.ledger) # ": ledger fee " # Nat.toText(f) # ", " # Nat.toText(Nat8.toNat(d)) #
-        " decimals, smallest position " # Nat.toText(a.minPosition) # " units, blocks read through " # how # ", module " # mh # " (" # mn # ")" # was
+        " decimals, smallest position " # Nat.toText(a.minPosition) # " units, blocks read through " # how # ", module " # mh # " (" # mn # ")" # was # reserveText(a)
       );
     } catch (e) { #Err("the ledger did not answer: " # Error.message(e)) };
   };
@@ -5269,6 +5377,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (not B.amount(a.minPosition)) Runtime.trap(B.AMOUNT_MSG);
     requireGov(caller);
     switch (listPlain(a)) {
+      case (?e) Runtime.trap(e);
+      case null {}
+    };
+    switch (reservePlain(a)) {
       case (?e) Runtime.trap(e);
       case null {}
     };
@@ -5281,6 +5393,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok) {};
       case (#err e) Runtime.trap(e);
     };
+    // asked again after the ledger calls: a reservation may have changed meanwhile
+    switch (reservePlain(a)) {
+      case (?e) Runtime.trap(e);
+      case null {}
+    };
+    reserveApply(a);
   };
 
   // Listing by a registered launcher (function 1207 with canList).
@@ -5314,14 +5432,23 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     null;
   };
 
+  /// End a reservation early: its holder only. A reservation is never lengthened.
+  public shared ({ caller }) func releaseReservation(token : Principal) : async { #ok; #err : Text } {
+    let ?rv = liveReservation(token) else return #err(RC.coded("no reservation holds on this token"));
+    if (rv.holder != caller) return #err(RC.coded("only the reservation's holder releases it"));
+    Map.remove(reservations, Principal.compare, token);
+    #ok;
+  };
+
   /// List a token, as a launcher the DAO registered with canList (function 1207). The ledger must pass the checks of a
   /// DAO listing: it answers its fee, decimals and symbol, its module is on ledgerModules, and its block log can be read.
+  /// The listing reserves the token's first pools for the launcher for maxReserveSec (releaseReservation ends it early).
   /// Only a token the exchange has never listed: relisting a delisted token, changing a smallest position and delisting
   /// stay with governance. Each launcher lists at most maxLaunchListingsPerDay tokens in any 24 hours. The token's view
   /// names the launcher, and a journal row records the listing.
   public shared ({ caller }) func launcherListToken(a : LaunchListArg) : async { #ok : TokenView; #err : Text } {
     if (not B.amount(a.minPosition)) return #err(RC.coded(B.AMOUNT_MSG));
-    switch (listPlain({ ledger = a.ledger; minPosition = a.minPosition; delist = false })) {
+    switch (listPlain({ ledger = a.ledger; minPosition = a.minPosition; delist = false; reserveFor = null })) {
       case (?e) return #err(RC.coded(e));
       case null {};
     };
@@ -5340,6 +5467,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     listWrite(a.ledger, a.minPosition, got);
     Map.add(listedBy, Principal.compare, a.ledger, caller);
+    Map.add(reservations, Principal.compare, a.ledger, { holder = caller; until = secNow() + Nat64.fromNat(maxReserveSec) });
     Map.add(launchListings, Principal.compare, caller, Array.concat<Nat64>(recentListings(caller), [now()]));
     let r = newRow(caller, #exit({ position = 0; what = "list" }));
     r.result := "listed " # got.sym # " (" # Principal.toText(a.ledger) # ") by the launcher " # Principal.toText(caller);
@@ -5926,6 +6054,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     listers : [Principal];
     maxLaunchListingsPerDay : Nat;
     pendingMaxLaunchListingsPerDay : ?Nat;
+    maxReserveSec : Nat;
+    pendingMaxReserveSec : ?Nat;
   } {
     {
       maxLauncherShareBps;
@@ -5934,6 +6064,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       listers = Iter.toArray(Set.values(launcherCanList));
       maxLaunchListingsPerDay;
       pendingMaxLaunchListingsPerDay;
+      maxReserveSec;
+      pendingMaxReserveSec;
     };
   };
   public type ShareEntry = { account : Account; token : Principal; owed : Nat; inPools : Nat };
@@ -6073,6 +6205,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     delisted : Bool;
     /// the launcher that listed it (launcherListToken); null when governance listed it
     listedBy : ?Principal;
+    /// the reservation of its first pools, while it holds
+    reservation : ?Reservation;
   };
   func tokenView(t : TokenInfo) : TokenView {
     {
@@ -6085,6 +6219,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       reason = t.breakerReason;
       delisted = t.delisted;
       listedBy = Map.get(listedBy, Principal.compare, t.ledger);
+      reservation = liveReservation(t.ledger);
     };
   };
   /// Every token the exchange knows, listed or delisted, with its smallest position and breaker.
@@ -7046,6 +7181,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   func tokenViewBytes(v : TokenView) : Nat {
     prinBytes(v.ledger) + textBytes(v.symbol) + natBytes(v.fee) + 1 + natBytes(v.minPosition) + 1 + textBytes(v.reason) + 1 + (switch (v.listedBy) {
       case (?p) 1 + prinBytes(p);
+      case null 1;
+    }) + (switch (v.reservation) {
+      case (?rv) 1 + prinBytes(rv.holder) + 8;
       case null 1;
     });
   };
@@ -8914,6 +9052,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #getRound : () -> Nat;
       #addLiquidity : () -> AddArgs;
       #launcherListToken : () -> LaunchListArg;
+      #releaseReservation : () -> Principal;
       #launch : () -> LaunchArgs;
       #launchBuy : () -> LaunchBuyArgs;
       #launchSell : () -> LaunchSellArgs;
@@ -9022,7 +9161,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
-      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #launcherListToken _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument

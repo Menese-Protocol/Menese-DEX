@@ -19,6 +19,7 @@ type TokenView =
    listedBy: opt principal;
    minPosition: nat;
    reason: text;
+   reservation: opt Reservation;
    symbol: text;
  };
 type TokenAudit = 
@@ -210,6 +211,11 @@ type RoundView =
    openSqrt: nat;
    orders: vec nat;
    pool: nat;
+ };
+type Reservation = 
+ record {
+   holder: principal;
+   until: nat64;
  };
 type RefuseCode = 
  variant {
@@ -551,6 +557,10 @@ type ListArg =
    delist: bool;
    ledger: principal;
    minPosition: nat;
+   reserveFor: opt record {
+                     holder: principal;
+                     seconds: nat;
+                   };
  };
 type LegView = 
  record {
@@ -736,6 +746,7 @@ type Change =
    maxLauncherShareBps: opt nat;
    maxOrdersPerRound: opt nat;
    maxPositionsPerOwner: opt nat;
+   maxReserveSec: opt nat;
    maxStandingPerOwner: opt nat;
    maxStandingPerPool: opt nat;
    openingMaxBps: opt nat;
@@ -979,8 +990,10 @@ service : {
       listers: vec principal;
       maxLaunchListingsPerDay: nat;
       maxLauncherShareBps: nat;
+      maxReserveSec: nat;
       pending: opt nat;
       pendingMaxLaunchListingsPerDay: opt nat;
+      pendingMaxReserveSec: opt nat;
     }) query;
   getLedgerModules: () ->
    (record {
@@ -1127,6 +1140,10 @@ service : {
                                      err: text;
                                      ok: Quote;
                                    }) query;
+  releaseReservation: (token: principal) -> (variant {
+                                               err: text;
+                                               ok;
+                                             });
   removeLiquidity: (position: nat, liquidity: opt nat, to: opt Account, opId:
    opt blob) -> (variant {
                    err: text;
