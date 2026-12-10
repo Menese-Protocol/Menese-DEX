@@ -652,8 +652,12 @@ and `route_unbounded` on `route_worst`; `index_cleared` on `rangeidx`. `route_no
 `inspect_lint`, pass: every update method of the module's candid has an explicit arm in `src/Exchange.mo`'s inspect,
 and the last arm refuses. Plants, each red: `inspect_arm_missing`, `inspect_default_open`. `standing_fee` computes every
 expected standing fee by hand from the rule (reserve ceil(g x standingFeeBps / 10,000); fee = reserve less its returned
-part). Pass on this build: the case `free` (ledger fee 0, 0 bps: every execution fee 0, the DAO book unchanged,
-books equal the ledgers). Plant, red on `by_hand`: `standing_fee_floor`.
+part). Pass on this build, all three cases: `free` (ledger fee 0, 0 bps: every execution fee 0, the DAO book unchanged,
+books equal the ledgers); `by_hand` (10 and 100 bps: each execution's reserve, input and fee equal the rule, and the
+amounts whose output is 0 on the case's pool, 2 and 3, are refused at placement with nothing pulled); `one_unit` (a
+1-unit order of each kind is refused at placement; four placed on the previous release's module, `XC_FROM`, and
+carried across the upgrade each close "below the ledger fee" with the unit returned, no fee and no execution).
+Plant, red on `by_hand`: `standing_fee_floor`.
 
 ### Plants for the lessons lines
 

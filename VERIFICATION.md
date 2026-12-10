@@ -146,6 +146,8 @@ python3 test/py/err_before_write.py && python3 test/py/inspect_lint.py
 ./test/run_gates.sh .build/exchange.wasm local A43:a43_exits A43:a43_locks A43:a43_share A43:a43_settle A43:a43_opid \
     A43:a43_history A43:refuse_codes RT:route_worst RT:route_choice TV0:tracecheck_selftest
 python3 test/py/standing_fee.py free .runs/sf-free
+python3 test/py/standing_fee.py by_hand .runs/sf-by_hand
+XC_FROM=<module of the previous release> XC_WASM=.build/exchange.wasm python3 test/py/standing_fee.py one_unit .runs/sf-one_unit
 XC_FROM=<module of the previous release> XC_WASM=.build/exchange.wasm python3 test/py/standing_upgrade.py .runs/su
 python3 test/py/gate2.py all .runs/gate2                           # the maths against v3-core
 tools/fv-venv/bin/python proofs/smt/run.py                         # SMT proofs
@@ -202,6 +204,8 @@ Run on 2026-12-10, with the tools above.
 | Route search, ordinary markets | `test/py/route_choice.py` | pass: 300 searches, 0 findings |
 | Trace validation, self-test | `test/py/tracecheck_selftest.py` | pass: TV-0 PASS |
 | Standing fee, free | `test/py/standing_fee.py free` | pass |
+| Standing fee, by hand | `test/py/standing_fee.py by_hand` | pass: at 10 and 100 bps, 4 executions each with reserve, input and fee equal to the rule; the DAO book up by the computed fees (15 and 132); amounts 2 and 3 refused at placement |
+| Standing fee, 1-unit orders | `test/py/standing_fee.py one_unit`, from `b69f5ade3f852474d204a3aace4bc015de98652f3dcd65c5e9543adbf3692dc7` | pass: refused at placement on this module; the four placed on the previous release each close "below the ledger fee" after the upgrade, unit returned, no fee, no execution |
 | Gate 2: the maths against v3-core | `test/py/gate2.py all` | pass: GATE 2 PASS |
 | SMT proofs M1 to M9 | `proofs/smt/run.py` | pass, exit 1: every statement gives the status `docs/TESTS.md` states; run.py exits 1 because the one-formula statements of M2 (width monotonicity, rounded up) and M4 (exact input) stay "unknown" within 600 s, as stated there; m4_lemmas.py proves them as a lemma chain |
 

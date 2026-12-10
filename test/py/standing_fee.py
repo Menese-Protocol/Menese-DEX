@@ -55,8 +55,9 @@ def run_until_ended(e, oids, limit=200):
     e.settle()
 
 
-# an amount whose output is 0 on every pool is refused at placement (F3: 1; F4: 2)
-REFUSED_AT_PLACEMENT = {'free': {1}, 'by_hand': {2}}
+# an amount whose output is 0 on the case's pool is refused at placement (F3: 1; F4: 2, and 3, which keeps 2 after
+# its 1-unit reserve, and 2 units pay 0 on this pool at fee 3000)
+REFUSED_AT_PLACEMENT = {'free': {1}, 'by_hand': {2, 3}}
 BELOW_OUT = 'an output at or below the ledger fee cannot be paid'
 
 
@@ -99,38 +100,77 @@ def executions(e, oid):
     return xs
 
 
-def one_unit(run_dir):
-    """F2: at 10 bps a 1-unit order of each kind closes "too small to execute" with its whole input back"""
-    e, pid = world(10)
-    p = e.pool(pid); t0, t1 = Principal.from_str(pstr(p['token0'])), Principal.from_str(pstr(p['token1'])); spot = p['tick']
+def one_unit_kinds(e, pid, t0, t1, due_sec):
+    spot = e.pool(pid)['tick']
     sq = V.getSqrtRatioAtTick
-    kinds = [('limit', t1, SX.kind_limit(sq(spot - 120))), ('stop', t0, SX.kind_stop(sq(spot - 120), 300)),
-             ('trailing', t0, SX.kind_trailing(50, 300)), ('at', t0, SX.kind_at(e.now() + 120 * 10 ** 9, 1000))]
-    placed = []
-    for name, tin, k in kinds:
+    return [('limit', t1, SX.kind_limit(sq(spot - 120))), ('stop', t0, SX.kind_stop(sq(spot - 120), 300)),
+            ('trailing', t0, SX.kind_trailing(50, 300)), ('at', t0, SX.kind_at(e.now() + due_sec * 10 ** 9, 1000))]
+
+
+def one_unit(run_dir):
+    """F2: a 1-unit order of each kind at 10 bps.
+    (a) On this module: each is refused at placement with the below-fee output message, nothing pulled, books equal.
+    (b) Placed on the previous release's module (XC_FROM), which accepted them, the exchange upgraded to this module
+        (XC_WASM) before they fire: each closes "below the ledger fee" with its unit back, used 0, fees 0, no
+        execution row; the DAO book and the user's balances unchanged; books equal."""
+    res, bad = {}, []
+    # (a) this module
+    e, pid = world(10)
+    p = e.pool(pid); t0, t1 = Principal.from_str(pstr(p['token0'])), Principal.from_str(pstr(p['token1']))
+    for name, tin, k in one_unit_kinds(e, pid, t0, t1, 120):
+        b0 = e.bal(tin, U)
         r = SX.place(e, U, pid, tin, 1, k)
-        assert 'ok' in r, (name, r)
-        placed.append((name, r['ok']['id']))
+        e.settle()
+        res[f'(a) {name}'] = str(r)[:120]
+        if 'ok' in r: bad.append(f'(a) {name}: accepted, expected refused at placement')
+        elif BELOW_OUT not in str(r): bad.append(f'(a) {name}: refused otherwise')
+        elif e.bal(tin, U) != b0 or books_red(e): bad.append(f'(a) {name}: refused but balance or books moved')
+    # (b) carried across the upgrade from the previous release
+    src = os.environ.get('XC_FROM')
+    if not src:
+        bad.append('(b) not run: set XC_FROM to the previous release\'s module (BUILD.md, VERIFICATION.md)')
+        res['not as written'] = bad
+        res['pass'] = False
+        return res
+    target = os.environ.get('XC_WASM') or os.path.join(ROOT, '.build/exchange.wasm')
+    os.environ['XC_WASM'] = src
+    try:
+        e, pid = world(10)
+    finally:
+        os.environ['XC_WASM'] = target
+    p = e.pool(pid); t0, t1 = Principal.from_str(pstr(p['token0'])), Principal.from_str(pstr(p['token1']))
+    bal0 = {t.to_str(): e.bal(t, U) for t in (t0, t1)}
+    placed = []
+    for name, tin, k in one_unit_kinds(e, pid, t0, t1, 600):
+        r = SX.place(e, U, pid, tin, 1, k)
+        if 'ok' in r: placed.append((name, r['ok']['id']))
+        else: bad.append(f'(b) {name}: refused on the previous release: {str(r)[:120]}')
     e.settle()
+    d0 = {t.to_str(): dao(e, t) for t in (t0, t1)}
+    res['(b) upgrade rounds'] = e.stop_upgrade_start(target)
     e.swap(LP, t1, 10 ** 11, [pid], t0); e.settle()                    # up: the trailing orders arm at the high
     for _ in range(30): e.p.advance_time(5 * 10 ** 9); e.run(3)
     e.swap(LP, t0, 4 * 10 ** 11, [pid], t1); e.settle()                # down past spot - 120
-    for _ in range(100): e.p.advance_time(5 * 10 ** 9); e.run(3)
+    for _ in range(200):
+        if all(not SX.get(e, o)['state'].startswith('active') for _, o in placed): break
+        e.p.advance_time(10 * 10 ** 9); e.run(3)
     e.settle()
-    res, bad = {}, []
     for name, oid in placed:
         v = SX.get(e, oid)
         xs = executions(e, oid)
-        legs_out = [(rid, g['why'], g['amount']) for rid in v['rows'] for g in e.q(e.x, 'getRow', (Nat, rid))[0]['legs']
-                    if g['why'] in ('swap output', 'standing order fee reserve returned')]
-        res[name] = {'state': v['state'], 'left': v['left'], 'used': v['used'], 'fees': v['fees'], 'returned': v['returned'],
-                     'execution rows': [rid for rid, _ in xs], 'legs out': legs_out}
-        if not ('too small to execute' in v['state'] and v['left'] == 0 and v['returned'] == 1 and v['used'] == 0 and v['fees'] == 0
-                and not xs and not legs_out):
-            bad.append(name)
+        res[f'(b) {name}'] = {'state': v['state'], 'left': v['left'], 'used': v['used'], 'fees': v['fees'], 'returned': v['returned'],
+                              'execution rows': [rid for rid, _ in xs]}
+        if not ('below the ledger fee' in v['state'] and v['left'] == 0 and v['returned'] == 1 and v['used'] == 0 and v['fees'] == 0
+                and not xs):
+            bad.append(f'(b) {name}: not closed as written')
+    res['(b) DAO book change'] = {k[:5]: dao(e, Principal.from_str(k)) - v for k, v in d0.items()}
+    res['(b) user balance change'] = {k[:5]: e.bal(Principal.from_str(k), U) - v for k, v in bal0.items()}
+    if len(placed) != 4: bad.append('(b) not all four placed on the previous release')
+    if any(res['(b) DAO book change'].values()): bad.append('(b) the DAO book moved')
+    if any(res['(b) user balance change'].values()): bad.append('(b) the user\'s balance changed')
     res['books not equal to the ledger'] = books_red(e)
+    res['not as written'] = bad
     res['pass'] = not bad and not res['books not equal to the ledger']
-    res['not closed as written'] = bad
     return res
 
 
