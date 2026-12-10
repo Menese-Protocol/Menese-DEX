@@ -78,3 +78,43 @@ Source commit of the development record for this build: `ae9a935424647d83df09fe0
 | `b88fa99012e6` | development record | `cadc122357b9` |
 | `00d192a51dfb` | development record | `3dcab1e11c4d` |
 | this commit | development record | the source commit below |
+
+## Commits from 633f1b9 on
+
+The commit the table above calls "this commit" is `633f1b916b70`. It and the commits after it, each from one
+commit of the Menese exchange:
+
+| This repository | Source | Source commit |
+|---|---|---|
+| `633f1b916b70` | Menese exchange | `ae9a93542464` |
+| `3643e4e4141a` | Menese exchange, `proofs/lean/` | the Lean proofs (`proofs/lean/`) and their line in `README.md` |
+| `5062d3e0aad4` | Menese exchange | `37f43415b425` |
+| `f8aa2c1cfd19` | Menese exchange | `b3e932e8fe3d` |
+| `8c87c9b15345` | Menese exchange | `5ab55cd7f151` |
+| `4e16e12de6f1` | Menese exchange | `b0979db2d659` |
+| `3c0e82803bbb` | Menese exchange | `2de919cf57a7` |
+| `e33304e26dd5` | Menese exchange | `a3fa276adbf9` |
+| `a43723e6f553` | Menese exchange | `8cda65742024` |
+| `7854661203c7` | Menese exchange | `ad567e180e8d` |
+| `2c311edf4257` | Menese exchange | `c42dd97f2bd2` |
+| `46d0400b67cf` | Menese exchange | `2a4980ef504c` |
+| `ba5a98684058` | Menese exchange | `669b921ac1ff` |
+| `3ad3453ee4d1` | Menese exchange | `e3e3ab549251` |
+| `735edde004db` | Menese exchange | `692a1897c57a` |
+| `178112521454` | Menese exchange | `185620b59059` |
+| `778e1e5f4e97` | Menese exchange | `6f858a258ad4` |
+| `9fb92a8d918c` | Menese exchange | `2a5aca5e24f1` |
+| `1ea28e9e013a` | Menese exchange | `4ba689ebefb9` |
+| `0febf0c34782` | Menese exchange | `d12777d2b24e` |
+| `f15f36bbac1c` | Menese exchange | `841c116f73e9` |
+| `18d5d31945a1` | Menese exchange | `9123fb5692f6` |
+| `5cafc1fba576` | Menese exchange | `685d344abdac` |
+| `4934cc570872` | Menese exchange | `d225f9d0016c` |
+| `f63069458505` | Menese exchange | `33b13e388536` |
+| `3df4e51360f4` | Menese exchange | `9ee94f67481a` |
+| `2a63251395e7` | Menese exchange | `0b22a24bc587` |
+| `014c6736b045` | Menese exchange | `449c8efec9be` |
+| `cee7a6eaf0af` | Menese exchange | `7ae4baf06dd3` |
+| `433b7991f12c` | Menese exchange | `ee846bd190e2` |
+| `a0d8b0f0c8eb` | Menese exchange | `60a5f87a2edb` |
+| the release commit (`release: module c2bd652d, …`) | Menese exchange | `60a5f87a2edb` |

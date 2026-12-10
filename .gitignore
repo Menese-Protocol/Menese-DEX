@@ -8,3 +8,5 @@ oracle/v3-core/
 oracle/foundry/
 tools/fv-venv/
 tools/tla/*.jar
+.mops/
+.steady.*/

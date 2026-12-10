@@ -21,7 +21,9 @@ Results on this commit are in `VERIFICATION.md`. How to run each suite is at the
   retention; launch module pieces; the block search (S); paged lists (D); isolated clears (A1); the ICP ledger (A2);
   cancels, governance doors, the launch fee floor, fee forwarding, returned money (B1 to B5); cancel exits and arrival order;
   carried output paid once (CO); standing orders (SO); launch modules on the list (LM); ledger gates (G1 to G4, F-1,
-  F-2); bounded state reads (SJ); the engine against v3-core at scale (Part B); the memory soak
+  F-2); bounded state reads (SJ); the engine against v3-core at scale (Part B); exits under every
+  state; owner locks; launcher shares; settling doubt; replies, refusal codes and exactly-once
+  keys; kept price history; route search bounds; the ingress inspect and the standing fee
 - [Formal checks](#formal-checks): SMT (M1 to M9), TLA+, trace validation (TV)
 - [Running](#running)
 
@@ -574,24 +576,84 @@ The client checks: `test/py/stepat_test.py` (a chunk sent again after a lost rep
 does not run twice), `test/py/pic_submit_once_test.py` (an update is submitted once under every fault at the HTTP
 layer) and `test/py/pic_retry_test.py` (every retry in the PocketIC client is logged: R18-1, R18-2).
 
-### Memory soak (`test/py/soak.py`)
+### Exits under every state (`test/py/a43_exits.py`)
 
-The exchange through its public methods: gate 1's world with its faults off, 300,000 operations (gate 1's mix, a
-standing order placed or cancelled about one step in eight, a full round of 200 large orders every 5,000), journal
-retention at its one-day minimum, and one upgrade at operation 150,000. Memory (m) and the runtime's largest live data
-(L) are read every 10,000 operations.
+Eight exits (the seven of gate 10 and cancelling a standing order), each in the 16 states of: the exchange paused,
+the pool's breaker on, the token's breaker on, the token delisted. Each state runs twice, as set up and after an
+upgrade to the same module. Pass: all 256 exits commit (32 runs); proof 1 (each exit accepted with a committed row and
+its legs, every leg paid or merged, books equal the ledgers) and proof 2 (one ledger block per paid leg) 0 findings.
+Plants, each red: `exit_pause_check` (removeLiquidity refused while paused), `exit_breaker_check` (collectFees refused
+under a token breaker), `standing_return_unlisted` (cancelStanding's reply does not reach the row that returned the
+order's input).
 
-- S1: every sample m ≤ m₀ + 2·L + 4 × 32 MiB (the incremental collector may copy the live data into free 32 MiB
-  partitions).
-- S2: every m ≤ 1.5 GiB.
-- S3: max L over the second half ≤ 1.25 × max L over the first half + 32 MiB, and max m over the last quarter ≤ max m
-  over the first three quarters + 32 MiB.
-- S4: after the upgrade, m within the S1 bound and the earlier maximum + 32 MiB, and the heap within its earlier
-  maximum + 32 MiB.
-- Not vacuous: 300,000 operations, at least 30 full rounds, 10,000 standing orders placed and 1,000 fired, 1,000 launch
-  buys and sells, and at least one compaction.
-- Broken version: `test/plants/soak_keeps_ops.py` (swap, addLiquidity and placeStanding keep their arguments in a
-  hidden list), 100,000 operations: red on S3.
+### Owner locks (`test/py/a43_locks.py`)
+
+Pass: 7 of 7 lines. (1) Locked until T: removeLiquidity refused at T - 1 s with the lock named, accepted at T.
+(2) collectFees accepted while locked. (3) A shorter `until` refused; an equal or later one accepted. (4) A lock with
+no end refuses every later lockPosition and every removal, also after an upgrade. (5) A stranger's lockPosition and a
+lock on a launch's position refused. (6) Each lock is a journal row; PositionView shows it; every lock reads the same
+after an upgrade. (7) The lock entry is gone once the position is emptied. Plants, each red: `lock_no_time_check`,
+`lock_shorten`.
+
+### Launcher shares (`test/py/a43_share.py`)
+
+Two worlds run the same pool, position and swaps, one opened with a launcher's share. Pass: 6 of 6 lines. (1) DAO book
+change + share = the pool's DAO part at collection, to the unit; share = floor(part x bps / 10,000). (2) Every LP fee
+is equal in both worlds. (3) An unregistered caller's share, and bps over the launcher's cap or over
+maxLauncherShareBps, refused. (4) Only the share's account moves it; registering the launcher again with a higher cap
+leaves the pool's bps unchanged. (5) collectShare at or below the ledger fee refused and the share kept; collectShare
+works while paused. (6) Books equal the ledgers in both worlds after every step; the share reads the same after an
+upgrade. Plants, each red: `share_from_lp`, `share_index_stale`.
+
+### Settling doubt (`test/py/a43_settle.py`)
+
+A token whose ledger module has left `ledgerModules`: a payout found absent after doubt gets no repeat. Pass: 10 of 10
+lines, among them: not applied (d = 0) leaves the payout to governance with no transfer, and pays it once from its
+block if the first request applies afterwards; applied alone (d = its amount) marks it paid with the journal row of
+the reading and no second transfer; a 1-unit gift before the reading, or two doubtful payouts with one applied, leave
+everything to governance; a token stopped by the ledger audit is never read this way; the module back on
+`ledgerModules` resumes repeats, each payout paid once; no reading while a payout in the token is in flight. Plants,
+each red: `settle_any_d`, `settle_in_flight`, `settle_audit_stop`, `settle_resend_d0`, `window_resend_norepeat`,
+`resent_not_watched`, `dup_no_stop`.
+
+### Replies, refusal codes and exactly-once keys (`test/py/a43_opid.py`, `test/py/refuse_codes.py`, `test/py/err_before_write.py`)
+
+`a43_opid`, pass: 6 of 6 lines. A swap with an opId called again, again after an upgrade, and read through getByOp
+gives one row, one set of legs and the same receipt; two calls with one key submitted together make one row; another
+caller's key is another operation; removeLiquidity, collectFees, lockPosition and takeClaim called twice with a key
+write nothing the second time and return the first reply; every outcome matches the legs and every leg's status is
+set; every `#err` text starts with a code, and a refused entry keeps no key. Plant, red: `opid_no_lookup`.
+`refuse_codes`, pass: every refusal text of the update methods gets a code from `src/Refuse.mo` (computed by the
+module itself), and a coded text keeps its code. `err_before_write`, pass: no `#err` reply after the first money or
+journal write of its method (a static check of `src/Exchange.mo`).
+
+### Kept price history (`test/py/a43_history.py`, `test/py/history_check.py`)
+
+`a43_history`, pass: 6 of 6 lines. (1) A direct swap writes one log row on its pool, a two-pool swap one row on each
+pool with the same row id, a cleared round one round row. (2) Across 30 hours of swaps, the hourly and daily candles
+recomputed from the log equal the stored ones; the open bucket ends the list. (3) Logs, candles and sizes read the same
+after an upgrade. (4) With `historyArchiveBytes` at its smallest, the sweep moves whole pages to an archive canister;
+every pool's log read through the redirects equals the read before the move, also after an upgrade and more rows.
+(5) Every finished row's outcome reads the same from getRow after compaction. (6) No log row field is a principal.
+Gate 1 and gate 3 also check the history (`history_check.py`; gate 3 compares each swap-log row with v3-core's Swap
+event). Plants, each red: `log_skip_step`, `candle_wrong_close`, `archive_drop_page`.
+
+### Route search bounds (`test/py/route_worst.py`, `test/py/route_choice.py`, `test/py/rangeidx.py`)
+
+`route_worst`: 84 pools, every candidate route walking its full tick cap. Pass: the worst unrouted swap stays within
+the update message's instruction limit with no trap, at the default tick cap of 200. `route_choice`: seeded swaps on
+ordinary markets. Pass: the chosen route is the best exact quote of the shortlist; when the unbounded search's choice
+is in the shortlist, the outputs are identical; the setting's bounds 1 and 32 hold. `rangeidx`: the compacted-row
+index; every getRow after compaction equals the answer of a build without the index. Plants, each red: `route_no_budget`
+and `route_unbounded` on `route_worst`; `index_cleared` on `rangeidx`. `route_no_shortlist` is measured, not a plant.
+
+### Ingress inspect and the standing fee (`test/py/inspect_lint.py`, `test/py/standing_fee.py`)
+
+`inspect_lint`, pass: every update method of the module's candid has an explicit arm in `src/Exchange.mo`'s inspect,
+and the last arm refuses. Plants, each red: `inspect_arm_missing`, `inspect_default_open`. `standing_fee` computes every
+expected standing fee by hand from the rule (reserve ceil(g x standingFeeBps / 10,000); fee = reserve less its returned
+part). Pass on this build: the case `free` (ledger fee 0, 0 bps: every execution fee 0, the DAO book unchanged,
+books equal the ledgers). Plant, red on `by_hand`: `standing_fee_floor`.
 
 ### Plants for the lessons lines
 
@@ -675,6 +737,12 @@ XC_WASM=.build/exchange.wasm python3 test/py/regress.py .runs/regress
 - Gate 9's stage "an open round left by a build that kept no round flow": that build at `.build/exchange-prev.wasm`
   (or `XC_PREV_WASM`), built with `build.sh` from the `src/` of the commit "Governance through the DAO's generic
   functions, and the DAO package".
+- The suites built on `test/py/gate_g.py` (among them the exits, locks and shares suites)
+  read the ICRC-ME module at `.build/icrc_me.wasm` too. `a43_settle.py` makes its second ledger module from
+  `.build/fault_ledger.wasm` itself.
+- Upgrades in the suites: a build that carries a one-way migration (this one: `exchange.wasm`, `BUILD.md`) cannot be
+  upgraded to itself. Set `XC_UPGRADE_WASM` to its steady form (`./build.sh --steady src/Exchange.mo
+  .build/exchange-steady.wasm`), and every upgrade in a suite goes to that module.
 - A plant: copy the tree, run the plant on the copy (`B_ROOT=<copy> python3 test/plants/<plant>.py`, or with the
   tree as its argument where its docstring says so), build the copy, and run the test on that wasm.
 

@@ -9,9 +9,13 @@ orders, standing orders, and token launches on a bonding curve.
 - **Pools.** Concentrated or full-range liquidity on Uniswap v3-core's arithmetic (`src/math/`, `src/engine/Pool.mo`),
   at fee levels of 0.05%, 0.30% and 1.00%. Liquidity providers earn the pool fee on every swap, as v3 fee growth over
   their ranges; the DAO's part is the fee divided by `daoFeeDen` (default 6), held in the pool and swept to the DAO
-  book.
+  book. A launcher the DAO registers can open a pool with a share of that pool's DAO part (at most
+  `maxLauncherShareBps`, default 50% of it), fixed at the opening; the LPs' part is unchanged.
+- **Owner locks.** `lockPosition` locks one of the caller's positions until a time, or with no end. A lock can only be
+  extended; no one, governance included, can shorten or remove it. Fees can be collected while it holds.
 - **Swaps.** Over one to three pools, through hub tokens (by default the ICP, ckUSDC, ckBTC and MENES ledgers; at most
-  6). A swap with no route given takes the best quote (`src/Exchange.mo`).
+  6). A swap with no route given ranks every candidate by a constant-cost estimate and plans the best `routePlans`
+  (default 8) exactly, under an instruction budget; it takes the best of those (`src/Exchange.mo`).
 - **Large orders and batch rounds.** A swap that would move the pool's price by more than `largeOrderBps` (default 1%)
   joins its pool's round (`roundSec`, default 15 s). In a round every order pays the pool fee on its whole amount, the
   two directions are netted, only the difference goes through the pool, and every order gets one rate. No order gets
@@ -33,6 +37,10 @@ orders, standing orders, and token launches on a bonding curve.
   its module hash is on `ledgerModules` (defaults: the ICP, ckBTC and ckUSDC ledger modules as installed on 2026-11-28,
   and the ICRC-ME launch ledger module). The ICP ledger's blocks are read through its own `query_blocks` and archives
   (`src/IcpBlocks.mo`); every other listed ledger through ICRC-3 (`src/Exchange.mo`, `src/Ledger.mo`).
+- **Price history.** Every swap step and every cleared round is a fixed-width row in a stable-memory Region, with
+  hourly and daily candles per pool (`src/History.mo`), read through `swapsPage` and `candlesPage`. Past
+  `historyArchiveBytes` (default 4 GiB) the oldest rows move to an archive canister the exchange creates
+  (`src/HistoryArchive.mo`).
 
 ## How it is designed
 
@@ -44,8 +52,14 @@ orders, standing orders, and token launches on a bonding curve.
   then commits in one step with no `await`, after checking its price limit and minimum again. Payouts are legs, sent
   the same way. A timer sweeps every 5 s and sends at most 100 rows' pulls and 200 legs a sweep. An attempt whose
   outcome was not seen is settled from the ledger's blocks before anything is sent again, and a refusal is believed
-  only when the blocks show no transfer. A leg that cannot be paid becomes a claim (`takeClaim`). Finished rows older
-  than `retentionSec` (default 7 days) are folded into a SHA-256 chain and removed.
+  only when the blocks show no transfer. A leg that cannot be paid becomes a claim (`takeClaim`). For a token whose
+  ledger module is not on `ledgerModules`, a payout in doubt is never sent again automatically: the token's breaker
+  trips, and a balance reading only marks payouts paid when the difference matches them exactly. Finished rows older
+  than `retentionSec` (default 7 days) are folded into a SHA-256 chain and removed; their outcomes stay readable.
+- **Replies.** An `#err` reply comes before any money or journal write, so it means nothing moved and nothing is
+  owed; its text starts with a code (`src/Refuse.mo`). A receipt carries the row's status and outcome, and each leg its
+  status. `swap`, `addLiquidity`, `removeLiquidity`, `collectFees`, `takeClaim` and `lockPosition` take an optional key
+  (`opId`): a second call with the same key gets the first reply and writes nothing; `getByOp` reads it.
 - **Money across awaits.** Input waiting for a request, a round or a standing order is held in escrow. For every token,
   `books()` shows the exchange's ledger balance as pool reserves plus escrow plus what it owes. Money a request
   returns goes to the account it was pulled from. One attempt at a time per pull or payout, and at most
@@ -54,15 +68,19 @@ orders, standing orders, and token launches on a bonding curve.
   pause, breakers, the launch ledger module and payments from the DAO book change only through the `dao_*` methods
   (SNS generic functions 1200 to 1206), each with a validator that runs the same check as its target. Settings stay
   within the hard bounds of `src/Settings.mo` and take effect after `settingsDelaySec` (default 2 days). No method
-  moves pool reserves, escrow or claims to governance or anyone else; removing liquidity, collecting fees, cancelling
-  an order and taking a claim work while trading is paused.
+  moves pool reserves, escrow or claims to governance or anyone else. Removing liquidity, collecting fees, cancelling
+  an order, taking or merging a claim, selling back to a launch curve and collecting a share commit whatever the
+  pause, breaker or listing state.
 - **Limits that protect the canister.** The ingress gate refuses an update argument over 4,096 bytes from anyone but
   governance (a launch-module piece: 1,000,256). Every caller-sized number is bounded first (`src/engine/Bounds.mo`:
   amounts at most 2^256 − 1, ids below 2^64, deadlines at most a day). One swap hop crosses at most `tickCap`
   initialized ticks (default 200); a round holds at most `maxOrdersPerRound` orders (default 200), and each round
   clears in a message of its own. Pool reserves stay below 2^127. List replies come in pages of at most 1,000 items and
   1,000,000 bytes. The launch ledger module arrives in pieces of at most 1,000,000 bytes, each checked against the
-  SHA-256 list the DAO approved.
+  SHA-256 list the DAO approved. Every update method has its own arm in the ingress inspect, and the last arm refuses.
+- **Reads by other canisters.** Reads whose cost grows with the state are not served to calls from other canisters;
+  their paged forms and the heavy reads are sold through `paidRead` and `paidHistoryRead`, at fees that cover the
+  exchange's own cost (`src/ReadFees.mo`). Queries stay free.
 
 **Status:** not installed on any canister. Installation and configuration are the SNS proposals in `dao/`.
 
@@ -79,7 +97,7 @@ MOC=<path to the release compiler> ./build.sh src/Exchange.mo .build/exchange.wa
 sha256sum .build/exchange.wasm
 ```
 
-`BUILD.md` names the compiler and packages and gives the expected SHA-256. `compiler/rebuild-moc.sh` builds the
+`BUILD.md` names the compiler and packages and gives the expected SHA-256 of the module and of its steady form. `compiler/rebuild-moc.sh` builds the
 release compiler from upstream Motoko 1.4.1 and the patches in `compiler/`.
 
 ## Tests

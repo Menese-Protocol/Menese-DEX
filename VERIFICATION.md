@@ -112,3 +112,106 @@ earlier builds of this work, before the last changes to rounds and DCA times; th
 module. The memory soak had no result on this module in the record.
 
 The suites of `docs/TESTS.md` not listed above were not run on this module: their results are not claimed here.
+
+## Release c2bd652d
+
+The sections above are the record of commit `3643e4e` and its module `b69f5ade`. This section is the record of the
+module `c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139`, built from the current head.
+
+### 1. Reproduce the build
+
+1. Build the compiler named in `BUILD.md` with `compiler/rebuild-moc.sh`, which checks its SHA-256.
+2. Install the mops packages `core` 2.5.0 and `sha2` 0.1.9 (`mops install`, or place them under
+   `~/.cache/mops/packages/core@2.5.0` and `sha2@0.1.9`).
+3. From a fresh clone:
+
+```sh
+MOC=<compiler> ./build.sh src/Exchange.mo .build/exchange.wasm
+sha256sum .build/exchange.wasm
+```
+
+The SHA-256 must be the one in `BUILD.md`. Building twice gives the same bytes. `./build.sh --steady src/Exchange.mo
+.build/exchange-steady.wasm` builds the steady module (`BUILD.md`).
+
+### 2. Run the checks
+
+```sh
+./build.sh --steady src/Exchange.mo .build/exchange-steady.wasm    # the module upgrades go to
+export XC_UPGRADE_WASM=$PWD/.build/exchange-steady.wasm
+./test/build_modules.sh                                            # every module the tests install
+python3 test/py/err_before_write.py && python3 test/py/inspect_lint.py
+./test/run_gates.sh .build/exchange.wasm local 04:regress 05:gate5 B1:cancel_marks B2:gov_doors B5:refund_from 09:upgrade
+./test/run_gates.sh .build/exchange.wasm local A43:a43_exits A43:a43_locks A43:a43_share A43:a43_settle A43:a43_opid \
+    A43:a43_history A43:refuse_codes RT:route_worst RT:route_choice TV0:tracecheck_selftest
+python3 test/py/standing_fee.py free .runs/sf-free
+XC_FROM=<module of the previous release> XC_WASM=.build/exchange.wasm python3 test/py/standing_upgrade.py .runs/su
+python3 test/py/gate2.py all .runs/gate2                           # the maths against v3-core
+tools/fv-venv/bin/python proofs/smt/run.py                         # SMT proofs
+```
+
+`docs/TESTS.md` gives every suite's pass line and the broken build each must fail on. Each suite prints a `RESULT`
+line; `test/run_gates.sh` keeps its output under `.runs/`. The module carries a one-way migration (`BUILD.md`), so
+every upgrade in the suites goes to the steady module (`XC_UPGRADE_WASM`).
+
+The tools, at the versions the results below were produced with:
+
+| Tool | Version | Where the tests look for it |
+|---|---|---|
+| Motoko compiler (release) | SHA-256 `6a2802400ccb121311c1dc7d34d066f1936cddfbb048a7d8a75789b9563212d3` | `$MOC` for `build.sh` |
+| mops packages | `core` 2.5.0, `sha2` 0.1.9 | `~/.cache/mops/packages` or `$MOPS_PACKAGES` |
+| PocketIC | pocket-ic-server 16.0.0 | `pocket-ic-server` on `PATH`, or `POCKET_IC_BIN` |
+| Foundry | forge Version: 1.10.0 | `oracle/foundry/bin/forge` |
+| solc | Version: 0.7.6+commit.7338295f.Linux.g++ | `oracle/foundry/bin/solc-0.7.6` |
+| Uniswap v3-core | the commit in `oracle/V3_CORE_COMMIT`, unmodified | `oracle/v3-core/` |
+| Z3 (`z3-solver`) | 4.13.0 | the Python that runs `proofs/smt/run.py` (`tools/fv-venv/` in the commands) |
+| TLC (`tla2tools.jar`) | 2.19, SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88` | `tools/tla/tla2tools.jar` |
+| ICRC-ME ledger module | SHA-256 `069fd55099aad8c7c65057df4352f69584b391069d42122247ea201cffbc524e` | `.build/icrc_me.wasm` |
+| Java | openjdk version "21.0.10" 2026-01-20 | `PATH` |
+| Python | Python 3.12.13, with `ic-py` and `requests` | `PATH` |
+
+### 3. Results on this commit
+
+#### From a fresh clone of this repository
+
+Run on 2026-12-10, with the tools above.
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `build.sh src/Exchange.mo`, twice, with the release compiler | pass: `c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139` twice; steady module `2cdfa98b5980a89ba8a8e9d2735d194f69fd982ee664fd47ed04cefc7b1d2813` |
+| History | every commit since `3643e4e` that changes `src/`, built with this `build.sh` | pass: 14 of 14 commits give the same module as the `src/` of their source commit (`PROVENANCE.md`); the last two give `c2bd652d…` |
+| Test modules | `test/build_modules.sh` | pass, exit 0: the exchange module built is `c2bd652d…` |
+| `#err` before the first write | `test/py/err_before_write.py` | pass: 0 `#err` after a state write |
+| Ingress inspect | `test/py/inspect_lint.py` | pass: 44 update methods, each with its arm |
+| Regression tests R1 to R10 | `test/py/regress.py` | pass: 14 of 14 |
+| Gate 5: tick cap, routing, smallest position | `test/py/gate5.py` | pass: 4 of 4 |
+| B1: a cancel rebuilds the round's marks | `test/py/cancel_marks.py` | pass: 4 cases, failing 0 |
+| B2: governance only through the dao_* doors | `test/py/gov_doors.py` | pass: 115 methods, 7 doors; 0 findings on both checks |
+| B5: returned money goes to the account it was pulled from | `test/py/refund_from.py` | pass: 6 cases, failing 0 |
+| Gate 9: upgrades | `test/py/upgrade.py` | pass: 13 of 13 stages |
+| Upgrade from the previous release | `test/py/standing_upgrade.py`, from `b69f5ade3f852474d204a3aace4bc015de98652f3dcd65c5e9543adbf3692dc7` (commit `3643e4e`, its own `build.sh`) | pass: 13 of 13 stages |
+| Exits under every state | `test/py/a43_exits.py` | pass: 256 of 256 exits committed in 32 runs; 0 findings on both checks |
+| Owner locks | `test/py/a43_locks.py` | pass: 7 of 7 lines |
+| Launcher shares | `test/py/a43_share.py` | pass: 6 of 6 lines |
+| Settling doubt | `test/py/a43_settle.py` | pass: 10 of 10 lines |
+| Replies and exactly-once keys | `test/py/a43_opid.py` | pass: 6 of 6 lines |
+| Kept price history | `test/py/a43_history.py` | pass: 6 of 6 lines |
+| Refusal codes | `test/py/refuse_codes.py` | pass: 79 refusal texts, each with its code |
+| Route search, worst case | `test/py/route_worst.py` | pass: worst unrouted swap 2,893,404,897 instructions, 7.2% of the 40,000,000,000 limit; 867 candidates over 84 pools |
+| Route search, ordinary markets | `test/py/route_choice.py` | pass: 300 searches, 0 findings |
+| Trace validation, self-test | `test/py/tracecheck_selftest.py` | pass: TV-0 PASS |
+| Standing fee, free | `test/py/standing_fee.py free` | pass |
+| Gate 2: the maths against v3-core | `test/py/gate2.py all` | pass: GATE 2 PASS |
+| SMT proofs M1 to M9 | `proofs/smt/run.py` | pass, exit 1: every statement gives the status `docs/TESTS.md` states; run.py exits 1 because the one-formula statements of M2 (width monotonicity, rounded up) and M4 (exact input) stay "unknown" within 600 s, as stated there; m4_lemmas.py proves them as a lemma chain |
+
+`proofs/tla/`, `proofs/lean/`, `oracle/` and `compiler/` are unchanged since commit `3643e4e`; their results are the
+ones in the sections above.
+
+#### Longer runs on the same module
+
+These runs used the module with SHA-256 `c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139` and the
+suites of this commit:
+
+| Suite | Line | Result |
+|---|---|---|
+| Gate 1 (`gate1.py`, `XC_POOLS_CHECK`) | 2 x 20,000 operations | pass: 40,000 operations, 54 pools, 4 launches graduated; 0 findings on both checks; the Pools-page checks 0 findings |
+| Gate 3 (`gate3.py`) | all | pass: 10,000 pairs and 10,000 splits, 90,478 operations compared with v3-core, 60,415 swap-log rows checked; 0 findings on both checks |
