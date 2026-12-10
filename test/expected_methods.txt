@@ -117,3 +117,6 @@ validate_dao_remove_launcher
 launcherListToken
 releaseReservation
 increaseLiquidity
+offerPosition
+acceptPosition
+positionOffer

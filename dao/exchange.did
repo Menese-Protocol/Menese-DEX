@@ -247,7 +247,7 @@ type Receipt =
  record {
    compacted: opt record {chainIndex: nat;};
    legs: vec LegView;
-   outcome: opt Outcome;
+   outcome: opt OutcomeView;
    result: text;
    row: nat;
    stage: text;
@@ -501,7 +501,7 @@ type Page =
    next: opt nat;
    total: nat;
  };
-type Outcome = 
+type OutcomeView = 
  variant {
    added: record {
             liquidity: nat;
@@ -531,6 +531,11 @@ type Outcome =
       tokenIn: principal;
       tokenOut: principal;
     };
+   transferred: record {
+                  from: principal;
+                  position: nat;
+                  to: principal;
+                };
  };
 type OpeningQuote = 
  record {
@@ -868,6 +873,11 @@ type Account =
    subaccount: opt blob;
  };
 service : {
+  acceptPosition: (position: nat, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: Receipt;
+    });
   activateSettings: () -> (bool);
   addLiquidity: (a: AddArgs) -> (variant {
                                    err: text;
@@ -1130,6 +1140,11 @@ service : {
   myPositions: (owner: principal, after: opt nat, take: nat) ->
    (vec PositionView) query;
   myShares: (owner: principal, start: nat, limit: nat) -> (Page_5) query;
+  offerPosition: (position: nat, to: opt principal, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: Receipt;
+    });
   openWork: () -> (record {
                      legs: nat;
                      pulls: nat;
@@ -1149,6 +1164,7 @@ service : {
                                   int;
                                 }) query;
   poolTicksPage: (pid: nat, start: nat, limit: nat) -> (Page) query;
+  positionOffer: (position: nat) -> (opt principal) query;
   quote: (tokenIn: principal, amountIn: nat, route: vec nat,
    sqrtPriceLimitX96: opt nat) -> (variant {
                                      err: text;

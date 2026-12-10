@@ -2662,7 +2662,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     legs : [LegView];
     compacted : ?{ chainIndex : Nat };
     status : ?Stage;
-    outcome : ?Outcome;
+    outcome : ?OutcomeView;
   };
   public type LegView = { id : Nat; token : Principal; amount : Nat; to : Account; state : Text; why : Text; status : ?LegState };
   public type RefuseCode = RC.RefuseCode;
@@ -2676,6 +2676,17 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The outcome of each committed add, removal and fee collection, written in its commit; removed with its row.
   /// A swap's outcome is read from its legs; a refused row's from its refusal.
   let outcomes = Map.empty<Nat, Outcome>();
+  /// A receipt's outcome: the stored outcomes, and a position's transfer (acceptPosition), whose rows keep it in
+  /// transferOutcomes beside outcomes. An older reader decodes #transferred as null (the outcome is an opt).
+  public type OutcomeView = {
+    #added : { position : Nat; liquidity : Nat; used0 : Nat; used1 : Nat };
+    #removed : { position : Nat; liquidity : Nat; amount0 : Nat; amount1 : Nat; fees0 : Nat; fees1 : Nat };
+    #collected : { position : Nat; fees0 : Nat; fees1 : Nat };
+    #swapped : { tokenIn : Principal; amountIn : Nat; tokenOut : Principal; amountOut : Nat };
+    #refused : RefuseCode;
+    #transferred : { position : Nat; from : Principal; to : Principal };
+  };
+  let transferOutcomes = Map.empty<Nat, { position : Nat; from : Principal; to : Principal }>();
 
   // ── Operation ids (docs/DESIGN.md §2, "Exactly once") ──
   /// A caller's key for one operation: a second call with the same key does nothing new and gets the first call's
@@ -2727,6 +2738,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
     };
     Map.remove(outcomes, Nat.compare, r.id);
+    Map.remove(transferOutcomes, Nat.compare, r.id);
   };
   /// The reply of the call that made row `id`, for a repeat with the same opId.
   func opReplay(id : Nat) : { #ok : Receipt; #err : Text } {
@@ -6432,6 +6444,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (Map.get(rec.pool.positions, Nat.compare, position) == null) {
       Map.remove(positions, Nat.compare, position);
       Map.remove(ownerLocks, Nat.compare, position);
+      Map.remove(offers, Nat.compare, position);
       disown(caller, position);
     };
     r.stage := #committed;
@@ -6498,6 +6511,87 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     await* advance(r);
     #ok(v);
   };
+
+  // ── Position transfer, in two steps: the owner offers, the named principal accepts ──
+  let offers = Map.empty<Nat, Principal>(); // position -> the principal it is offered to
+
+  /// Offer one of your positions to `to`, or withdraw your offer (to = null). Nothing moves until `to` accepts. A
+  /// new offer replaces the old one; a removal that empties the position ends it. A launch's locked position is not
+  /// yours and is refused. Journal row (exit, "offer").
+  public shared ({ caller }) func offerPosition(position : Nat, to : ?Principal, opId : ?Blob) : async { #ok : Receipt; #err : Text } {
+    if (not opOk(opId)) return #err(RC.coded(OPID_MSG));
+    switch (opFind(caller, opId)) {
+      case (?#row id) return opReplay(id);
+      case (?#leg _) return #err(RC.coded(OPID_OTHER_MSG));
+      case null {};
+    };
+    if (not B.id(position)) return #err(RC.coded(B.ID_MSG));
+    let ?pr = Map.get(positions, Nat.compare, position) else return #err(RC.coded("no position"));
+    if (pr.owner != caller) return #err(RC.coded("not your position"));
+    if (pr.locked) return #err(RC.coded("a launch's locked position cannot be offered"));
+    let text = switch to {
+      case (?t) {
+        if (Principal.isAnonymous(t) or t == self_() or t == caller) return #err(RC.coded("offer it to another principal"));
+        Map.add(offers, Nat.compare, position, t);
+        "offered to " # Principal.toText(t);
+      };
+      case null {
+        if (Map.get(offers, Nat.compare, position) == null) return #err(RC.coded("no offer of this position to withdraw"));
+        Map.remove(offers, Nat.compare, position);
+        "offer withdrawn";
+      };
+    };
+    let r = newRow(caller, #exit({ position; what = "offer" }));
+    opBindRow(caller, opId, r.id);
+    r.result := text;
+    r.stage := #committed;
+    await* advance(r);
+    #ok(receipt(r));
+  };
+
+  /// Accept a position offered to you. In this message: the owner, the owner's index, the basis and the fees it has
+  /// earned (kept by position id) move to you; an owner lock stays and can still only be extended. Refused when it
+  /// would put you over your position cap (the offer stays). No token moves. Journal row (exit, "accept") with the
+  /// outcome #transferred.
+  public shared ({ caller }) func acceptPosition(position : Nat, opId : ?Blob) : async { #ok : Receipt; #err : Text } {
+    if (not opOk(opId)) return #err(RC.coded(OPID_MSG));
+    switch (opFind(caller, opId)) {
+      case (?#row id) return opReplay(id);
+      case (?#leg _) return #err(RC.coded(OPID_OTHER_MSG));
+      case null {};
+    };
+    if (not B.id(position)) return #err(RC.coded(B.ID_MSG));
+    let ?to = Map.get(offers, Nat.compare, position) else return #err(RC.coded("no offer of this position"));
+    if (to != caller) return #err(RC.coded("not your offer: this position is offered to another principal"));
+    let ?pr = Map.get(positions, Nat.compare, position) else return #err(RC.coded("no position"));
+    if (pr.locked) return #err(RC.coded("a launch's locked position cannot be transferred"));
+    if (ownedCount(caller) >= settings.maxPositionsPerOwner) return #err(RC.coded("too many positions: the offer stays"));
+    let from = pr.owner;
+    Map.add(positions, Nat.compare, position, { pr with owner = caller });
+    switch (Map.get(ownerPositions, Principal.compare, from)) {
+      case (?s) {
+        Set.remove(s, Nat.compare, position);
+        if (Set.size(s) == 0) Map.remove(ownerPositions, Principal.compare, from);
+      };
+      case null {};
+    };
+    let s = switch (Map.get(ownerPositions, Principal.compare, caller)) {
+      case (?s) s;
+      case null { let s = Set.empty<Nat>(); Map.add(ownerPositions, Principal.compare, caller, s); s };
+    };
+    Set.add(s, Nat.compare, position);
+    Map.remove(offers, Nat.compare, position);
+    let r = newRow(caller, #exit({ position; what = "accept" }));
+    opBindRow(caller, opId, r.id);
+    r.result := "position " # Nat.toText(position) # " from " # Principal.toText(from) # " to " # Principal.toText(caller);
+    Map.add(transferOutcomes, Nat.compare, r.id, { position; from; to = caller });
+    r.stage := #committed;
+    await* advance(r);
+    #ok(receipt(r));
+  };
+
+  /// The principal a position is offered to, if any.
+  public query func positionOffer(position : Nat) : async ?Principal { Map.get(offers, Nat.compare, position) };
 
   /// Collect the fees a position has earned, leaving its liquidity in place.
   public shared ({ caller }) func collectFees(position : Nat, to : ?Account, opId : ?Blob) : async { #ok : Receipt; #err : Text } {
@@ -7066,6 +7160,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case _ null;
     };
   };
+  func outcomeViewOf(r : Row) : ?OutcomeView {
+    switch (Map.get(transferOutcomes, Nat.compare, r.id)) {
+      case (?t) ?#transferred(t);
+      case null outcomeOf(r);
+    };
+  };
   func outcomeOf(r : Row) : ?Outcome {
     switch (r.stage) {
       case (#refused t) return ?#refused(RC.classify(t));
@@ -7099,7 +7199,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?g) ?legView(g);
       case null null;
     } });
-    { row = r.id; stage = stageText(r.stage); result = r.result; legs = ls; compacted = null; status = ?r.stage; outcome = outcomeOf(r) };
+    { row = r.id; stage = stageText(r.stage); result = r.result; legs = ls; compacted = null; status = ?r.stage; outcome = outcomeViewOf(r) };
   };
 
   public type PullView = { id : Nat; token : Principal; from : Account; amount : Nat; state : Text };
@@ -9237,6 +9337,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #dao_remove_launcher : () -> Principal;
       #validate_dao_remove_launcher : () -> Principal;
       #lockPosition : () -> (Nat, ?Nat64, ?Blob);
+      #offerPosition : () -> (Nat, ?Principal, ?Blob);
+      #acceptPosition : () -> (Nat, ?Blob);
+      #positionOffer : () -> Nat;
       #mergeClaims : () -> (Principal, ?Account);
       #runSweep : () -> ();
       #getPulls : () -> Nat;
@@ -9295,10 +9398,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
-      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument
