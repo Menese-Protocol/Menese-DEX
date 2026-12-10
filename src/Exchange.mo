@@ -348,6 +348,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let shareKeysByOwner = Map.empty<Principal, Set.Set<Text>>();
   /// The cap on every launcher's share, in basis points of the DAO's part. A money setting, held outside Settings.
   var maxLauncherShareBps : Nat = S.MAX_LAUNCHER_SHARE_BPS_DEFAULT;
+  /// Listing by launchers: a launcher the DAO registered with canList may list a token the exchange has never listed
+  /// (launcherListToken). The launchers that may list, who listed each token, and when each launcher's listings of the last 24
+  /// hours were made.
+  let launcherCanList = Set.empty<Principal>();
+  let listedBy = Map.empty<Principal, Principal>(); // token -> the launcher that listed it
+  let launchListings = Map.empty<Principal, [Nat64]>(); // launcher -> the times of its listings in the last 24 hours
+  /// The listings each launcher may make in any 24 hours. A money setting, held outside Settings.
+  var maxLaunchListingsPerDay : Nat = S.MAX_LAUNCH_LISTINGS_PER_DAY_DEFAULT;
 
   // ── Kept price history: stable-memory Regions, not heap ──
   /// One row per swap step that moved a pool, and per cleared round (src/History.mo); no caller in any row.
@@ -369,6 +377,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   var historyFails = 0;
   var historyLastError = "";
   var pendingMaxLauncherShareBps : ?Nat = null;
+  var pendingMaxLaunchListingsPerDay : ?Nat = null;
   var launchWasm : ?Blob = null;
   var launchWasmHash : ?Blob = null;
   var pendingSettings : ?{ settings : S.Settings; at : Nat64 } = null;
@@ -868,7 +877,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
-  func listTokenDo(ledger : Principal, minPosition : Nat) : async* { #ok; #err : Text } {
+  /// What listing reads from a ledger: its fee, decimals and symbol, its module judged against ledgerModules, and the
+  /// block log the exchange reads it through. Writes nothing, so a listing refused after these awaits leaves no trace.
+  type ListRead = { fee : Nat; dec : Nat8; sym : Text; icp : Bool };
+  func listRead(ledger : Principal) : async* { #ok : ListRead; #err : Text } {
     let l = L.actorOf(ledger);
     let (fee, dec, sym) = try {
       let f = await (with timeout = timeoutSec()) l.icrc1_fee();
@@ -880,13 +892,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok _) {};
       case (#err e or #unknown e) return #err(e);
     };
-    switch (await* blockLog(ledger)) {
-      case (#icrc3) Map.remove(icpRead, Principal.compare, ledger);
-      case (#icp) Map.add(icpRead, Principal.compare, ledger, ());
+    let icp = switch (await* blockLog(ledger)) {
+      case (#icrc3) false;
+      case (#icp) true;
       case (#none e) return #err(e);
     };
+    #ok({ fee; dec; sym; icp });
+  };
+
+  /// Lists a ledger, or lists it again, with what listRead read from it. No await.
+  func listWrite(ledger : Principal, minPosition : Nat, got : ListRead) {
+    if (got.icp) Map.add(icpRead, Principal.compare, ledger, ()) else Map.remove(icpRead, Principal.compare, ledger);
     switch (Map.get(tokens, Principal.compare, ledger)) {
-      case (?t) { t.fee := fee; t.decimals := dec; t.symbol := sym; t.minPosition := minPosition; t.delisted := false };
+      case (?t) { t.fee := got.fee; t.decimals := got.dec; t.symbol := got.sym; t.minPosition := minPosition; t.delisted := false };
       case null {
         Map.add(
           tokens,
@@ -894,9 +912,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           ledger,
           {
             ledger;
-            var fee = fee;
-            var decimals = dec;
-            var symbol = sym;
+            var fee = got.fee;
+            var decimals = got.dec;
+            var symbol = got.sym;
             var minPosition = minPosition;
             var breaker = false;
             var breakerReason = "";
@@ -906,7 +924,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         );
       };
     };
-    #ok;
+  };
+
+  func listTokenDo(ledger : Principal, minPosition : Nat) : async* { #ok; #err : Text } {
+    switch (await* listRead(ledger)) {
+      case (#ok got) { listWrite(ledger, minPosition, got); #ok };
+      case (#err e) #err(e);
+    };
   };
 
   func trip(t : TokenInfo, why : Text) { t.breaker := true; t.breakerReason := why };
@@ -964,6 +988,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingMaxLauncherShareBps) {
           case (?v) { maxLauncherShareBps := v; pendingMaxLauncherShareBps := null };
+          case null {}
+        };
+        switch (pendingMaxLaunchListingsPerDay) {
+          case (?v) { maxLaunchListingsPerDay := v; pendingMaxLaunchListingsPerDay := null };
           case null {}
         };
         switch (pendingHistoryArchiveBytes) {
@@ -4935,6 +4963,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       } };
       case null {};
     };
+    switch (c.maxLaunchListingsPerDay) {
+      case (?v) { switch (S.maxLaunchListingsPerDayCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
     switch (c.historyArchiveBytes) {
       case (?v) { switch (S.historyArchiveBytesCheck(v)) {
         case (?e) return #err(e);
@@ -5056,7 +5091,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       case null d6;
     };
-    #ok((s, ret, std, mods, d7 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
+    let d8 = switch (c.maxLaunchListingsPerDay) {
+      case (?v) {
+        let was = switch (pendingMaxLaunchListingsPerDay) {
+          case (?p) p;
+          case null maxLaunchListingsPerDay;
+        };
+        let t = "maxLaunchListingsPerDay " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d7 == "") t else d7 # "; " # t;
+      };
+      case null d7;
+    };
+    #ok((s, ret, std, mods, d8 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
@@ -5102,6 +5148,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingHistoryArchiveBytes := (switch (c.historyArchiveBytes) {
           case (?v) ?v;
           case null pendingHistoryArchiveBytes;
+        });
+        pendingMaxLaunchListingsPerDay := (switch (c.maxLaunchListingsPerDay) {
+          case (?v) ?v;
+          case null pendingMaxLaunchListingsPerDay;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -5152,6 +5202,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingHistoryArchiveBytes := (switch (c.historyArchiveBytes) {
           case (?v) ?v;
           case null pendingHistoryArchiveBytes;
+        });
+        pendingMaxLaunchListingsPerDay := (switch (c.maxLaunchListingsPerDay) {
+          case (?v) ?v;
+          case null pendingMaxLaunchListingsPerDay;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -5227,6 +5281,74 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok) {};
       case (#err e) Runtime.trap(e);
     };
+  };
+
+  // Listing by a registered launcher (function 1207 with canList).
+
+  public type LaunchListArg = { ledger : Principal; minPosition : Nat };
+  let NOT_LISTER_MSG = "only a launcher registered to list tokens lists one";
+  let LISTED_MSG = "this token is already listed";
+  let RELIST_MSG = "this token was delisted: only governance lists it again";
+
+  /// The times of a launcher's listings in the last 24 hours.
+  func recentListings(launcher : Principal) : [Nat64] {
+    let t = now();
+    switch (Map.get(launchListings, Principal.compare, launcher)) {
+      case (?xs) Array.filter<Nat64>(xs, func(x) { t < x + DAY_NS });
+      case null [];
+    };
+  };
+
+  /// Why a launcher's listing of this ledger is refused now, or null. launcherListToken asks before its ledger calls and again
+  /// after them, since other messages run while it waits.
+  func launchListRefusal(caller : Principal, a : LaunchListArg) : ?Text {
+    if (not Set.contains(launcherCanList, Principal.compare, caller)) return ?NOT_LISTER_MSG;
+    switch (Map.get(tokens, Principal.compare, a.ledger)) {
+      case (?t) return ?(if (t.delisted) RELIST_MSG else LISTED_MSG);
+      case null {};
+    };
+    let n = recentListings(caller).size();
+    if (n >= maxLaunchListingsPerDay) {
+      return ?("this launcher made " # Nat.toText(n) # " listings in the last 24 hours, the most maxLaunchListingsPerDay allows: too many");
+    };
+    null;
+  };
+
+  /// List a token, as a launcher the DAO registered with canList (function 1207). The ledger must pass the checks of a
+  /// DAO listing: it answers its fee, decimals and symbol, its module is on ledgerModules, and its block log can be read.
+  /// Only a token the exchange has never listed: relisting a delisted token, changing a smallest position and delisting
+  /// stay with governance. Each launcher lists at most maxLaunchListingsPerDay tokens in any 24 hours. The token's view
+  /// names the launcher, and a journal row records the listing.
+  public shared ({ caller }) func launcherListToken(a : LaunchListArg) : async { #ok : TokenView; #err : Text } {
+    if (not B.amount(a.minPosition)) return #err(RC.coded(B.AMOUNT_MSG));
+    switch (listPlain({ ledger = a.ledger; minPosition = a.minPosition; delist = false })) {
+      case (?e) return #err(RC.coded(e));
+      case null {};
+    };
+    switch (launchListRefusal(caller, a)) {
+      case (?e) return #err(RC.coded(e));
+      case null {};
+    };
+    let got = switch (await* listRead(a.ledger)) {
+      case (#ok x) x;
+      case (#err e) return #err(RC.coded(e));
+    };
+    // The awaits let other messages run: the token may be listed by now, the launcher removed, or its cap reached.
+    switch (launchListRefusal(caller, a)) {
+      case (?e) return #err(RC.coded(e));
+      case null {};
+    };
+    listWrite(a.ledger, a.minPosition, got);
+    Map.add(listedBy, Principal.compare, a.ledger, caller);
+    Map.add(launchListings, Principal.compare, caller, Array.concat<Nat64>(recentListings(caller), [now()]));
+    let r = newRow(caller, #exit({ position = 0; what = "list" }));
+    r.result := "listed " # got.sym # " (" # Principal.toText(a.ledger) # ") by the launcher " # Principal.toText(caller);
+    r.stage := #committed;
+    // the reply is read before the await: the token is listed, so the reply is #ok whatever happens after
+    let ?t = Map.get(tokens, Principal.compare, a.ledger) else Runtime.trap("launcherListToken: the token is missing");
+    let v = tokenView(t);
+    await* advance(r);
+    #ok(v);
   };
 
   // Pause, breaker.
@@ -5688,7 +5810,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     null;
   };
 
-  public type LauncherArg = { launcher : Principal; maxShareBps : Nat };
+  /// canList = ?true also lets the launcher list tokens (launcherListToken); null or ?false: it lists none.
+  public type LauncherArg = { launcher : Principal; maxShareBps : Nat; canList : ?Bool };
   func launcherPlain(a : LauncherArg) : { #ok : Text; #err : Text } {
     if (Principal.isAnonymous(a.launcher) or a.launcher == self_() or a.launcher == Principal.fromText("aaaaa-aa")) return #err("not a launcher's principal");
     if (a.maxShareBps == 0 or a.maxShareBps > maxLauncherShareBps) return #err("maxShareBps from 1 to maxLauncherShareBps (" # Nat.toText(maxLauncherShareBps) # ")");
@@ -5696,7 +5819,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?b) " (was " # Nat.toText(b) # ")";
       case null " (new)";
     };
-    #ok("Register " # Principal.toText(a.launcher) # " as a launcher: a pool it opens may give an account up to " # Nat.toText(a.maxShareBps) # " basis points of the DAO's part of that pool's fees" # was);
+    let lists = if (a.canList == ?true) "; it may list tokens the exchange has never listed, at most " # Nat.toText(maxLaunchListingsPerDay) # " in any 24 hours (relisting, delisting and smallest positions stay with the DAO)" else "; it lists no tokens";
+    let listedWas = if (Set.contains(launcherCanList, Principal.compare, a.launcher)) " (listing now: yes)" else if (Map.get(launchers, Principal.compare, a.launcher) != null) " (listing now: no)" else "";
+    #ok("Register " # Principal.toText(a.launcher) # " as a launcher: a pool it opens may give an account up to " # Nat.toText(a.maxShareBps) # " basis points of the DAO's part of that pool's fees" # was # lists # listedWas);
   };
   public shared func validate_dao_register_launcher(a : LauncherArg) : async Validation { val(launcherPlain(a)) };
   public shared ({ caller }) func dao_register_launcher(a : LauncherArg) : async () {
@@ -5706,10 +5831,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok _) {};
     };
     Map.add(launchers, Principal.compare, a.launcher, a.maxShareBps);
+    if (a.canList == ?true) Set.add(launcherCanList, Principal.compare, a.launcher) else Set.remove(launcherCanList, Principal.compare, a.launcher);
   };
   func unlauncherPlain(p : Principal) : { #ok : Text; #err : Text } {
     if (Map.get(launchers, Principal.compare, p) == null) return #err("not a registered launcher");
-    #ok("Remove " # Principal.toText(p) # " from the launchers: pools it opens from now on take no share; the shares of the pools it opened stay");
+    #ok("Remove " # Principal.toText(p) # " from the launchers: pools it opens from now on take no share, and it lists no more tokens; the shares of the pools it opened, and the tokens it listed, stay");
   };
   public shared func validate_dao_remove_launcher(p : Principal) : async Validation { val(unlauncherPlain(p)) };
   public shared ({ caller }) func dao_remove_launcher(p : Principal) : async () {
@@ -5719,6 +5845,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok _) {};
     };
     Map.remove(launchers, Principal.compare, p);
+    Set.remove(launcherCanList, Principal.compare, p);
   };
 
   /// The account named by a pool's share moves it to another account. Nobody changes its basis points.
@@ -5792,8 +5919,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     n;
   };
 
-  public query func getLaunchers() : async { maxLauncherShareBps : Nat; pending : ?Nat; launchers : [(Principal, Nat)] } {
-    { maxLauncherShareBps; pending = pendingMaxLauncherShareBps; launchers = Iter.toArray(Map.entries(launchers)) };
+  public query func getLaunchers() : async {
+    maxLauncherShareBps : Nat;
+    pending : ?Nat;
+    launchers : [(Principal, Nat)];
+    listers : [Principal];
+    maxLaunchListingsPerDay : Nat;
+    pendingMaxLaunchListingsPerDay : ?Nat;
+  } {
+    {
+      maxLauncherShareBps;
+      pending = pendingMaxLauncherShareBps;
+      launchers = Iter.toArray(Map.entries(launchers));
+      listers = Iter.toArray(Set.values(launcherCanList));
+      maxLaunchListingsPerDay;
+      pendingMaxLaunchListingsPerDay;
+    };
   };
   public type ShareEntry = { account : Account; token : Principal; owed : Nat; inPools : Nat };
   /// What the share accounts of `owner` are owed, a page at a time (at most SHARE_PAGE entries): first one entry per
@@ -5930,11 +6071,26 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     breaker : Bool;
     reason : Text;
     delisted : Bool;
+    /// the launcher that listed it (launcherListToken); null when governance listed it
+    listedBy : ?Principal;
+  };
+  func tokenView(t : TokenInfo) : TokenView {
+    {
+      ledger = t.ledger;
+      symbol = t.symbol;
+      fee = t.fee;
+      decimals = t.decimals;
+      minPosition = t.minPosition;
+      breaker = t.breaker;
+      reason = t.breakerReason;
+      delisted = t.delisted;
+      listedBy = Map.get(listedBy, Principal.compare, t.ledger);
+    };
   };
   /// Every token the exchange knows, listed or delisted, with its smallest position and breaker.
   public shared query ({ caller }) func listTokens() : async [TokenView] {
     unpagedRead(caller);
-    Iter.toArray(Iter.map<TokenInfo, TokenView>(Map.values(tokens), func(t) { { ledger = t.ledger; symbol = t.symbol; fee = t.fee; decimals = t.decimals; minPosition = t.minPosition; breaker = t.breaker; reason = t.breakerReason; delisted = t.delisted } }));
+    Iter.toArray(Iter.map<TokenInfo, TokenView>(Map.values(tokens), tokenView));
   };
 
   func hex(b : Blob) : Text {
@@ -6888,7 +7044,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     }) + textBytes(v.registration) + optNatBytes(v.ledgerCycles) + 9;
   };
   func tokenViewBytes(v : TokenView) : Nat {
-    prinBytes(v.ledger) + textBytes(v.symbol) + natBytes(v.fee) + 1 + natBytes(v.minPosition) + 1 + textBytes(v.reason) + 1;
+    prinBytes(v.ledger) + textBytes(v.symbol) + natBytes(v.fee) + 1 + natBytes(v.minPosition) + 1 + textBytes(v.reason) + 1 + (switch (v.listedBy) {
+      case (?p) 1 + prinBytes(p);
+      case null 1;
+    });
   };
   func legViewBytes(v : LegView) : Nat {
     natBytes(v.id) + prinBytes(v.token) + natBytes(v.amount) + acctBytes(v.to) + textBytes(v.state) + textBytes(v.why) + 2 + (switch (v.status) {
@@ -6923,18 +7082,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       Map.size(tokens),
       start,
       limit,
-      func(t) {
-        ?{
-          ledger = t.ledger;
-          symbol = t.symbol;
-          fee = t.fee;
-          decimals = t.decimals;
-          minPosition = t.minPosition;
-          breaker = t.breaker;
-          reason = t.breakerReason;
-          delisted = t.delisted;
-        };
-      },
+      func(t) { ?tokenView(t) },
       tokenViewBytes,
     );
   };
@@ -8765,6 +8913,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #getNextRound : () -> Nat;
       #getRound : () -> Nat;
       #addLiquidity : () -> AddArgs;
+      #launcherListToken : () -> LaunchListArg;
       #launch : () -> LaunchArgs;
       #launchBuy : () -> LaunchBuyArgs;
       #launchSell : () -> LaunchSellArgs;
@@ -8873,7 +9022,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
-      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
+      case (#swap _ or #cancelOrder _ or #addLiquidity _ or #launcherListToken _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument

@@ -27,7 +27,7 @@ Register DAO function 1208: Exchange: remove a launcher
 ```text
 Registers `dao_remove_launcher` of the exchange (<exchange canister id>) as DAO function 1208.
 
-What it does: Removes a launcher: the pools it opens from then on take no share. The shares of the pools it already opened stay, with their accounts and basis points. The validator refuses a principal that is not a registered launcher.
+What it does: Removes a launcher: the pools it opens from then on take no share, and it lists no more tokens. The shares of the pools it already opened stay, with their accounts and basis points, and the tokens it listed stay listed. The validator refuses a principal that is not a registered launcher.
 
 Topic: CriticalDappOperations (critical: 20% of all voting power and 67% of the votes cast).
 Every call goes first to `validate_dao_remove_launcher` on the same canister, which refuses what the target would refuse. The target refuses by failing, so a refused change never shows as executed.
@@ -47,7 +47,7 @@ record {
   action = opt variant { AddGenericNervousSystemFunction = record {
     id = 1208 : nat64;
     name = "Exchange: remove a launcher";
-    description = opt "Removes a launcher: the pools it opens from then on take no share. The shares of the pools it already opened stay, with their accounts and basis points. The validator refuses a principal that is not a registered launcher.";
+    description = opt "Removes a launcher: the pools it opens from then on take no share, and it lists no more tokens. The shares of the pools it already opened stay, with their accounts and basis points, and the tokens it listed stay listed. The validator refuses a principal that is not a registered launcher.";
     function_type = opt variant { GenericNervousSystemFunction = record {
       target_canister_id = opt principal "<exchange canister id>";
       target_method_name = opt "dao_remove_launcher";

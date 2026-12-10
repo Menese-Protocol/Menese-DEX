@@ -16,6 +16,7 @@ type TokenView =
    delisted: bool;
    fee: nat;
    ledger: principal;
+   listedBy: opt principal;
    minPosition: nat;
    reason: text;
    symbol: text;
@@ -579,6 +580,7 @@ type LedgerModule =
  };
 type LauncherArg = 
  record {
+   canList: opt bool;
    launcher: principal;
    maxShareBps: nat;
  };
@@ -629,6 +631,11 @@ type LaunchSellArgs =
    launch: nat;
    minOut: nat;
    to: opt Account;
+ };
+type LaunchListArg = 
+ record {
+   ledger: principal;
+   minPosition: nat;
  };
 type LaunchBuyArgs = 
  record {
@@ -725,6 +732,7 @@ type Change =
    launchSupply: opt nat;
    ledgerModules: opt vec LedgerModule;
    maxInFlightPerToken: opt nat;
+   maxLaunchListingsPerDay: opt nat;
    maxLauncherShareBps: opt nat;
    maxOrdersPerRound: opt nat;
    maxPositionsPerOwner: opt nat;
@@ -968,8 +976,11 @@ service : {
                        principal;
                        nat;
                      };
+      listers: vec principal;
+      maxLaunchListingsPerDay: nat;
       maxLauncherShareBps: nat;
       pending: opt nat;
+      pendingMaxLaunchListingsPerDay: opt nat;
     }) query;
   getLedgerModules: () ->
    (record {
@@ -1029,6 +1040,11 @@ service : {
       ready: bool;
       received: nat;
     }) query;
+  launcherListToken: (a: LaunchListArg) ->
+   (variant {
+      err: text;
+      ok: TokenView;
+    });
   ledgerAudits: () ->
    (record {
       audits: vec record {
