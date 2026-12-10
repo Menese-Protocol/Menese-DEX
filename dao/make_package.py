@@ -60,11 +60,15 @@ FUNCS = [  # id, method, name, description, topic of its calls, critical
     (1208, 'dao_remove_launcher', 'Exchange: remove a launcher',
      'Removes a launcher: the pools it opens from then on take no share, and it lists no more tokens. The shares of the pools it already opened stay, with their accounts and basis points, and the tokens it listed stay listed. The validator refuses a principal that is not a registered launcher.',
      'CriticalDappOperations', True),
+    (1209, 'dao_set_position_cap', 'Exchange: set one owner\'s position cap',
+     'Sets the number of positions one owner (a principal) may hold, from 1 to 100,000, in place of maxPositionsPerOwner (a trading setting of function 1200), or returns the owner to maxPositionsPerOwner. The cap is checked when the owner opens or adds a new position and when it accepts a position offered to it; increasing a position it holds is not a new position. Positions the owner already holds stay when its cap is lowered or cleared; it adds no new one until it holds fewer than its cap. No token moves. The validator refuses a cap of 0 or above 100,000, an anonymous or management principal, the exchange itself, and clearing a cap the owner does not have, and states the old cap, the new one and the positions the owner holds.',
+     'ApplicationBusinessLogic', False),
 ]
-REG_FILE = {1207: 20, 1208: 21}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
+REG_FILE = {1207: 20, 1208: 21, 1209: 22}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
+LAST_ID = FUNCS[-1][0]
 ARG_T = {'dao_settings': 'Change', 'dao_fee_settings': 'Change', 'dao_list_token': 'ListArg', 'dao_pause': 'bool',
          'dao_breaker': 'BreakerArg', 'dao_launch_wasm': 'WasmArg', 'dao_pay': 'PayArg',
-         'dao_register_launcher': 'LauncherArg', 'dao_remove_launcher': 'principal'}
+         'dao_register_launcher': 'LauncherArg', 'dao_remove_launcher': 'principal', 'dao_set_position_cap': 'PositionCapArg'}
 
 
 def head(n, title, ptype, topic, critical, after, alongside):
@@ -165,7 +169,7 @@ output next to the submission record.
 | # | Check | Read | Pass |
 |---|---|---|---|
 | 1 | Governance is in normal mode | `dfx canister --network ic call --query {GOV} get_mode '(record {{}})'` | `mode = opt (1 : int32)` |
-| 2 | Function ids 1200-1208 are free | `… call --query {GOV} list_nervous_system_functions '()'` | no id in 1200-1208 among the functions or the reserved ids (1000-1016 belong to the private-swaps package, 1100-1103 to the fee splitter) |
+| 2 | Function ids 1200-{LAST_ID} are free | `… call --query {GOV} list_nervous_system_functions '()'` | no id in 1200-{LAST_ID} among the functions or the reserved ids (1000-1016 belong to the private-swaps package, 1100-1103 to the fee splitter) |
 | 3 | The empty exchange canister exists | `dfx canister --network ic info {X}` | controllers = `{ROOT}` only; module hash None |
 | 4 | The fee splitter is a dapp of the DAO | `… call --query {ROOT} list_sns_canisters '(record {{}})'` | `<fee splitter id>` among `dapps` |
 | 5 | The fee splitter shares the tokens the exchange will forward | `… call --query <fee splitter id> books '()'` | ICP listed (ckBTC when its shielded ledger is registered) |
@@ -219,7 +223,7 @@ n = 3
 for fid, method, name, desc, topic, crit in FUNCS:
     n = REG_FILE.get(fid, n)
     fn = f'{n:02d}-register-function-{fid}.md'
-    files[fn] = head(n, f'Register DAO function {fid}: {name}', 'AddGenericNervousSystemFunction', 'CriticalDappOperations', CRIT, '02 executed', '03-09, 20-21') + \
+    files[fn] = head(n, f'Register DAO function {fid}: {name}', 'AddGenericNervousSystemFunction', 'CriticalDappOperations', CRIT, '02 executed', f'03-09, 20-{REG_FILE[LAST_ID]}') + \
         f"\nThe function it registers is on **{topic}** ({'critical' if crit else 'not critical'}).\n" + blocks(
         f'Register DAO function {fid}: {name}', f"""
 Registers `{method}` of the exchange ({X}) as DAO function {fid}.

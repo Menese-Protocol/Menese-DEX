@@ -66,7 +66,7 @@ orders, standing orders, and token launches on a bonding curve.
   `maxInFlightPerToken` (default 100) calls in flight per token.
 - **Governance.** The governance principal, set at install, is the SNS governance canister. Settings, listings, the
   pause, breakers, the launch ledger module and payments from the DAO book change only through the `dao_*` methods
-  (SNS generic functions 1200 to 1208), each with a validator that runs the same check as its target. Settings stay
+  (SNS generic functions 1200 to 1209), each with a validator that runs the same check as its target. Settings stay
   within the hard bounds of `src/Settings.mo` and take effect after `settingsDelaySec` (default 2 days). No method
   moves pool reserves, escrow or claims to governance or anyone else. Removing liquidity, collecting fees, cancelling
   an order, taking or merging a claim, selling back to a launch curve and collecting a share commit whatever the

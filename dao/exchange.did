@@ -303,6 +303,11 @@ type PositionView =
    pool: nat;
    upper: int;
  };
+type PositionCapArg = 
+ record {
+   cap: opt nat;
+   owner: principal;
+ };
 type PoolView = 
  record {
    dao0: nat;
@@ -948,6 +953,7 @@ service : {
   dao_pay: (a: PayArg) -> ();
   dao_register_launcher: (a: LauncherArg) -> ();
   dao_remove_launcher: (p: principal) -> ();
+  dao_set_position_cap: (a: PositionCapArg) -> ();
   dao_settings: (c: Change) -> ();
   duplicates: () ->
    (record {
@@ -1164,6 +1170,12 @@ service : {
                                   int;
                                 }) query;
   poolTicksPage: (pid: nat, start: nat, limit: nat) -> (Page) query;
+  positionCap: (owner: principal) ->
+   (record {
+      cap: nat;
+      holds: nat;
+      set: bool;
+    }) query;
   positionOffer: (position: nat) -> (opt principal) query;
   quote: (tokenIn: principal, amountIn: nat, route: vec nat,
    sqrtPriceLimitX96: opt nat) -> (variant {
@@ -1328,6 +1340,7 @@ service : {
   validate_dao_pay: (a: PayArg) -> (Validation);
   validate_dao_register_launcher: (a: LauncherArg) -> (Validation);
   validate_dao_remove_launcher: (p: principal) -> (Validation);
+  validate_dao_set_position_cap: (a: PositionCapArg) -> (Validation);
   validate_dao_settings: (c: Change) -> (Validation);
 }
 

@@ -2367,6 +2367,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
+  /// Position caps the DAO set for single owners (dao_set_position_cap, function 1209); an owner without one has
+  /// maxPositionsPerOwner.
+  let ownerCap = Map.empty<Principal, Nat>();
+  /// The largest cap the DAO may set for one owner. Every read over one owner's positions is paged (myPositions) and
+  /// ownedCount is a set's size, measured at this many positions (test/py/a58_cap.py).
+  let POSITION_CAP_MAX = 100_000;
+  func capOf(owner : Principal) : Nat {
+    switch (Map.get(ownerCap, Principal.compare, owner)) {
+      case (?c) c;
+      case null settings.maxPositionsPerOwner;
+    };
+  };
   func ownedCount(owner : Principal) : Nat {
     switch (Map.get(ownerPositions, Principal.compare, owner)) {
       case (?s) Set.size(s);
@@ -3568,7 +3580,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?ti1 = Map.get(tokens, Principal.compare, token1) else return #err("token not listed");
     if (n0 < ti0.minPosition and n1 < ti1.minPosition) return #err("position below the minimum size");
     if (p.reserve0 + n0 >= P.RESERVE_CAP or p.reserve1 + n1 >= P.RESERVE_CAP) return #err("pool at its reserve cap");
-    if (cap and ownedCount(owner) >= settings.maxPositionsPerOwner) return #err("too many positions");
+    if (cap and ownedCount(owner) >= capOf(owner)) return #err("too many positions");
     #ok liq;
   };
 
@@ -6109,6 +6121,43 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     Map.add(launchers, Principal.compare, a.launcher, a.maxShareBps);
     if (a.canList == ?true) Set.add(launcherCanList, Principal.compare, a.launcher) else Set.remove(launcherCanList, Principal.compare, a.launcher);
   };
+  /// One owner's position cap: cap = ?n sets it (1 to 100,000), null returns the owner to maxPositionsPerOwner.
+  /// Positions the owner already holds stay; a cap below them refuses new ones until the owner holds fewer.
+  public type PositionCapArg = { owner : Principal; cap : ?Nat };
+  func positionCapPlain(a : PositionCapArg) : { #ok : Text; #err : Text } {
+    if (Principal.isAnonymous(a.owner) or a.owner == self_() or a.owner == Principal.fromText("aaaaa-aa")) return #err("not an owner's principal");
+    let was = switch (Map.get(ownerCap, Principal.compare, a.owner)) {
+      case (?c) Nat.toText(c) # " (set by the DAO)";
+      case null Nat.toText(settings.maxPositionsPerOwner) # " (maxPositionsPerOwner)";
+    };
+    let holds = "; it holds " # Nat.toText(ownedCount(a.owner)) # " positions now, which stay";
+    switch (a.cap) {
+      case (?c) {
+        if (c == 0 or c > POSITION_CAP_MAX) return #err("a position cap from 1 to " # Nat.toText(POSITION_CAP_MAX));
+        #ok("Set the position cap of " # Principal.toText(a.owner) # " to " # Nat.toText(c) # " (was " # was # ")" # holds);
+      };
+      case null {
+        if (Map.get(ownerCap, Principal.compare, a.owner) == null) return #err("this owner has no position cap of its own");
+        #ok("Return " # Principal.toText(a.owner) # " to maxPositionsPerOwner, " # Nat.toText(settings.maxPositionsPerOwner) # " positions (was " # was # ")" # holds);
+      };
+    };
+  };
+  public shared func validate_dao_set_position_cap(a : PositionCapArg) : async Validation { val(positionCapPlain(a)) };
+  public shared ({ caller }) func dao_set_position_cap(a : PositionCapArg) : async () {
+    requireGov(caller);
+    switch (positionCapPlain(a)) {
+      case (#err e) Runtime.trap(e);
+      case (#ok _) {};
+    };
+    switch (a.cap) {
+      case (?c) Map.add(ownerCap, Principal.compare, a.owner, c);
+      case null Map.remove(ownerCap, Principal.compare, a.owner);
+    };
+  };
+  /// The position cap an owner has now, and whether the DAO set it for that owner.
+  public query func positionCap(owner : Principal) : async { cap : Nat; set : Bool; holds : Nat } {
+    { cap = capOf(owner); set = Map.get(ownerCap, Principal.compare, owner) != null; holds = ownedCount(owner) };
+  };
   func unlauncherPlain(p : Principal) : { #ok : Text; #err : Text } {
     if (Map.get(launchers, Principal.compare, p) == null) return #err("not a registered launcher");
     #ok("Remove " # Principal.toText(p) # " from the launchers: pools it opens from now on take no share, and it lists no more tokens; the shares of the pools it opened, and the tokens it listed, stay");
@@ -6565,7 +6614,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (to != caller) return #err(RC.coded("not your offer: this position is offered to another principal"));
     let ?pr = Map.get(positions, Nat.compare, position) else return #err(RC.coded("no position"));
     if (pr.locked) return #err(RC.coded("a launch's locked position cannot be transferred"));
-    if (ownedCount(caller) >= settings.maxPositionsPerOwner) return #err(RC.coded("too many positions: the offer stays"));
+    if (ownedCount(caller) >= capOf(caller)) return #err(RC.coded("too many positions: the offer stays"));
     let from = pr.owner;
     Map.add(positions, Nat.compare, position, { pr with owner = caller });
     switch (Map.get(ownerPositions, Principal.compare, from)) {
@@ -9336,6 +9385,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #validate_dao_register_launcher : () -> LauncherArg;
       #dao_remove_launcher : () -> Principal;
       #validate_dao_remove_launcher : () -> Principal;
+      #dao_set_position_cap : () -> PositionCapArg;
+      #validate_dao_set_position_cap : () -> PositionCapArg;
+      #positionCap : () -> Principal;
       #lockPosition : () -> (Nat, ?Nat64, ?Blob);
       #offerPosition : () -> (Nat, ?Principal, ?Blob);
       #acceptPosition : () -> (Nat, ?Blob);
@@ -9398,7 +9450,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
@@ -9407,7 +9459,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       // maintenance anyone may run; none takes an argument
       case (#activateSettings _ or #forwardDaoFees _ or #runSweep _ or #clearRounds _) arg.size() <= 64;
       // governance's doors and the validators of its proposals
-      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_settings _) isGov(caller);
+      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_set_position_cap _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_set_position_cap _ or #validate_dao_settings _) isGov(caller);
       // paidRead is for canisters only: users read the queries, which are free
       case (#paidRead _ or #paidHistoryRead _) false;
       // a method without an arm of its own is refused at ingress until it has one (test/py/inspect_lint.py)

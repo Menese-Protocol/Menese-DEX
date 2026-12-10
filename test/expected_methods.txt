@@ -120,3 +120,6 @@ increaseLiquidity
 offerPosition
 acceptPosition
 positionOffer
+dao_set_position_cap
+validate_dao_set_position_cap
+positionCap

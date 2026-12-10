@@ -50,7 +50,7 @@ and the `## Checks before submitting` list of that file. In the repository, `./c
 | 12-15 | List ICP, ckUSDC, ckBTC, MENES (1202) | ExecuteGenericNervousSystemFunction | ApplicationBusinessLogic | no | 03-09 |
 | 16 | Open the exchange (1203) | ExecuteGenericNervousSystemFunction | ApplicationBusinessLogic | no | 10, 11 and its delay, 12-15 |
 | 17-19 | Templates: change a trading setting (1200), stop one token (1204), pay out DAO fees (1206) | ExecuteGenericNervousSystemFunction | | | when needed |
-| 20-21 | Register functions 1207-1208 (register and remove a launcher) | AddGenericNervousSystemFunction | CriticalDappOperations | yes | 02 |
+| 20-22 | Register functions 1207-1209 (register and remove a launcher, one owner's position cap) | AddGenericNervousSystemFunction | CriticalDappOperations | yes | 02 |
 
 **Custom functions**
 
@@ -65,10 +65,11 @@ and the `## Checks before submitting` list of that file. In the repository, `./c
 | 1206 | `dao_pay` (pay from the DAO's exchange fees) | TreasuryAssetManagement | yes |
 | 1207 | `dao_register_launcher` (a launcher and its largest share of the DAO's part of pool fees) | CriticalDappOperations | yes |
 | 1208 | `dao_remove_launcher` (no share on the pools it opens from then on) | CriticalDappOperations | yes |
+| 1209 | `dao_set_position_cap` (one owner's position cap, 1 to 100,000, in place of maxPositionsPerOwner) | ApplicationBusinessLogic | no |
 
 Which functions are critical is decision 8; the table is the default. Registering any function is
 itself critical (`AddGenericNervousSystemFunction` is on CriticalDappOperations). Ids 1000-1016 are used by
-the private-swaps package and 1100-1103 by the fee splitter, on the same governance; 00 checks that 1200-1208 are
+the private-swaps package and 1100-1103 by the fee splitter, on the same governance; 00 checks that 1200-1209 are
 free, and gate G checks the live governance for them.
 
 ## How the exchange answers the SNS
@@ -83,8 +84,8 @@ free, and gate G checks the live governance for them.
 
 ## Files
 
-- `00-...` to `21-...`: the proposals (17-19 are templates and are not checked as ready to submit). 20-21 register
-  functions 1207 and 1208; they are numbered after the templates so that no earlier file moves, and are submitted
+- `00-...` to `22-...`: the proposals (17-19 are templates and are not checked as ready to submit). 20-22 register
+  functions 1207 to 1209; they are numbered after the templates so that no earlier file moves, and are submitted
   after 02, alongside 03-09.
 - `exchange.did`: the built module's interface the payloads are encoded from.
 - `make_package.py`: writes the files. `check-summaries.sh`: the gate above.

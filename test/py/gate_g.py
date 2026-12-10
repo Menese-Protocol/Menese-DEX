@@ -350,7 +350,8 @@ def method_of(p):
     m = re.search(r'target_method_name = opt "(\w+)"', p['text'])
     if m: return m.group(1)
     return {1200: 'dao_settings', 1201: 'dao_fee_settings', 1202: 'dao_list_token', 1203: 'dao_pause', 1204: 'dao_breaker',
-            1205: 'dao_launch_wasm', 1206: 'dao_pay', 1207: 'dao_register_launcher', 1208: 'dao_remove_launcher'}[p['fid']]
+            1205: 'dao_launch_wasm', 1206: 'dao_pay', 1207: 'dao_register_launcher', 1208: 'dao_remove_launcher',
+            1209: 'dao_set_position_cap'}[p['fid']]
 
 
 def expected_words(arg):
@@ -426,8 +427,9 @@ def forwarding(e, users, splitter, pid):
 
 # ── proof 2 ──
 
-# The package's ids: 1200-1208, clear of the ranges other packages hold on the same governance.
+# The package's ids: 1200-1209, clear of the ranges other packages hold on the same governance.
 FIRST_ID = 1200
+N_FUNCS = 10
 TAKEN = [(1000, 1016, 'the private-swaps package'), (1100, 1103, 'the fee splitter')]
 LIVE_GOV = 'c7nfk-eiaaa-aaaaq-aafja-cai'
 
@@ -447,7 +449,7 @@ def live_function_ids():
 
 def proof2(e, pkg, subs, legs):
     ids = [p['reg'] for p in pkg if p['reg'] is not None]
-    if len(ids) != len(set(ids)) or sorted(ids) != list(range(FIRST_ID, FIRST_ID + 9)): f2(f'function ids {ids}')
+    if len(ids) != len(set(ids)) or sorted(ids) != list(range(FIRST_ID, FIRST_ID + N_FUNCS)): f2(f'function ids {ids}')
     for lo, hi, who_ in TAKEN:
         if any(lo <= i <= hi for i in ids): f2(f'function ids {ids} overlap {lo}-{hi} ({who_})')
     live, reserved, err = live_function_ids()
