@@ -15,7 +15,8 @@
 #   tests     PocketIC server 16.0.0, didc, dfx 0.32.0 into tools/bin; the Python packages into tools/test-venv
 #   modules   the modules the suites install besides this tree's own (docs/TESTS.md, "Running"):
 #             .build/icrc_me.wasm, .build/splitter.wasm, .build/sns/sns_governance.did, pocket-ic/ledger.wasm.gz,
-#             .build/exchange-prev.wasm, .build/exchange-base.wasm, and this tree's modules (test/build_modules.sh)
+#             .build/exchange-prev.wasm, .build/exchange-base.wasm, .build/exchange-c2bd652d.wasm (the previous
+#             release), and this tree's modules (test/build_modules.sh)
 #   gate2     Foundry 1.10.0, solc 0.7.6 and Uniswap v3-core at oracle/V3_CORE_COMMIT, under oracle/
 #
 # Linux x86-64. Needs bash, curl, git, tar, gzip, python3 (3.12) with venv, and Java 11 or later for TLC.
@@ -163,6 +164,13 @@ step_modules() {
   MOC="$moc" MOPS_PACKAGES="$pk" "$w/build.sh" src/Exchange.mo .build/p.wasm 2> "$R/.build/exchange-prev.log"
   cp "$w/.build/p.wasm" .build/exchange-prev.wasm
   check .build/exchange-prev.wasm e7b0834eeb54f7aaf62e38634392f0702ccd76d62420aab7bee23b52b8957163
+  # the previous release, c2bd652d (commit d8ac67c): the module the upgrade from the last release starts from
+  w="$T/src/release"
+  rm -rf "$w"; mkdir -p "$w"
+  git archive d8ac67c build.sh src | tar -x -C "$w"
+  MOC="$moc" MOPS_PACKAGES="$pk" "$w/build.sh" src/Exchange.mo .build/r.wasm 2> "$R/.build/exchange-c2bd652d.log"
+  cp "$w/.build/r.wasm" .build/exchange-c2bd652d.wasm
+  check .build/exchange-c2bd652d.wasm c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139
   # the previous release (commit 3643e4e) with its own build.sh, which gives the compiler the packages' absolute
   # path: its module is b69f5ade when the packages are where the release build had them, and another hash elsewhere
   w="$T/src/base"
