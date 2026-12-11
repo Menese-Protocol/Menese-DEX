@@ -96,8 +96,8 @@ seeded ranges.
 
 - Proof 1: the exchange's replies, payouts and queries.
 - Proof 2: every operation replayed in order on v3-core's unmodified `UniswapV3Pool` through Foundry
-  (`oracle/test/PoolOracle.t.sol`), with the DAO part as v3's protocol fee 1/6. v3-core gives the same amounts to the
-  unit and accepts every removal's collect.
+  (`oracle/test/PoolOracle.t.sol`), with the DAO part as v3's protocol fee 1/6 (the module's built-in `daoFeeDen`).
+  v3-core gives the same amounts to the unit and accepts every removal's collect.
 - **Pass:** 0 findings in both proofs.
 - Broken version: none is defined for this gate.
 

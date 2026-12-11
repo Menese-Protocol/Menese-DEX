@@ -7,10 +7,11 @@ orders, standing orders, and token launches on a bonding curve.
 ## What it does
 
 - **Pools.** Concentrated or full-range liquidity on Uniswap v3-core's arithmetic (`src/math/`, `src/engine/Pool.mo`),
-  at fee levels of 0.05%, 0.30% and 1.00%. Liquidity providers earn the pool fee on every swap, as v3 fee growth over
-  their ranges; the DAO's part is the fee divided by `daoFeeDen` (default 6), held in the pool and swept to the DAO
-  book. A launcher the DAO registers can open a pool with a share of that pool's DAO part (at most
-  `maxLauncherShareBps`, default 50% of it), fixed at the opening; the LPs' part is unchanged. `increaseLiquidity`
+  at fee levels of 0.05%, 0.30% and 1.00%. The DAO's part is 1/5 of each pool fee (set at install, proposal 11:
+  `daoFeeDen` = 5; the module's built-in default is 6); liquidity providers keep 4/5, earned on every swap as v3 fee
+  growth over their ranges. The DAO's part is held in the pool and swept to the DAO book. A launcher the DAO
+  registers can open a pool with a share of that pool's DAO part (at most `maxLauncherShareBps`, default 50% of
+  it), fixed at the opening; the LPs' part is unchanged. `increaseLiquidity`
   adds to an existing position on its pool and range, as v3's mint to the same position: the fees it has earned are
   credited to it first, and no new position is made.
 - **Owner locks.** `lockPosition` locks one of the caller's positions until a time, or with no end. A lock can only be
