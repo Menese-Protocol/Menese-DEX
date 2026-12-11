@@ -7317,7 +7317,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The most self-calls one pass starts, of every kind together (and fewer when the balance is low: CALL_RESERVE). Each start sets cycles aside for its reply until it
   /// answers; this bounds what a pass needs at once, so a backlog drains over several passes at any balance the
   /// exchange keeps (measured on a backlog of 144 items: 144 starts at once were refused at 9.2 TC, allowed at 24 TC).
-  let SWEEP_STARTS = 24;
+  let SWEEP_STARTS = SWEEP_PULLS + SWEEP_LEGS + 4; // every row and payout a pass may take, the books check, the watch, the reconciliation and the archive
   /// The cycles the IC holds for one call out until its reply: measured 83 B on a 13-node subnet (53 calls
   /// filled 4.42 TC), rounded up.
   let CALL_RESERVE = 100_000_000_000;
@@ -7340,10 +7340,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// one started, and the IC's refusals of a start (how many, the last one's time and words). `stalled`: payouts or
   /// pulls are open and no pass has finished for 60 s. `cyclesShort`: payouts or pulls are open and the last pass could
   /// start nothing, the balance being under SWEEP_HEADROOM plus one task's reserve: a top-up lets them go on.
-  public query func sweepMeter() : async { passes : Nat; finished : Nat; finishedAt : Nat64; lastStarts : Nat; lastRoom : Nat; maxStarts : Nat; refusals : Nat; lastRefusal : ?(Nat64, Text); stalled : Bool; cyclesShort : Bool } {
+  public query func sweepMeter() : async { passes : Nat; finished : Nat; finishedAt : Nat64; lastStarts : Nat; lastRoom : Nat; maxStarts : Nat; refusals : Nat; lastRefusal : ?(Nat64, Text); stalled : Bool; cyclesShort : Bool; wakeRefusals : Nat; wakeAt : Nat64 } {
     let open = Map.size(openLegs) + Map.size(openPulls) > 0;
     { passes = sweepPasses; finished = sweepFinished; finishedAt = sweepFinishedAt; lastStarts = sweepLastStarts; lastRoom = sweepLastRoom; maxStarts = SWEEP_STARTS;
-      refusals = sweepRefusals; lastRefusal = sweepLastRefusal; stalled = open and now() > sweepFinishedAt + 60_000_000_000; cyclesShort = open and sweepLastRoom == 0 };
+      refusals = sweepRefusals; lastRefusal = sweepLastRefusal; stalled = open and now() > sweepFinishedAt + 60_000_000_000; cyclesShort = open and sweepLastRoom == 0; wakeRefusals; wakeAt };
   };
   let SWEEP_SCAN = 2_000;
   // Calls to one ledger at once, whatever maxInFlightPerToken says: the IC's bound on a canister's outstanding
@@ -9592,45 +9592,107 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   // listed token, fee forwarding, the SNS root read, journal retention, candle closes, search pruning, the cycles
   // meter, and a kick from hints rebuilt from the state, so a missed arm delays work by at most one period and never
   // strands it. While the sweep runs for work it also does these duties and audits one token per run.
-  type Slot = { var id : ?Timer.TimerId; var at : Nat64; var runs : Nat; var gen : Nat };
-  transient let sweepSlot : Slot = { var id = null; var at = 0; var runs = 0; var gen = 0 };
-  transient let roundSlot : Slot = { var id = null; var at = 0; var runs = 0; var gen = 0 };
-  transient let standingSlot : Slot = { var id = null; var at = 0; var runs = 0; var gen = 0 };
+  //
+  // The exchange owns its one wake-up (the IC global timer). The duties are due times kept here (`Slot.at`), and the
+  // timer library holds exactly one entry, the next wake-up, which only places the global timer (`setWake`); its jobs
+  // never run, because `system func timer` below is the canister's timer handler. The handler sets the next wake-up
+  // FIRST, before it starts anything, and starts each due job in its own try: a start the IC refuses (no cycles for the
+  // call's reserve) leaves the duty due and the wake-up set 60 s on, so no failure in the handler can leave the
+  // exchange without a wake-up. Housekeeping is a due time as well, so a wake-up is always set (at most
+  // HOUSEKEEPING_SEC away).
+  type Slot = { var at : ?Nat64; var runs : Nat };
+  transient let sweepSlot : Slot = { var at = null; var runs = 0 };
+  transient let roundSlot : Slot = { var at = null; var runs = 0 };
+  transient let standingSlot : Slot = { var at = null; var runs = 0 };
   transient var housekeepingRuns = 0;
+  transient var housekeepingAt : Nat64 = 0;
+  transient var wakeId : ?Timer.TimerId = null;
+  transient var wakeAt : Nat64 = 0;
+  transient var wakeRefusals = 0; // starts the IC refused in the handler (each one waits for the 60 s wake-up)
+  transient var retryAt : Nat64 = 0; // after a refused start: no wake-up before this (a refusal means the cycles are short)
   let SWEEP_NS : Nat64 = 5_000_000_000;
   let TICK_NS : Nat64 = 1_000_000_000;
   let HOUSEKEEPING_SEC : Nat = 600;
-  /// A slot's timer that has not run this long after its time is taken as lost (its message never ran, for instance
-  /// while the canister was frozen) and is set again; a late run of the old one is then a second run of the job,
-  /// which each job's own guard makes harmless (the sweep's lease, the clear's flag, the standing check's flag).
-  let LOST_NS : Nat64 = 60_000_000_000;
+  let HOUSEKEEPING_NS : Nat64 = 600_000_000_000;
+  /// The wake-up after a start the IC refused: the duty stays due and is started again then.
+  let RETRY_NS : Nat64 = 60_000_000_000;
 
-  /// Sets the slot's timer for `at`, or keeps it when it is already set for that time or earlier and not lost.
-  func armAt<system>(sl : Slot, at : Nat64, job : () -> async ()) {
-    switch (sl.id) {
-      case (?id) {
-        if (sl.at <= at and now() <= sl.at + LOST_NS) return;
-        Timer.cancelTimer(id);
-      };
+  /// Sets the slot due at `at`, or keeps it when it is already due then or earlier, and moves the wake-up.
+  func armAt<system>(sl : Slot, at : Nat64, _job : () -> async ()) {
+    switch (sl.at) {
+      case (?t) { if (t <= at) return };
       case null {};
     };
-    sl.at := at;
-    sl.gen += 1;
-    let gen = sl.gen;
-    let wait = if (at > now()) Nat64.toNat(at - now()) else 0;
-    sl.id := ?Timer.setTimer<system>(#nanoseconds wait, func() : async () {
-      // only the slot's current timer clears it: a late run of a replaced one leaves the new one in place
-      if (sl.gen == gen) sl.id := null;
-      sl.runs += 1;
-      await job();
-    });
+    sl.at := ?at;
+    setWake<system>(nextWake());
   };
 
-  /// The time a slot's timer is set for, while it is set.
-  func armedAt(sl : Slot) : ?Nat64 {
-    switch (sl.id) {
-      case (?_) ?sl.at;
-      case null null;
+  /// The time a slot is due, while it is.
+  func armedAt(sl : Slot) : ?Nat64 { sl.at };
+
+  /// The earliest due time: the three duties and housekeeping (always set, so never zero).
+  func nextWake() : Nat64 {
+    var m = housekeepingAt;
+    for (sl in [sweepSlot, roundSlot, standingSlot].values()) {
+      switch (sl.at) { case (?t) { if (t < m) m := t }; case null {} };
+    };
+    if (m < retryAt) retryAt else m;
+  };
+
+  func wakeNoop() : async () {}; // the timer library's entry is never dispatched (the handler below replaces it)
+
+  /// Places the IC global timer at `t` through the timer library's single entry (the library sets the global timer to
+  /// its earliest entry). Kept when already there.
+  func setWake<system>(t : Nat64) {
+    switch (wakeId) {
+      case (?id) { if (wakeAt == t) return; Timer.cancelTimer(id) };
+      case null {};
+    };
+    wakeAt := t;
+    let n = now();
+    wakeId := ?Timer.setTimer<system>(#nanoseconds (if (t > n) Nat64.toNat(t - n) else 0), wakeNoop);
+  };
+
+  /// Starts a due slot's job as its own message; true when the IC took the call. A refused start leaves it due.
+  func startSlot(sl : Slot, job : () -> async ()) : async* Bool {
+    let was = sl.at;
+    sl.at := null;
+    try {
+      ignore job();
+      sl.runs += 1;
+      true;
+    } catch (_) {
+      sl.at := was;
+      wakeRefusals += 1;
+      false;
+    };
+  };
+
+  /// The canister's timer handler. The wake-up is set first, before any start: nothing after it can leave the exchange
+  /// without one. Each due duty starts in its own try; the handler has no trap on its path.
+  system func timer(setGlobalTimer : Nat64 -> ()) : async () {
+    let n = now();
+    func due(sl : Slot) : Bool { switch (sl.at) { case (?t) t <= n; case null false } };
+    let anyDue = due(sweepSlot) or due(roundSlot) or due(standingSlot) or housekeepingAt <= n;
+    // first: the next wake-up. While something is due now, 60 s on (the retry of a refused start); the starts below
+    // that succeed move it to the next due time when their jobs kick.
+    let first = if (anyDue) n + RETRY_NS else nextWake();
+    setGlobalTimer(first);
+    wakeAt := first; // the library entry is stale now; setWake replaces it on the next move
+    var refused = false;
+    if (due(sweepSlot)) { if (not (await* startSlot(sweepSlot, sweepJob))) refused := true };
+    if (due(roundSlot)) { if (not (await* startSlot(roundSlot, roundJob))) refused := true };
+    if (due(standingSlot)) { if (not (await* startSlot(standingSlot, standingJob))) refused := true };
+    if (housekeepingAt <= n) {
+      let was = housekeepingAt;
+      housekeepingAt := n + HOUSEKEEPING_NS;
+      try { ignore housekeepingJob() } catch (_) { housekeepingAt := was; wakeRefusals += 1; refused := true };
+    };
+    if (refused) retryAt := n + RETRY_NS else {
+      retryAt := 0;
+      let w = nextWake();
+      setGlobalTimer(w);
+      setWake<system>(w);
     };
   };
 
@@ -9806,8 +9868,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   // On install and on every upgrade: the hints and the index from the state, every duty armed, housekeeping set.
   transient let _hints = rebuildHints();
-  transient let _armed = do { kick<system>(); true };
-  transient let _housekeeping = Timer.recurringTimer<system>(#seconds HOUSEKEEPING_SEC, housekeepingJob);
+  transient let _armed = do { housekeepingAt := now() + HOUSEKEEPING_NS; kick<system>(); setWake<system>(nextWake()); true };
 
   // ── Ingress gate ────────────────────────────────────────────────────────────────────────
   // A query method is not served as an ingress update (it would run replicated, paid by the exchange).
