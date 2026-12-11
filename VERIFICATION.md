@@ -1,6 +1,7 @@
 # Verification
 
-Sections 1 to 3 record commit 3643e4e (module b69f5ade); the section "Release c2bd652d" records the current head.
+Sections 1 to 3 record commit 3643e4e (module b69f5ade); the section "Release c2bd652d" records commit d8ac67c; the
+section "Release cd5cbbf9" records the current head.
 
 How anyone can reproduce the build hash and run the checks, and the results on this commit.
 
@@ -122,7 +123,7 @@ The suites of `docs/TESTS.md` not listed above were not run on this module: thei
 ## Release c2bd652d
 
 The sections above are the record of commit `3643e4e` and its module `b69f5ade`. This section is the record of the
-module `c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139`, built from the current head.
+module `c2bd652d0c8a656b4433a50ec0e8dd2cedcfce673da49d46f5ec06ed5ccc9139`, built from commit `d8ac67c`.
 
 ### Tools and the continuous checks
 
@@ -269,4 +270,103 @@ suites of this commit:
 | Suite | Line | Result |
 |---|---|---|
 | Gate 1 (`gate1.py`, `XC_POOLS_CHECK`) | 2 x 20,000 operations | pass: 40,000 operations, 54 pools, 4 launches graduated; 0 findings on both checks; the Pools-page checks 0 findings |
+| Gate 3 (`gate3.py`) | all | pass: 10,000 pairs and 10,000 splits, 90,478 operations compared with v3-core, 60,415 swap-log rows checked; 0 findings on both checks |
+
+## Release cd5cbbf9
+
+The section "Release c2bd652d" is the record of commit `d8ac67c` and its module `c2bd652d…`. This section is the
+record of the module `cd5cbbf9bc704ee4fbbf75a204b10e4b6e9fd0f2c00e3012f6c467225acc5122` and its steady module
+`070dd9c19851abb07354093828b097b7ecdc812f0d8b92c6d006e4076a97b706`, built from the current head. It adds listing by a
+launcher, reservations, `increaseLiquidity`, position transfers, per-owner position caps, the record of the ledger
+modules in use, and the notice before an upgrade (`README.md`, `docs/TESTS.md`). The tools and the continuous checks
+are those of the section above; `tools/setup.sh modules` also builds the previous release's module from commit
+`d8ac67c` into `.build/exchange-c2bd652d.wasm` and checks its SHA-256, and `.github/workflows/verify.yml` also checks
+that the interface only grows (`didc check` of the build's interface against `dao/installed.did`, the interface of
+`c2bd652d`).
+
+### 1. Reproduce the build
+
+As in the section above; `BUILD.md` gives both hashes. An upgrade from `c2bd652d` installs `exchange-steady.wasm`:
+the release form's migration starts from stored state without `#settled`, and `c2bd652d`'s has it, so that upgrade
+is refused and the module and state are left as they were.
+
+### 2. Run the checks
+
+The commands of the section above, then the suites of this release:
+
+```sh
+tools/setup.sh && source tools/env.sh                              # also builds .build/exchange-c2bd652d.wasm
+export XC_WASM=$PWD/.build/exchange.wasm XC_UPGRADE_WASM=$PWD/.build/exchange-steady.wasm
+export XC_FROM=$PWD/.build/exchange-c2bd652d.wasm                   # the previous release
+didc check .build/exchange.did dao/installed.did                    # the interface only grows
+for s in a58_listing a58_reserve a58_transfer a58_modules a58_notice; do python3 test/py/$s.py .runs/$s; done
+python3 test/py/a58_cap.py .runs/a58_cap 100000                     # 100,000 positions of one owner
+tools/setup.sh gate2                                                # v3-core for the increase differential
+A58_INC_RANDOM=2000 python3 test/py/a58_increase.py .runs/a58_increase
+python3 test/py/ledger_release_check.py .build/ledger-applies-repeat.wasm test .runs/lrc-planted   # red on 1 to 3
+python3 tools/ledger_releases.py --out .runs/releases --last 3 --sns
+XC_PREV_WASM=$XC_FROM XC_WASM=$XC_UPGRADE_WASM python3 test/py/upgrade.py .runs/upgrade-from-c2bd652d
+XC_PREV_WASM=$XC_FROM XC_WASM=$XC_UPGRADE_WASM python3 test/py/standing_upgrade.py .runs/su-from-c2bd652d
+./test/run_gates.sh .build/exchange.wasm local A43:a43_exits A43:a43_locks A43:a43_share A43:a43_settle A43:a43_opid \
+    A43:a43_history
+```
+
+`a43_settle` reads `.build/ledger-loses-funds.wasm`, and `a58_modules` and the planted release check read
+`.build/ledger-applies-repeat.wasm`; `test/build_modules.sh` builds both. Every upgrade of the exchange in the suites
+is announced first and waits out `upgradeNoticeSec` on the PocketIC clock (`docs/TESTS.md`, "Running").
+
+### 3. Results on this module
+
+#### From a fresh clone of this repository
+
+Run on 2026-12-11 with the tools of the section above: the build, the interface check and the test suites of
+`.github/workflows/verify.yml`, with its commands.
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `build.sh src/Exchange.mo`, twice, and `build.sh --steady`, with the release compiler | pass: `cd5cbbf9bc704ee4fbbf75a204b10e4b6e9fd0f2c00e3012f6c467225acc5122` twice; steady module `070dd9c19851abb07354093828b097b7ecdc812f0d8b92c6d006e4076a97b706` |
+| Tools and modules | `tools/setup.sh packages tla tests modules` | pass, exit 0; `.build/exchange-c2bd652d.wasm` checked against its SHA-256 |
+| The interface only grows | `didc check .build/exchange.did dao/installed.did` | pass, exit 0, with the warning below |
+| `#err` before the first write | `test/py/err_before_write.py` | pass: 0 `#err` after a state write |
+| Ingress inspect | `test/py/inspect_lint.py` | pass: 55 update methods, each with its arm |
+| Regression tests R1 to R10 | `test/py/regress.py` | pass: 14 of 14 |
+| Gate 5: tick cap, routing, smallest position | `test/py/gate5.py` | pass: 4 of 4 |
+| B1: a cancel rebuilds the round's marks | `test/py/cancel_marks.py` | pass: 4 cases, failing 0 |
+| B2: governance only through the dao_* doors | `test/py/gov_doors.py` | pass: 129 methods, 7 doors; 0 findings on both checks |
+| B5: returned money goes to the account it was pulled from | `test/py/refund_from.py` | pass: 6 cases, failing 0 |
+| Gate 9: upgrades | `test/py/upgrade.py` | pass: 13 of 13 stages |
+| Gate G: the DAO package | `test/py/gate_g.py` | pass: 0 findings on both checks |
+| Standing fee, free, by hand, 1-unit orders | `test/py/standing_fee.py` | pass, all three |
+| Trace validation, self-test | `test/py/tracecheck_selftest.py` | pass: TV-0 PASS |
+| Upgrade from an earlier release | `test/py/standing_upgrade.py`, from commit `3643e4e`'s module built here | pass: 13 of 13 stages |
+
+#### The suites of this release, on the same module
+
+| Check | Command | Result |
+|---|---|---|
+| Listing by a launcher | `test/py/a58_listing.py` | pass: 6 of 6 lines |
+| Reservations | `test/py/a58_reserve.py` | pass: 5 of 5 lines |
+| Adding to a position | `test/py/a58_increase.py`, `A58_INC_RANDOM=2000` | pass: 4 of 4 lines; line 1, 2,022 operations against v3-core's `UniswapV3Pool`, 0 differences |
+| Position transfers | `test/py/a58_transfer.py` | pass: 5 of 5 lines |
+| Per-owner position caps | `test/py/a58_cap.py`, n = 100,000 | pass: 4 of 4 lines; at 100,000 positions `myPositions` 3,394,528 instructions (last page), `getPosition` 5,377,020, `positionCap` 3,718,915, each under the query limit of 5,000,000,000 and at most 1.41x the same read at 1 position |
+| Ledger modules in use | `test/py/a58_modules.py` | pass: 4 of 4 lines |
+| The notice before an upgrade | `test/py/a58_notice.py` | pass: 4 of 4 lines |
+| The interface only grows | `didc check .build/exchange.did dao/installed.did` | pass, exit 0; one warning, the reply variant `OutcomeView` read as `Outcome` (a client built on `c2bd652d`'s interface reads a `#transferred` outcome as `null`, `docs/INVARIANTS.md` rule 5) |
+| Exits under every state | `test/py/a43_exits.py` | pass: 256 of 256 exits committed in 32 runs; 0 findings on both checks |
+| Owner locks, launcher shares, exactly-once keys, kept price history | `a43_locks`, `a43_share`, `a43_opid`, `a43_history` | pass: 7 of 7, 6 of 6, 6 of 6, 6 of 6 lines |
+| Settling doubt | `test/py/a43_settle.py` | pass: 10 of 10 lines |
+| Upgrades, from the previous release | `test/py/upgrade.py`, `XC_PREV_WASM` `c2bd652d`, into the steady module | pass: 13 of 13 stages |
+| Upgrade from the previous release, with standing orders | `test/py/standing_upgrade.py`, from `c2bd652d` into the steady module | pass: 13 of 13 stages |
+| Gate 2: the maths against v3-core | `test/py/gate2.py all` | pass: GATE 2 PASS |
+| A ledger module that applies a repeated transfer | `ledger_release_check.py` on `.build/ledger-applies-repeat.wasm` | red on lines 1 to 3, as required; no draft |
+| DFINITY ledger releases | `tools/ledger_releases.py --last 3 --sns` | ICRC-1 ledger 2026-03-09 (both builds) and the SNS ledger: already on `ledgerModules`; 2026-02-02 and 2025-10-27 (both builds each): the check green, four drafts for function 1201 |
+
+Each mutation test of these suites (`docs/TESTS.md`), applied to this module's source, is red on its line: the 19 of
+the suites of this release, and `dup_no_stop`, `settle_audit_stop` and `settle_in_flight` of `a43_settle`.
+
+#### Longer runs on the same module
+
+| Suite | Line | Result |
+|---|---|---|
+| Gate 1 (`gate1.py`, `XC_POOLS_CHECK`) | 2 x 20,000 operations, seed 20261126 | pass: 40,000 operations, 54 pools, 4 launches graduated; 0 findings on both checks; the Pools-page checks 0 findings over 38,857 calls |
 | Gate 3 (`gate3.py`) | all | pass: 10,000 pairs and 10,000 splits, 90,478 operations compared with v3-core, 60,415 swap-log rows checked; 0 findings on both checks |
