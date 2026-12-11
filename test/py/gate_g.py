@@ -237,7 +237,7 @@ def proof1(e, users, splitter, pkg, subs, listing):
 
     def chk_money():
         pend = e.q(e.x, 'getPendingSettings')[0]['settings']
-        assert pstr(pend['feeSplitter'][0]) == splitter.to_str() and pend['daoFeeDen'] == 6 and list(pend['feeTiers']) == [500, 3000, 10000], pend
+        assert pstr(pend['feeSplitter'][0]) == splitter.to_str() and pend['daoFeeDen'] == 5 and list(pend['feeTiers']) == [500, 3000, 10000], pend
         assert pend['graduationTarget'] == 100_000_000_000 and pend['curveFeeBps'] == 100 and pend['creatorFeeBps'] == 5000, pend
         assert pstr(pend['launchQuote']) == e.ledgers[0].to_str(), pend
         e.activate()
