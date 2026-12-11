@@ -23,7 +23,9 @@ Results on this commit are in `VERIFICATION.md`. How to run each suite is at the
   carried output paid once (CO); standing orders (SO); launch modules on the list (LM); ledger gates (G1 to G4, F-1,
   F-2); bounded state reads (SJ); the engine against v3-core at scale (Part B); exits under every
   state; owner locks; launcher shares; settling doubt; replies, refusal codes and exactly-once
-  keys; kept price history; route search bounds; the ingress inspect and the standing fee
+  keys; kept price history; route search bounds; the ingress inspect and the standing fee; listing by a launcher;
+  reservations; adding to a position; position transfers; per-owner position caps; ledger modules in use; new ledger
+  releases; the notice before an upgrade
 - [Formal checks](#formal-checks): SMT (M1 to M9), TLA+, trace validation (TV)
 - [Running](#running)
 
@@ -73,6 +75,11 @@ Foundry. Twelve functions: `getSqrtRatioAtTick`, `getTickAtSqrtRatio`, `mulDiv`,
 - **Pass:** 0 mismatches and 0 failures.
 - Broken version: the SMT plants (`proofs/smt/vectors.py`) show that a one-unit rounding change differs from the
   reference on hundreds of vectors; gate 2 compares every byte.
+- `increaseLiquidity` against v3-core: `test/py/a58_increase.py` line 1 runs a pool with two positions, swaps and
+  increases on the exchange and the same operations on v3-core's `UniswapV3Pool` (one holder per position), and
+  compares after every operation the price, tick, liquidity, fee growth and DAO part, and at each increase the amounts
+  used, the position's liquidity and its fees owed. `A58_INC_RANDOM=<n>` adds n operations from a fixed seed
+  (`A58_INC_SEED`, default 20261211): swaps either way and increases of either position. **Pass:** 0 differences.
 
 ### Gate 3: rounding (`test/py/gate3.py`)
 
@@ -607,13 +614,19 @@ upgrade. Plants, each red: `share_from_lp`, `share_index_stale`.
 
 ### Settling doubt (`test/py/a43_settle.py`)
 
-A token whose ledger module has left `ledgerModules`: a payout found absent after doubt gets no repeat. Pass: 10 of 10
-lines, among them: not applied (d = 0) leaves the payout to governance with no transfer, and pays it once from its
-block if the first request applies afterwards; applied alone (d = its amount) marks it paid with the journal row of
-the reading and no second transfer; a 1-unit gift before the reading, or two doubtful payouts with one applied, leave
-everything to governance; a token stopped by the ledger audit is never read this way; the module back on
-`ledgerModules` resumes repeats, each payout paid once; no reading while a payout in the token is in flight. Plants,
-each red: `settle_any_d`, `settle_in_flight`, `settle_audit_stop`, `settle_resend_d0`, `window_resend_norepeat`,
+A token whose ledger runs a module not on `ledgerModules`: a payout found absent after doubt gets no repeat. In each
+world the token's ledger is upgraded, while no call is in flight, to a module not on the list, as its controller
+would. Pass: 10 of 10 lines, among them: not applied (d = 0) leaves the payout to governance with no transfer, and pays
+it once from its block if the first request applies afterwards; applied alone (d = its amount) marks it paid with the
+journal row of the reading and no second transfer; a 1-unit gift before the reading, or two doubtful payouts with one
+applied, leave everything to governance; the module back on `ledgerModules` resumes repeats, each payout paid once; no
+reading while a payout in the token is in flight. (8) A payout repeated after doubt is on the duplicate watch: with the
+module listed and a larger payout in flight (so the audit alone cannot stop the token), the first request applies
+late on a ledger that no longer deduplicates, and the second block stops the token ("two blocks") before the audit.
+(5) A token stopped by the ledger audit is never read this way: the token is in noRepeat with a payout in doubt, its
+ledger loses funds from the exchange's account (`.build/ledger-loses-funds.wasm`, a test ledger built with one more
+method, `loseFunds`), the audit stops the token, and no reading or settlement follows. Plants, each red:
+`settle_any_d`, `settle_in_flight`, `settle_audit_stop`, `settle_resend_d0`, `window_resend_norepeat`,
 `resent_not_watched`, `dup_no_stop`.
 
 ### Replies, refusal codes and exactly-once keys (`test/py/a43_opid.py`, `test/py/refuse_codes.py`, `test/py/err_before_write.py`)
@@ -667,6 +680,96 @@ Each changes one rule; the named line must be red on it: `swap_keeps_args.py` (M
 (ML-C8), `protocol_fee_round_up.py` (ML-C3, C5, C10).
 
 ---
+
+### Listing by a launcher (`test/py/a58_listing.py`)
+
+Pass: 6 of 6 lines. (1) A launcher with `canList` lists a token whose module is on `ledgerModules`; the token's view
+and a journal row name the launcher. (2) Refused with nothing written (token list, launchers and row count unchanged):
+a launcher without `canList`, a caller that is no launcher, a ledger whose module is not on the list, a ledger whose
+block log does not answer, a token already listed, a delisted token. (3) Two listings of one ledger in the same round
+make one token and one listing row; the other reply is "already listed". (4) `maxLaunchListingsPerDay`: a money
+setting within 1 to 100; once it is 2, a launcher's third listing in 24 hours is refused with nothing written, and 24
+hours after the first it lists. (5) The DAO keeps delisting, relisting and the smallest position of a token a launcher
+listed; a removed launcher lists nothing more. (6) An upgrade from the previous release keeps every token and
+launcher. Plants, each red: `list_no_canlist`, `list_no_module_check`, `list_no_recheck`, `list_relist_ok`.
+
+### Reservations (`test/py/a58_reserve.py`)
+
+Pass: 5 of 5 lines. (1) While a reservation holds, another caller's opening of a pool with the token is refused at
+entry with nothing pulled, at every fee level, against the launch quote token and against another token; the holder
+opens all three fee levels, and anyone joins a pool the holder opened. (2) A reservation made while an opening's
+payment is held at the ledger: the commit refuses the opening, the deposit comes back in full, no pool is made, and
+the books equal the ledgers. (3) After a release by the holder, and after the reservation ends, anyone opens; a
+release by another caller, or with no reservation, is refused. (4) `maxReserveSec`: a money setting within 1 hour to
+30 days; a launcher's listing reserves for it; a DAO reservation above it is refused; a reservation is never
+lengthened nor given to another holder, it can be shortened, and 0 seconds ends it. (5) An upgrade from the previous
+release keeps every pool and the books. Plants, each red: `reserve_no_commit_check`, `reserve_per_pair`,
+`reserve_ignore_expiry`.
+
+### Adding to a position (`test/py/a58_increase.py`)
+
+Pass: 4 of 4 lines. (1) The differential against v3-core (gate 2 above). (2) The position's basis grows by what was
+used, no new position is made, an owner at its position cap still adds, and the same `opId` returns the same receipt
+with one row. (3) It works under an owner lock; refused with nothing pulled: a stranger, a launch's locked position,
+deposits paused, a delisted token, a stopped pool. (4) A position made before the upgrade from the previous release is
+added to after it; books equal the ledgers. Plant, red: `increase_drops_fee_credit`.
+
+### Position transfers (`test/py/a58_transfer.py`)
+
+Pass: 5 of 5 lines. (1) After the accept the new owner collects and removes and the old owner is refused; fees earned
+before the transfer are paid to the new owner; both owners' position lists move; the accept's row carries
+`#transferred`. (2) An owner lock stays with the position: the new owner's removal and a shorter lock are refused. (3)
+Refused: an offer by someone who is not the owner, and its accept; an offer of a launch's locked position; an accept by
+a stranger; an accept after the offer is withdrawn; an accept over the recipient's position cap (the offer stays); an
+accept after a removal emptied the position; an accept by the first principal after a new offer to another. (4) No
+token moves on an offer or an accept, and the books equal the ledgers. (5) An upgrade from the previous release keeps
+every position and its owner, and a position made before it is transferred after it. Plants, each red:
+`accept_no_offer_check`, `accept_no_cap_check`, `transfer_keeps_old_index`, `offer_no_owner_check`.
+
+### Per-owner position caps (`test/py/a58_cap.py <run_dir> [n]`)
+
+Pass: 4 of 4 lines. (1) An owner with a DAO cap of 100,000 adds past `maxPositionsPerOwner` (500) up to 100,000
+through the normal `addLiquidity` path, and the next add is refused; an owner without one is refused at 500; a
+recipient's cap is the one `acceptPosition` checks. (2) The validator refuses a cap of 0 or above 100,000, the
+anonymous owner, and clearing a cap that is not set, and states the old cap, the new one and the positions held; only
+governance calls the method; clearing returns the owner to `maxPositionsPerOwner` with its positions kept. (3) At
+100,000 positions of one owner (n, default 100,000), `myPositions` (first, middle and last page), `getPosition` and
+`positionCap`, measured through a calling canister: each under the query instruction limit and within 2x of the same
+read at 1 position. (4) The cap survives an upgrade, and after an upgrade from the previous release a cap can be set.
+Plant, red: `cap_ignored`.
+
+### Ledger modules in use (`test/py/a58_modules.py`)
+
+Pass: 4 of 4 lines. (1) A listing records the module its ledger runs (`TokenView.moduleHash`); a later read records
+the module the ledger runs then. (2) A `ledgerModules` change that leaves out a module a token's ledger was last read
+as is refused, by the validator and by the method, naming the module and the token; a delisted token's module stays
+too; a module no token uses is removed. (3) The record is kept over an upgrade. (4) After the upgrade from the previous
+release, tokens listed before have no record, and the first `ledgerModules` change judged reads their modules. Plants,
+each red: `list_no_module_record`, `modules_ignore_tokens`, `unrecorded_not_read`.
+
+### New ledger releases (`tools/ledger_releases.py`, `test/py/ledger_release_check.py`)
+
+`ledger_release_check.py <module> <icrc|test> <run_dir>` runs one ledger module in PocketIC. Pass: 4 of 4 lines. (1)
+The same `icrc1_transfer` sent twice is refused as `Duplicate`, with one block. (2) The same for
+`icrc2_transfer_from`. (3) The block log reads back every block. (4) The exchange lists the module, pays out and pulls
+through it, and its books equal the ledger. `tools/ledger_releases.py` takes the DFINITY `ledger-suite-icrc-*`
+releases and the SNS ledger SNS-W publishes, checks each file against the release's `SHA256SUMS` and its notes, reports a
+module already on `ledgerModules` as listed, runs the check on each new one, and drafts the DAO vote for function
+1201 for each that passes. `.github/workflows/ledger-releases.yml` runs it each week. Results on the last three releases
+are in `VERIFICATION.md`. Plant, red on lines 1 to 3 and given no draft: `ledger_applies_repeat` (the test ledger with
+deduplication compiled off, `.build/ledger-applies-repeat.wasm`).
+
+### The notice before an upgrade (`test/py/a58_notice.py`)
+
+The cases upgrade straight through `install_code`, as SNS root does. Pass: 4 of 4 lines. (1) With no notice the
+upgrade is refused and the exchange answers as before, its module hash and state unchanged, and is not left unable to
+upgrade; an upgrade from the previous release, whose `preupgrade` has no such rule, goes through. (2)
+`dao_announce_upgrade`: the notice shows the module's SHA-256 and opens `upgradeNoticeSec` later; an upgrade inside the
+window is refused; at the opening it goes through with state kept and the notice cleared, and the next upgrade needs a
+notice of its own. (3) `dao_open_upgrade_now`: through at once, the validator states the reason, the notice cleared.
+(4) Both validators refuse a hash that is not 32 bytes and an empty reason; only governance calls the methods;
+`upgradeNoticeSec` within 3 to 14 days, and a change to 3 days sets the next window. Plants, each red:
+`preupgrade_always_passes`, `notice_survives_upgrade`, `opens_at_ignores_setting`.
 
 ## Formal checks
 
@@ -746,10 +849,14 @@ XC_WASM=.build/exchange.wasm python3 test/py/regress.py .runs/regress
   functions, and the DAO package".
 - The suites built on `test/py/gate_g.py` (among them the exits, locks and shares suites)
   read the ICRC-ME module at `.build/icrc_me.wasm` too. `a43_settle.py` makes its second ledger module from
-  `.build/fault_ledger.wasm` itself.
+  `.build/fault_ledger.wasm` itself and reads `.build/ledger-loses-funds.wasm`; `a58_modules.py` and the release
+  check's plant read `.build/ledger-applies-repeat.wasm`. `test/build_modules.sh` builds both test ledger variants.
 - Upgrades in the suites: a build that carries a one-way migration (this one: `exchange.wasm`, `BUILD.md`) cannot be
   upgraded to itself. Set `XC_UPGRADE_WASM` to its steady form (`./build.sh --steady src/Exchange.mo
-  .build/exchange-steady.wasm`), and every upgrade in a suite goes to that module.
+  .build/exchange-steady.wasm`), and every upgrade in a suite goes to that module. Every upgrade of the exchange in a
+  suite takes the normal path: the test world gives the notice (`dao_announce_upgrade`) when it is made and waits the
+  window out on the PocketIC clock before any case builds state, and the IC's memory charge for that time is let land
+  first, so that no case's cost measure counts it; `a58_notice.py` gives each notice itself.
 - A plant: copy the tree, run the plant on the copy (`B_ROOT=<copy> python3 test/plants/<plant>.py`, or with the
   tree as its argument where its docstring says so), build the copy, and run the test on that wasm.
 

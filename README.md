@@ -10,9 +10,17 @@ orders, standing orders, and token launches on a bonding curve.
   at fee levels of 0.05%, 0.30% and 1.00%. Liquidity providers earn the pool fee on every swap, as v3 fee growth over
   their ranges; the DAO's part is the fee divided by `daoFeeDen` (default 6), held in the pool and swept to the DAO
   book. A launcher the DAO registers can open a pool with a share of that pool's DAO part (at most
-  `maxLauncherShareBps`, default 50% of it), fixed at the opening; the LPs' part is unchanged.
+  `maxLauncherShareBps`, default 50% of it), fixed at the opening; the LPs' part is unchanged. `increaseLiquidity`
+  adds to an existing position on its pool and range, as v3's mint to the same position: the fees it has earned are
+  credited to it first, and no new position is made.
 - **Owner locks.** `lockPosition` locks one of the caller's positions until a time, or with no end. A lock can only be
   extended; no one, governance included, can shorten or remove it. Fees can be collected while it holds.
+- **Position transfers and caps.** A position moves to another owner in two steps: `offerPosition` names the new owner
+  (or withdraws the offer), and nothing moves until that owner calls `acceptPosition`; `positionOffer` shows a
+  position's open offer. The position keeps its range, liquidity, fees and lock, and the receipt's outcome is
+  `#transferred`. A launch's locked position cannot be offered. Each owner holds at most `maxPositionsPerOwner`
+  (default 500, at most 5,000) positions; `dao_set_position_cap` (function 1209) sets one owner's cap, 1 to 100,000,
+  and `positionCap` shows an owner's cap and how many positions it holds.
 - **Swaps.** Over one to three pools, through hub tokens (by default the ICP, ckUSDC, ckBTC and MENES ledgers; at most
   6). A swap with no route given ranks every candidate by a constant-cost estimate and plans the best `routePlans`
   (default 8) exactly, under an instruction budget; it takes the best of those (`src/Exchange.mo`).
@@ -36,7 +44,15 @@ orders, standing orders, and token launches on a bonding curve.
 - **Tokens.** ICRC-1 and ICRC-2 ledgers, identified by canister id and listed by the DAO. A ledger is listed only when
   its module hash is on `ledgerModules` (defaults: the ICP, ckBTC and ckUSDC ledger modules as installed on 2026-11-28,
   and the ICRC-ME launch ledger module). The ICP ledger's blocks are read through its own `query_blocks` and archives
-  (`src/IcpBlocks.mo`); every other listed ledger through ICRC-3 (`src/Exchange.mo`, `src/Ledger.mo`).
+  (`src/IcpBlocks.mo`); every other listed ledger through ICRC-3 (`src/Exchange.mo`, `src/Ledger.mo`). The module each
+  token's ledger was last read as is shown in its `moduleHash`, and stays on `ledgerModules` while the token is listed
+  or delisted with exits still paying. A launcher the DAO registers with `canList` (function 1207) lists a new token
+  itself with `launcherListToken`, under the same checks as a DAO listing, at most `maxLaunchListingsPerDay` (default
+  10, 1 to 100) in any 24 hours; relisting, smallest positions and delisting stay with the DAO.
+- **Reservations.** A new token's first pools can be reserved for one holder: a launcher's listing reserves them for
+  the launcher, and a DAO listing may name a holder (`reserveFor`, function 1202). While the reservation holds, only
+  its holder opens a pool with the token; it ends after `maxReserveSec` (default 7 days, 1 hour to 30 days), or earlier
+  when the holder calls `releaseReservation`. A reservation is never lengthened.
 - **Price history.** Every swap step and every cleared round is a fixed-width row in a stable-memory Region, with
   hourly and daily candles per pool (`src/History.mo`), read through `swapsPage` and `candlesPage`. Past
   `historyArchiveBytes` (default 4 GiB) the oldest rows move to an archive canister the exchange creates
@@ -67,7 +83,12 @@ orders, standing orders, and token launches on a bonding curve.
 - **Governance.** The governance principal, set at install, is the SNS governance canister. Settings, listings, the
   pause, breakers, the launch ledger module and payments from the DAO book change only through the `dao_*` methods
   (SNS generic functions 1200 to 1211), each with a validator that runs the same check as its target. Settings stay
-  within the hard bounds of `src/Settings.mo` and take effect after `settingsDelaySec` (default 2 days). No method
+  within the hard bounds of `src/Settings.mo` and take effect after `settingsDelaySec` (default 2 days). Every upgrade
+  is announced first: `dao_announce_upgrade` (function 1210) names the new module's SHA-256, and the exchange refuses
+  any upgrade until `upgradeNoticeSec` has passed (default 7 days, 3 to 14 days). `getUpgradeNotice` shows the
+  announced hash and when the window opens, so the module the DAO votes to install can be checked against it; each
+  upgrade clears the notice. `dao_open_upgrade_now` (function 1211), a critical DAO vote, opens the window at once for
+  an emergency. `docs/INVARIANTS.md` gives the rules kept across upgrades. No method
   moves pool reserves, escrow or claims to governance or anyone else. Removing liquidity, collecting fees, cancelling
   an order, taking or merging a claim, selling back to a launch curve and collecting a share commit whatever the
   pause, breaker or listing state.
