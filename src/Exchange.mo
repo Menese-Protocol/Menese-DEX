@@ -6959,24 +6959,41 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     sweepingUntil := now() + 900_000_000_000;
     sweepEpoch += 1;
     let mine = sweepEpoch;
-    ignore activateDue();
-    ignore switchWasm();
+    sweepPasses += 1;
+    sweepLastStarts := 0;
+    // Every self-call this pass makes is started on its own (try per start): the IC refuses a call it cannot set
+    // cycles aside for, and one refusal must not end the whole pass (a backlog of 144 starts can need more than
+    // 9 TC at once). A refusal ends only the starting.
+    try { ignore activateDue() } catch (e) { sweepRefused(e) };
+    try { ignore switchWasm() } catch (e) { sweepRefused(e) };
     pruneSearches();
     meterCycles();
     // DAO fees go out in their own message, which the sweep starts and never awaits: a fault in
     // forwarding cannot stop the payouts below.
-    if (forwardDue()) ignore forwardJob();
+    if (forwardDue()) { try { ignore forwardJob() } catch (e) { sweepRefused(e) } };
     // the SNS root read (launch ledgers' registration and cycles), also in its own message
     if (rootReadDue()) {
       rootReadNext := now() + ROOT_READ_NS;
-      ignore rootReadTask();
+      try { ignore rootReadTask() } catch (e) { sweepRefused(e) };
     };
     try {
       // Launch steps run in their own message, started here and never awaited, as fee forwarding is: a step that traps
       // or waits cannot stop the payouts below.
-      if (buildingLaunches().size() > 0) ignore buildJob();
-      // Started attempts run as parallel self-calls; the sweep awaits them all before it ends.
+      if (buildingLaunches().size() > 0) { try { ignore buildJob() } catch (e) { sweepRefused(e) } };
+      // Started attempts run as parallel self-calls; the sweep awaits them all before it ends. At most SWEEP_STARTS
+      // start in one pass, so the cycles set aside for their replies stay bounded whatever the backlog; the rest wait
+      // for the next pass (the cursors below), oldest first.
       let tasks = List.empty<async ()>();
+      // Each call out holds a reserve of cycles until its reply (CALL_RESERVE), and a started task holds up to three at once
+      // (its own call and the ledger calls it makes). The pass starts only what the balance above SWEEP_HEADROOM covers,
+      // so the tasks it starts can make their own calls and users' entries keep room for theirs.
+      let bal = Cycles.balance();
+      let spare : Nat = if (bal > SWEEP_HEADROOM) bal - SWEEP_HEADROOM else 0;
+      var room = Nat.min(SWEEP_STARTS, spare / (3 * CALL_RESERVE));
+      sweepLastRoom := room;
+      var full = false; // the IC refused a start in this pass: nothing more starts until the next one
+      // the books check starts first: it is the pass's own reading of its health
+      if (room > 0) { try { List.add(tasks, auditTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e); full := true } };
       let startedFor = Map.empty<Principal, Nat>();
       func slot(tok : Principal) : Bool {
         let ?t = Map.get(tokens, Principal.compare, tok) else return false;
@@ -6998,7 +7015,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       let (pullScan, pullNext) = scan(openPulls, pullCursor);
       var cursor = pullCursor;
       label pullsLoop for (pid in pullScan.values()) {
-        if (started >= SWEEP_PULLS) break pullsLoop;
+        if (started >= SWEEP_PULLS or full or room == 0) break pullsLoop;
         cursor := pid + 1;
         switch (Map.get(pulls, Nat.compare, pid)) {
           case (?p) {
@@ -7011,13 +7028,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
                     if ((x.state == #queued or x.state == #unknown) and not slot(x.token)) free := false;
                   };
                   if (free) {
-                    for (q in r.pulls.values()) {
-                      let x = pullOf(q);
-                      if (x.state == #queued or x.state == #unknown) use(x.token);
+                    try {
+                      List.add(tasks, rowTask(r.id));
+                      for (q in r.pulls.values()) {
+                        let x = pullOf(q);
+                        if (x.state == #queued or x.state == #unknown) use(x.token);
+                      };
+                      Map.add(rowsStarted, Nat.compare, r.id, ());
+                      started += 1;
+                      room -= 1;
+                      sweepLastStarts += 1;
+                    } catch (e) {
+                      sweepRefused(e);
+                      full := true;
+                      cursor := pid; // this row is first in the next pass
+                      break pullsLoop;
                     };
-                    Map.add(rowsStarted, Nat.compare, r.id, ());
-                    List.add(tasks, rowTask(r.id));
-                    started += 1;
                   };
                 };
               };
@@ -7027,19 +7053,26 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case null {};
         };
       };
-      pullCursor := if (started < SWEEP_PULLS) pullNext else cursor;
+      pullCursor := if (started < SWEEP_PULLS and not full and room > 0) pullNext else cursor;
       // Payouts: one task per leg; claims kept for retry are queued again here, synchronously.
       started := 0;
       let (legScan, legNext) = scan(openLegs, legCursor);
       cursor := legCursor;
       label legsLoop for (lid in legScan.values()) {
-        if (started >= SWEEP_LEGS) break legsLoop;
+        if (started >= SWEEP_LEGS or full or room == 0) break legsLoop;
         cursor := lid + 1;
         switch (Map.get(legs, Nat.compare, lid)) {
           case (?g) {
             switch (g.state) {
               case (#queued or #unknown) {
-                if (slot(g.token) and not Map.containsKey(auditStop, Principal.compare, g.token)) { use(g.token); List.add(tasks, legTask(g.id)); started += 1 };
+                if (slot(g.token) and not Map.containsKey(auditStop, Principal.compare, g.token)) {
+                  try { List.add(tasks, legTask(g.id)); use(g.token); started += 1; room -= 1; sweepLastStarts += 1 } catch (e) {
+                    sweepRefused(e);
+                    full := true;
+                    cursor := lid;
+                    break legsLoop;
+                  };
+                };
               };
               case (#claim why) {
                 if (g.why == FORWARD_WHY and (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries)) {
@@ -7049,9 +7082,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
                   g.created := now();
                   g.definitive := null;
                   g.state := #queued;
-                  use(g.token);
-                  List.add(tasks, legTask(g.id));
-                  started += 1;
+                  // queued again whether or not its task starts now: a refused start leaves it for the next pass
+                  try { List.add(tasks, legTask(g.id)); use(g.token); started += 1; room -= 1; sweepLastStarts += 1 } catch (e) {
+                    sweepRefused(e);
+                    full := true;
+                    cursor := lid;
+                    break legsLoop;
+                  };
                 };
               };
               case _ {};
@@ -7060,13 +7097,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case null {};
         };
       };
-      legCursor := if (started < SWEEP_LEGS) legNext else cursor;
-      if (Map.size(watches) > 0) List.add(tasks, watchTask());
-      List.add(tasks, auditTask());
-      if (Map.size(noRepeat) > 0) List.add(tasks, reconcileTask());
-      if (H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving) List.add(tasks, archiveTask());
+      legCursor := if (started < SWEEP_LEGS and not full and room > 0) legNext else cursor;
+      if (not full and room > 0 and Map.size(watches) > 0) { try { List.add(tasks, watchTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e); full := true } };
+      if (not full and room > 0 and Map.size(noRepeat) > 0) { try { List.add(tasks, reconcileTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e); full := true } };
+      if (not full and room > 0 and H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving) {
+        try { List.add(tasks, archiveTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e) };
+      };
       for (f in List.values(tasks)) { try { await f } catch (_) {} };
-    } catch (_) {};
+      sweepFinished += 1;
+      sweepFinishedAt := now();
+    } catch (e) { sweepRefused(e) };
     compactSweep();
     historyCandleCursor := H.closeDue(candleLog, openCandles, now() / 1_000_000_000, historyCandleCursor, 500);
     // what is left for the next sweep, read from the state now that this one's work is done
@@ -7274,6 +7314,37 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   // the walk wraps around, so every open item is reached in turn (liveness property L-4 of the TLA+ model, proofs/tla/Journal.tla).
   let SWEEP_PULLS = 100;
   let SWEEP_LEGS = 200;
+  /// The most self-calls one pass starts, of every kind together (and fewer when the balance is low: CALL_RESERVE). Each start sets cycles aside for its reply until it
+  /// answers; this bounds what a pass needs at once, so a backlog drains over several passes at any balance the
+  /// exchange keeps (measured on a backlog of 144 items: 144 starts at once were refused at 9.2 TC, allowed at 24 TC).
+  let SWEEP_STARTS = 24;
+  /// The cycles the IC holds for one call out until its reply: measured 83 B on a 13-node subnet (53 calls
+  /// filled 4.42 TC), rounded up.
+  let CALL_RESERVE = 100_000_000_000;
+  /// Kept free of the pass's starts: the freezing threshold (30 days of idle cost, 0.55 TC at a 0.7 GB canister) and
+  /// room for the calls of users' entries.
+  let SWEEP_HEADROOM = 2_000_000_000_000;
+  transient var sweepLastRoom = 0;
+  // What the passes did (since this module started; not kept across an upgrade): read with sweepMeter.
+  transient var sweepPasses = 0;
+  transient var sweepFinished = 0;
+  transient var sweepFinishedAt : Nat64 = 0;
+  transient var sweepLastStarts = 0;
+  transient var sweepRefusals = 0;
+  transient var sweepLastRefusal : ?(Nat64, Text) = null;
+  func sweepRefused(e : Error) {
+    sweepRefusals += 1;
+    sweepLastRefusal := ?(now(), Error.message(e));
+  };
+  /// The housekeeping passes: how many started and finished, when the last one finished, how many self-calls the last
+  /// one started, and the IC's refusals of a start (how many, the last one's time and words). `stalled`: payouts or
+  /// pulls are open and no pass has finished for 60 s. `cyclesShort`: payouts or pulls are open and the last pass could
+  /// start nothing, the balance being under SWEEP_HEADROOM plus one task's reserve: a top-up lets them go on.
+  public query func sweepMeter() : async { passes : Nat; finished : Nat; finishedAt : Nat64; lastStarts : Nat; lastRoom : Nat; maxStarts : Nat; refusals : Nat; lastRefusal : ?(Nat64, Text); stalled : Bool; cyclesShort : Bool } {
+    let open = Map.size(openLegs) + Map.size(openPulls) > 0;
+    { passes = sweepPasses; finished = sweepFinished; finishedAt = sweepFinishedAt; lastStarts = sweepLastStarts; lastRoom = sweepLastRoom; maxStarts = SWEEP_STARTS;
+      refusals = sweepRefusals; lastRefusal = sweepLastRefusal; stalled = open and now() > sweepFinishedAt + 60_000_000_000; cyclesShort = open and sweepLastRoom == 0 };
+  };
   let SWEEP_SCAN = 2_000;
   // Calls to one ledger at once, whatever maxInFlightPerToken says: the IC's bound on a canister's outstanding
   // requests to one destination is 500.
@@ -9873,13 +9944,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #duplicates : () -> ();
       #ledgerAudits : () -> ();
       #ledgerSendRefusals : () -> ();
+      #sweepMeter : () -> ();
       #getLaunchControl : () -> ();
       #paidRead : () -> PaidRead;
       #paidHistoryRead : () -> HistoryRead;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
