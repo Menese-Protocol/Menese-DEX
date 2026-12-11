@@ -18,6 +18,11 @@ Lines:
     upgrade, with no call to the exchange: every clear of the round runs within 2 s of its due time, the pull and the payout
     complete within 15 s of the ledger answering again, the limit order fires by the time its average stops changing (one
     window after the last price move), the timed order within 3 s of its time, and the settings change is in force within 6 s of its time.
+  4 frozen and topped up: with a round open and a pull the ledger refuses, the exchange is frozen (its freezing
+    threshold raised above its balance) for 300 s, past the round's due time and many sweep times; the ledger answers
+    again and the threshold is restored (the top-up). With no call to the exchange, its timers come back by
+    themselves: within 90 s the round clears and the pull is taken, and then the order fills, every later clear on
+    time, and every payout is paid.
   XC_WASM=<module> XC_UPGRADE_WASM=<its steady twin> [XC_FROM=<module the line 3 world starts from>]
     python3 test/py/a61_timers.py <run_dir> [lines]"""
 import json, os, sys, time
@@ -25,6 +30,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from xc import *
 import xc
 import standingx as SX
+import base64
+from ic.candid import encode
+from drain import memo_calls
 
 LINES = {}
 SEC = 10 ** 9
@@ -123,6 +131,52 @@ def faults(e, ledger, method, n):
 
 def no_timer_set(t):
     return t['sweepAt'] == [] and t['roundsAt'] == [] and t['standingAt'] == []
+
+
+Settings4 = Rec({'freezing_threshold': Opt(Nat)})
+UpdateSettings4 = Rec({'canister_id': Prin, 'settings': Settings4})
+
+
+def mgmt_settings(e, secs):
+    """update_settings from the exchange's controller (PocketIC's anonymous creator): the freezing threshold"""
+    e.p.set_anonymous_sender()
+    eff = {"CanisterId": base64.b64encode(e.x.bytes).decode()}
+    e.p.update_call_with_effective_principal(None, eff, 'update_settings', encode([{'type': UpdateSettings4,
+        'value': {'canister_id': e.x.to_str(), 'settings': {'freezing_threshold': [secs]}}}]))
+
+
+def line4(lp, u):
+    e, pid, t0, t1 = world(lp, u)
+    quiet(e)
+    s = e.swap(u, t0, 27 * E // 10, [pid], t1)
+    rr = s['ok']['row']
+    faults(e, t1, 'icrc2_transfer_from', 300)
+    sp = e.swap(u, t1, E // 10, [pid], t0)
+    rp = sp['ok']['row']
+    due = e.q(e.x, 'getRound', (Nat, pid))[0]['dueAt']
+    line(4, row_stage(e, rr).startswith('in round') and row_stage(e, rp) == 'pulling', f'before: round row {row_stage(e, rr)!r}, pull row {row_stage(e, rp)!r}')
+    tick(e, 12)
+    c0 = sum(memo_calls(e, t1).values())
+    mgmt_settings(e, 10 ** 12)   # frozen: the freezing limit is far above the balance
+    frozen_at = e.now()
+    tick(e, 6)
+    c1 = sum(memo_calls(e, t1).values())
+    tick(e, 294)
+    c2 = sum(memo_calls(e, t1).values())
+    # the ledger's own count: the sweep retried the refused pull before the freeze, and not during it
+    line(4, c0 >= 2 and c2 == c1, f'ledger calls: {c0} before the freeze, {c1} -> {c2} during it (frozen: no sweep ran)')
+    e.call(GOV, t1, 'setFaults', (Text, 'icrc2_transfer_from'), (Vec(Mode), []))
+    mgmt_settings(e, 2_592_000)  # the top-up
+    back = e.now()
+    k1 = until(e, lambda: row_stage(e, rp) != 'pulling', 90)
+    rd = e.q(e.x, 'getRound', (Nat, pid))
+    cleared = not rd or rd[0]['dueAt'] != due
+    k2 = until(e, lambda: not e.q(e.x, 'getRound', (Nat, pid)) or e.q(e.x, 'getRound', (Nat, pid))[0]['dueAt'] != due, 90 - (e.now() - back) // SEC)
+    line(4, k1 is not None and k2 is not None, f'after the top-up: pull taken {k1} s, first clear {(e.now() - back) / SEC if k2 is not None else None} s (round was due {(due - frozen_at) / SEC:.0f} s into the freeze)')
+    k, clears, late = rounds_on_time(e, pid, rr, 900)
+    k3, _, late3 = rounds_on_time(e, pid, rp, 900)
+    line(4, k is not None and k3 is not None and not late and not late3 and e.books_ok(),
+         f'then: the round order filled over {clears} more clears (late {late[:2]}), the pulled swap done, books {e.books_check()}')
 
 
 def line1(lp, u):
@@ -275,6 +329,7 @@ def main(run_dir, pick):
     lp, u = who(6300), who(6301)
     if '1' in pick: line1(lp, u)
     if '2' in pick: line2(lp, u)
+    if '4' in pick: line4(lp, u)
     if '3' in pick:
         line3(lp, u, None, 'same build')
         frm = os.environ.get('XC_FROM')
