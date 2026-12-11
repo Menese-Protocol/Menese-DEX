@@ -9521,24 +9521,38 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   // listed token, fee forwarding, the SNS root read, journal retention, candle closes, search pruning, the cycles
   // meter, and a kick from hints rebuilt from the state, so a missed arm delays work by at most one period and never
   // strands it. While the sweep runs for work it also does these duties and audits one token per run.
-  type Slot = { var id : ?Timer.TimerId; var at : Nat64; var runs : Nat };
-  transient let sweepSlot : Slot = { var id = null; var at = 0; var runs = 0 };
-  transient let roundSlot : Slot = { var id = null; var at = 0; var runs = 0 };
-  transient let standingSlot : Slot = { var id = null; var at = 0; var runs = 0 };
+  type Slot = { var id : ?Timer.TimerId; var at : Nat64; var runs : Nat; var gen : Nat };
+  transient let sweepSlot : Slot = { var id = null; var at = 0; var runs = 0; var gen = 0 };
+  transient let roundSlot : Slot = { var id = null; var at = 0; var runs = 0; var gen = 0 };
+  transient let standingSlot : Slot = { var id = null; var at = 0; var runs = 0; var gen = 0 };
   transient var housekeepingRuns = 0;
   let SWEEP_NS : Nat64 = 5_000_000_000;
   let TICK_NS : Nat64 = 1_000_000_000;
   let HOUSEKEEPING_SEC : Nat = 600;
+  /// A slot's timer that has not run this long after its time is taken as lost (its message never ran, for instance
+  /// while the canister was frozen) and is set again; a late run of the old one is then a second run of the job,
+  /// which each job's own guard makes harmless (the sweep's lease, the clear's flag, the standing check's flag).
+  let LOST_NS : Nat64 = 60_000_000_000;
 
-  /// Sets the slot's timer for `at`, or keeps it when it is already set for that time or earlier.
+  /// Sets the slot's timer for `at`, or keeps it when it is already set for that time or earlier and not lost.
   func armAt<system>(sl : Slot, at : Nat64, job : () -> async ()) {
     switch (sl.id) {
-      case (?id) { if (sl.at <= at) return; Timer.cancelTimer(id) };
+      case (?id) {
+        if (sl.at <= at and now() <= sl.at + LOST_NS) return;
+        Timer.cancelTimer(id);
+      };
       case null {};
     };
     sl.at := at;
+    sl.gen += 1;
+    let gen = sl.gen;
     let wait = if (at > now()) Nat64.toNat(at - now()) else 0;
-    sl.id := ?Timer.setTimer<system>(#nanoseconds wait, func() : async () { sl.id := null; sl.runs += 1; await job() });
+    sl.id := ?Timer.setTimer<system>(#nanoseconds wait, func() : async () {
+      // only the slot's current timer clears it: a late run of a replaced one leaves the new one in place
+      if (sl.gen == gen) sl.id := null;
+      sl.runs += 1;
+      await job();
+    });
   };
 
   /// The time a slot's timer is set for, while it is set.
