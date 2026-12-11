@@ -47,10 +47,10 @@ module {
   };
 
   public func defaults() : Settings = {
-    daoFeeDen = 6;
+    daoFeeDen = 5;
     feeTiers = [500, 3000, 10000];
     tickCap = 200;
-    largeOrderBps = 100;
+    largeOrderBps = 500;
     instantCapBps = 100;
     roundSec = 15;
     settingsDelaySec = 172_800;

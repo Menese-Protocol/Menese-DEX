@@ -84,9 +84,16 @@ module {
 
   /// A reply text with its code in front (once).
   public func coded(t : Text) : Text {
+    if (Text.startsWith(t, #text(LOW_CYCLES # ": "))) return t;
     switch (carried(t)) {
       case (?_) t;
       case null text(classify(t)) # ": " # t;
     };
   };
+
+  /// The code of the low-cycles refusal: the exchange is under its cycles reserve and takes no new deposit or work.
+  /// It is a reply code only, not a case of RefuseCode: the refusal comes before anything is written, so no row and no
+  /// kept outcome ever carries it, and the kept outcomes' type stays as it is.
+  public let LOW_CYCLES = "E_LOW_CYCLES";
+  public func lowCycles(t : Text) : Text { LOW_CYCLES # ": " # t };
 };

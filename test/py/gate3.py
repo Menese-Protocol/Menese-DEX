@@ -29,8 +29,8 @@ def signed(v): return v - M256 if v >> 255 else v
 
 class Book:
     """one pool's operations in order, for v3-core, with what the exchange gave for each and its state after it"""
-    def __init__(self, fee, sqrtP):
-        self.ops = [(9, fee, 0, 0, 0, sqrtP, 6)]; self.want = [None]; self.state = [None]; self.log = [None]
+    def __init__(self, fee, sqrtP, dao):
+        self.ops = [(9, fee, 0, 0, 0, sqrtP, dao)]; self.want = [None]; self.state = [None]; self.log = [None]
 
     def add(self, op, want, state=None, log=None):
         self.ops.append(op); self.want.append(want); self.state.append(state); self.log.append(log)
@@ -136,7 +136,7 @@ def setup(seed):
         if 'ok' not in r: raise AssertionError(f'open {fee}: {r}')
         pid = [p for p in e.q(e.x, 'listPools') if p['fee'] == fee][0]['id']
         pv = e.pool(pid)
-        book = Book(fee, pv['sqrtPriceX96'])
+        book = Book(fee, pv['sqrtPriceX96'], e.q(e.x, 'getSettings')['daoFeeDen'])   # v3's protocol fee 1/daoFeeDen
         pool = {'pid': pid, 'fee': fee, 'sp': sp, 't0': a, 't1': b, 'book': book, 'ticks': {-(887272 // sp * sp), 887272 // sp * sp}}
         if not re.match(r'position (\d+) liquidity (\d+)', r['ok'].get('result', '')):
             e.settle(); v = e.q(e.x, 'getRow', (Nat, r['ok']['row'])); r = {'ok': v[0]} if v else r

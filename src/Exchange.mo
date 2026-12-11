@@ -1058,7 +1058,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// Anyone may call this once the delay has passed; the sweeper also does it.
-  public func activateSettings() : async Bool { activateDue() };
+  public func activateSettings() : async Bool {
+    let changed = activateDue();
+    kick<system>();
+    changed;
+  };
   public query func getPendingSettings() : async ?{ settings : S.Settings; at : Nat64 } { pendingSettings };
   public query func getLedgerModules() : async { current : [S.LedgerModule]; pending : ?[S.LedgerModule] } {
     { current = ledgerModules; pending = pendingModules };
@@ -1448,12 +1452,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let k = auditCursor % n;
     auditCursor += 1;
     var i = 0;
-    var pick : ?(Principal, TokenInfo) = null;
-    label find for ((tk, t) in Map.entries(tokens)) {
-      if (i == k) { pick := ?(tk, t); break find };
+    var pick : ?Principal = null;
+    label find for (tk in Map.keys(tokens)) {
+      if (i == k) { pick := ?tk; break find };
       i += 1;
     };
-    let ?(tk, t) = pick else return;
+    let ?tk = pick else return;
+    await auditToken(tk);
+  };
+
+  /// The audit of one token: the ledger's balance of the exchange against the books.
+  func auditToken(tk : Principal) : async () {
+    let ?t = Map.get(tokens, Principal.compare, tk) else return;
     let (books, out, inn) = auditBooks(tk);
     let started0 = get(auditStarted, tk);
     t.inFlight += 1;
@@ -1778,6 +1788,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     Map.add(legs, Nat.compare, id, g);
     Map.add(openLegs, Nat.compare, id, ());
+    legHint := true;
     addTo(owed, token, amount);
     let l = switch (Map.get(legsByOwner, Principal.compare, owner)) {
       case (?l) l;
@@ -2095,7 +2106,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// Moves a row forward as far as it can: pulls, commit, payouts. Safe to call again at any time.
   func advance(r : Row) : async* () {
     // a row is worked on by one caller at a time; the mark expires so a trapped attempt cannot block it.
-    if (r.busyUntil > now()) return;
+    if (r.busyUntil > now()) { kick<system>(); return };
     r.busyUntil := now() + 900_000_000_000;
     try {
       if (r.stage == #pulling) {
@@ -2145,6 +2156,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
     } catch (e) { r.result := "advance: " # Error.message(e) };
     r.busyUntil := 0;
+    // what the row left for the timers: a payout to retry, a round it joined, a price it moved
+    for (lid in r.legs.values()) {
+      switch (Map.get(legs, Nat.compare, lid)) {
+        case (?g) { if (legActionable(g)) legHint := true };
+        case null {};
+      };
+    };
+    kick<system>();
   };
 
   /// The reply to an entry whose row was refused because its payment did not arrive, when nothing is held for the
@@ -2817,6 +2836,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(RC.coded(SUB_MSG));
     if (paused) return #err(RC.coded("trading paused"));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     if (a.amountIn == 0) return #err(RC.coded("amount is zero"));
     if (a.amountIn <= ledgerFee(a.tokenIn)) return #err(RC.coded(BELOW_IN_MSG));
     switch (tokenOpen(a.tokenIn)) {
@@ -3463,14 +3483,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
-  func roundTimer() : async () { await clearPass() };
   func meterClearPeak() {
     let c = Prim.performanceCounter(0);
     meterLastClear := c;
     if (c > meterClearMax) meterClearMax := c;
   };
   /// Anyone: runs a clearing pass now (the same pass as the timer's; it returns at once while one runs).
-  public func clearRounds() : async () { await clearPass() };
+  public func clearRounds() : async () {
+    await clearPass();
+    kick<system>();
+  };
 
   /// One round's clear, in a message of its own. Only the exchange calls it; the round must still be due.
   public shared ({ caller }) func clearOne(pid : Nat) : async () {
@@ -3749,6 +3771,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not subOk(a.fromSubaccount)) return #err(RC.coded(SUB_MSG));
     if (paused) return #err(RC.coded("deposits paused"));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     let ?pr = Map.get(positions, Nat.compare, a.position) else return #err(RC.coded("no position"));
     if (pr.owner != caller) return #err(RC.coded("not your position"));
     if (pr.locked) return #err(RC.coded(INC_LAUNCH_MSG));
@@ -3887,6 +3910,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not subOk(a.fromSubaccount)) return #err(RC.coded(SUB_MSG));
     if (paused) return #err(RC.coded("deposits paused"));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     let shareAsk : ?Share = switch (a.pool, a.open) {
       case (null, ?o) o.share;
       case (?_, ?o) { if (o.share != null) return #err(RC.coded("a share is named only by the call that opens the pool")) else null };
@@ -4092,6 +4116,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (not B.amount(a.tokenFee)) return #err(RC.coded(B.AMOUNT_MSG));
     if (not subOk(a.fromSubaccount)) return #err(RC.coded(SUB_MSG));
     if (paused) return #err(RC.coded("trading paused"));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     if (Principal.isAnonymous(caller)) return #err(RC.coded("sign in first"));
     if (launchWasm == null) return #err(RC.coded("launch ledger not set"));
     if (wasmReady != null) return #err(RC.coded("the launch ledger module is being updated; try again in a minute"));
@@ -4163,6 +4188,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       feePaid = settings.launchFee;
     };
     Map.add(launches, Nat.compare, id, l);
+    buildHint := true; // its build steps run from the sweep once its fee is paid
     Map.add(launchFeeFrom, Nat.compare, id, { owner = caller; subaccount = a.fromSubaccount });
     ignore newPull(r, quote, { owner = caller; subaccount = a.fromSubaccount }, settings.launchFee);
     await* advance(r);
@@ -4470,6 +4496,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     Map.remove(launchFeeFrom, Nat.compare, l.id);
     l.openingEnds := now() + Nat64.fromNat(settings.openingSec * 1_000_000_000);
     l.stage := #opening;
+    Set.add(openingIds, Nat.compare, l.id);
   };
 
   func buildingLaunches() : [LaunchRec] {
@@ -4548,6 +4575,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(RC.coded(SUB_MSG));
     if (paused) return #err(RC.coded("trading paused"));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     if (a.amountIn == 0) return #err(RC.coded("amount is zero"));
     let ?l = Map.get(launches, Nat.compare, a.launch) else return #err(RC.coded("no launch"));
     if (a.amountIn <= ledgerFee(l.quote)) return #err(RC.coded(BELOW_IN_MSG));
@@ -5131,9 +5159,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     null;
   };
 
-  func schedule(s : S.Settings) : Nat64 {
+  func schedule<system>(s : S.Settings) : Nat64 {
     let at = now() + Nat64.fromNat(settings.settingsDelaySec * 1_000_000_000);
     pendingSettings := ?{ settings = s; at };
+    kick<system>(); // the sweep's timer is set for the second the change comes into force
     at;
   };
 
@@ -5396,7 +5425,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     switch (changePlan(c, false)) {
       case (#ok((s, r, st, m, _))) {
-        ignore schedule(s);
+        ignore schedule<system>(s);
         pendingRetentionSec := r;
         pendingRoutePlans := (switch (c.routePlans) {
           case (?v) ?v;
@@ -5458,7 +5487,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     switch (changePlan(c, true)) {
       case (#ok((s, r, st, m, _))) {
-        ignore schedule(s);
+        ignore schedule<system>(s);
         pendingRetentionSec := r;
         pendingRoutePlans := (switch (c.routePlans) {
           case (?v) ?v;
@@ -5665,6 +5694,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// names the launcher, and a journal row records the listing.
   public shared ({ caller }) func launcherListToken(a : LaunchListArg) : async { #ok : TokenView; #err : Text } {
     if (not B.amount(a.minPosition)) return #err(RC.coded(B.AMOUNT_MSG));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     switch (listPlain({ ledger = a.ledger; minPosition = a.minPosition; delist = false; reserveFor = null })) {
       case (?e) return #err(RC.coded(e));
       case null {};
@@ -5706,6 +5736,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     requireGov(caller);
     if (p == paused) Runtime.trap(if (p) "already paused" else "not paused");
     paused := p;
+    kick<system>(); // a resume lets due rounds and standing orders go on
   };
 
   /// `pool` or `launch` (at most one) names the pool or launch opening to stop or clear; `ledger` is then one of
@@ -5755,10 +5786,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     switch (a.pool, a.launch) {
       case (?pid, _) {
         if (a.on) Map.add(poolBreakers, Nat.compare, pid, a.reason) else Map.remove(poolBreakers, Nat.compare, pid);
+        kick<system>();
         return;
       };
       case (null, ?lid) {
         if (a.on) Map.add(openingBreakers, Nat.compare, lid, a.reason) else Map.remove(openingBreakers, Nat.compare, lid);
+        kick<system>();
         return;
       };
       case (null, null) {};
@@ -5770,6 +5803,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (not a.on) Map.remove(noRepeat, Principal.compare, a.ledger);
     // Clearing it also lets payouts stopped by the ledger audit go out again; the next audit of the token checks again.
     if (not a.on) Map.remove(auditStop, Principal.compare, a.ledger);
+    if (not a.on) legHint := true;
+    kick<system>();
   };
 
   // The launch ledger module: the DAO approves its hash, its size and the hash of each piece; anyone uploads the
@@ -5991,6 +6026,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     wasmApproved := null;
     wasmPieceHashes := [];
     ignore switchWasm();
+    kick<system>(); // while a launch is being built the switch waits for the sweep
     #ok("complete and matching");
   };
 
@@ -6483,7 +6519,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// Anyone: forwards now if it is due (same rules as the sweeper).
-  public shared func forwardDaoFees() : async Text { await* forward() };
+  public shared func forwardDaoFees() : async Text {
+    let t = await* forward();
+    kick<system>();
+    t;
+  };
 
   /// The sweeper's test before it starts a forward: the checks forward() makes before its first await.
   func forwardDue() : Bool {
@@ -6495,6 +6535,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// One forward in its own message. A trap in it ends this message only; its busy mark then expires (900 s) and the
   /// next due sweep starts another.
+  /// Fee forwarding and a launch's build step run in messages of their own; each kicks when it ends, since what it
+  /// leaves (a payout, an opening round) came after the sweep that started it.
+  func forwardJob() : async () {
+    try { await forwardTask() } catch (_) {};
+    kick<system>();
+  };
+  func buildJob() : async () {
+    try { await buildTask() } catch (_) {};
+    kick<system>();
+  };
   func forwardTask() : async () {
     try { ignore await* forward() } catch (_) { forwardingUntil := 0 };
   };
@@ -6861,7 +6911,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#sending or #unknown) {};
     };
     opBindLeg(caller, opId, leg);
+    legHint := true;
     await* payOnce(g);
+    kick<system>();
     #ok(legView(g));
   };
 
@@ -6910,13 +6962,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     ignore activateDue();
     ignore switchWasm();
     pruneSearches();
-    // the cycles meter: lowSince marks when the balance first fell under twice the reserve
-    if (Cycles.balance() < 2 * cyclesReserve) {
-      if (cyclesLowSince == null) cyclesLowSince := ?now();
-    } else cyclesLowSince := null;
+    meterCycles();
     // DAO fees go out in their own message, which the sweep starts and never awaits: a fault in
     // forwarding cannot stop the payouts below.
-    if (forwardDue()) ignore forwardTask();
+    if (forwardDue()) ignore forwardJob();
     // the SNS root read (launch ledgers' registration and cycles), also in its own message
     if (rootReadDue()) {
       rootReadNext := now() + ROOT_READ_NS;
@@ -6925,7 +6974,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     try {
       // Launch steps run in their own message, started here and never awaited, as fee forwarding is: a step that traps
       // or waits cannot stop the payouts below.
-      if (buildingLaunches().size() > 0) ignore buildTask();
+      if (buildingLaunches().size() > 0) ignore buildJob();
       // Started attempts run as parallel self-calls; the sweep awaits them all before it ends.
       let tasks = List.empty<async ()>();
       let startedFor = Map.empty<Principal, Nat>();
@@ -7020,6 +7069,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     } catch (_) {};
     compactSweep();
     historyCandleCursor := H.closeDue(candleLog, openCandles, now() / 1_000_000_000, historyCandleCursor, 500);
+    // what is left for the next sweep, read from the state now that this one's work is done
+    legHint := legsWaiting();
+    buildHint := buildingLaunches().size() > 0;
     // a sweep that outlasted its lease leaves the lease of the sweep that started after it in place.
     if (sweepEpoch == mine) sweepingUntil := 0;
   };
@@ -7287,7 +7339,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
-  public func runSweep() : async () { await sweep() };
+  public func runSweep() : async () {
+    await sweep();
+    kick<system>();
+  };
 
   // ── Views ──────────────────────────────────────────────────────────────────────────
 
@@ -7999,7 +8054,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     clears : Nat;
     clearSkips : Nat;
     passesMax : Nat;
-    cycles : { balance : Nat; reserve : Nat; spentByLaunches : Nat; lowSince : ?Nat64 };
+    cycles : { balance : Nat; reserve : Nat; spentByLaunches : Nat; lowSince : ?Nat64; refusing : Bool };
+    timers : { sweep : Nat; rounds : Nat; standing : Nat; housekeeping : Nat; sweepAt : ?Nat64; roundsAt : ?Nat64; standingAt : ?Nat64 };
   } {
     {
       entry = meterEntry;
@@ -8012,7 +8068,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       clears = meterClears;
       clearSkips = meterClearSkips;
       passesMax = meterPassesMax;
-      cycles = { balance = Cycles.balance(); reserve = cyclesReserve; spentByLaunches = cyclesSpentByLaunches; lowSince = cyclesLowSince };
+      cycles = { balance = Cycles.balance(); reserve = cyclesReserve; spentByLaunches = cyclesSpentByLaunches; lowSince = cyclesLowSince; refusing = lowCycles() };
+      timers = {
+        sweep = sweepSlot.runs;
+        rounds = roundSlot.runs;
+        standing = standingSlot.runs;
+        housekeeping = housekeepingRuns;
+        sweepAt = armedAt(sweepSlot);
+        roundsAt = armedAt(roundSlot);
+        standingAt = armedAt(standingSlot);
+      };
     };
   };
 
@@ -8189,6 +8254,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let poolCheckLog = Map.empty<Nat, (Nat, Nat, ?Int)>();
   var poolCheckSeq = 0;
   transient var standingBusy = false;
+  /// The last standing check stopped at its instruction budget with work left.
+  transient var standingMore = false;
   transient var forceRound = false;
   transient let execStarted = Set.empty<Nat>();
   transient let execSent = Set.empty<Nat>();
@@ -8632,6 +8699,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (not subOk(a.fromSubaccount) or not acctOk(a.to)) return #err(RC.coded(SUB_MSG));
     if (paused) return #err(RC.coded("trading paused"));
+    if (lowCycles()) return #err(RC.lowCycles(ENTRY_CYCLES_MSG));
     if (a.amount == 0) return #err(RC.coded("amount is zero"));
     let ?rec = Map.get(pools, Nat.compare, a.pool) else return #err(RC.coded("no pool"));
     let z = if (a.tokenIn == rec.token0) true else if (a.tokenIn == rec.token1) false else return #err(RC.coded("tokenIn is not in this pool"));
@@ -8903,7 +8971,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         if (over()) { stop := true; break p };
         let ps = psOf(pid);
         // a stopped pool's orders wait for its breaker to be cleared.
-        if (poolStopped(pid) == null and (ps.dirty or ps.checks == 0 or now() >= ps.lastCheck + roundNs)) {
+        let st = settledAt(pid);
+        if (poolStopped(pid) == null and (ps.dirty or ps.checks == 0 or now() >= ps.lastCheck + roundNs or (ps.lastCheck < st and now() >= st))) {
           let u0 = Prim.performanceCounter(0);
           let (a, b, c) = checkPool(pid, ps);
           unit(u0);
@@ -8940,6 +9009,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         unit(u0);
       };
     };
+    standingMore := stop;
     standingChecks += 1;
     standingLast := { pools = np; fired = k; popped = m; expired = ex };
     meterStandingCheck := Prim.performanceCounter(0);
@@ -9442,11 +9512,217 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   transient let _recovered = recover();
 
-  // ── Timers ──
-  /// Re-armed on every install and upgrade (timers do not survive an upgrade).
-  transient let _sweeper = Timer.recurringTimer<system>(#seconds 5, sweep);
-  transient let _rounds = Timer.recurringTimer<system>(#seconds 1, roundTimer);
-  transient let _standing = Timer.recurringTimer<system>(#seconds 1, standingTimer);
+  // ── Timers, armed by work ──
+  // Each of the three duties (the sweep, the rounds, the standing check) has one timer, set for the time its next work
+  // is due and left unset while it has none, so an exchange with nothing waiting runs no message. kick computes the
+  // three times from the state and moves each timer earlier when needed; it runs at the end of every row's advance,
+  // of every timer's job, of the doors that start or unblock work, and on install and upgrade (timers do not survive
+  // an upgrade). One housekeeping timer runs every HOUSEKEEPING_SEC, the only recurring one: the ledger audit of every
+  // listed token, fee forwarding, the SNS root read, journal retention, candle closes, search pruning, the cycles
+  // meter, and a kick from hints rebuilt from the state, so a missed arm delays work by at most one period and never
+  // strands it. While the sweep runs for work it also does these duties and audits one token per run.
+  type Slot = { var id : ?Timer.TimerId; var at : Nat64; var runs : Nat };
+  transient let sweepSlot : Slot = { var id = null; var at = 0; var runs = 0 };
+  transient let roundSlot : Slot = { var id = null; var at = 0; var runs = 0 };
+  transient let standingSlot : Slot = { var id = null; var at = 0; var runs = 0 };
+  transient var housekeepingRuns = 0;
+  let SWEEP_NS : Nat64 = 5_000_000_000;
+  let TICK_NS : Nat64 = 1_000_000_000;
+  let HOUSEKEEPING_SEC : Nat = 600;
+
+  /// Sets the slot's timer for `at`, or keeps it when it is already set for that time or earlier.
+  func armAt<system>(sl : Slot, at : Nat64, job : () -> async ()) {
+    switch (sl.id) {
+      case (?id) { if (sl.at <= at) return; Timer.cancelTimer(id) };
+      case null {};
+    };
+    sl.at := at;
+    let wait = if (at > now()) Nat64.toNat(at - now()) else 0;
+    sl.id := ?Timer.setTimer<system>(#nanoseconds wait, func() : async () { sl.id := null; sl.runs += 1; await job() });
+  };
+
+  /// The time a slot's timer is set for, while it is set.
+  func armedAt(sl : Slot) : ?Nat64 {
+    switch (sl.id) {
+      case (?_) ?sl.at;
+      case null null;
+    };
+  };
+
+  /// Whether the sweep has work now: an open pull, a leg it can send, a watched transfer, a token in doubt, a launch
+  /// being built, a launch module waiting to be switched in, or history to archive.
+  func sweepWork() : Bool {
+    Map.size(openPulls) > 0 or legHint or Map.size(watches) > 0 or Map.size(noRepeat) > 0 or buildHint
+    or wasmReady != null or (H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving)
+  };
+
+  /// A leg the sweep would send or settle: queued or unknown on a token the audit has not stopped, a claim it retries,
+  /// or a forwarding claim it returns to the DAO book.
+  func legActionable(g : Leg) : Bool {
+    switch (g.state) {
+      case (#queued or #unknown) not Map.containsKey(auditStop, Principal.compare, g.token);
+      case (#claim why) {
+        if (g.why == FORWARD_WHY and (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries)) true
+        else why != "below the ledger fee" and g.attempts < settings.claimAutoRetries and not Map.containsKey(auditStop, Principal.compare, g.token);
+      };
+      case _ false;
+    };
+  };
+
+  /// Set when a leg may be waiting for the sweep; a sweep that finds none clears it.
+  transient var legHint = true;
+  /// Set when a launch is created; a sweep that finds none building clears it.
+  transient var buildHint = true;
+  /// Launches in their opening round (an index of `launches`, rebuilt on install and upgrade).
+  transient let openingIds = Set.empty<Nat>();
+
+  func legsWaiting() : Bool {
+    for ((lid, _) in Map.entries(openLegs)) {
+      switch (Map.get(legs, Nat.compare, lid)) {
+        case (?g) { if (legActionable(g)) return true };
+        case null {};
+      };
+    };
+    false;
+  };
+
+  /// The next time a round or a launch opening is due, unless trading is paused; a stopped pool's round and an opening
+  /// under its breaker wait for the breaker to be cleared.
+  func roundsNext() : ?Nat64 {
+    if (paused) return null;
+    var m : ?Nat64 = null;
+    func at(t : Nat64) { m := ?(switch m { case (?x) Nat64.min(x, t); case null t }) };
+    for ((pid, rd) in Map.entries(rounds)) { if (poolStopped(pid) == null) at(rd.dueAt) };
+    for (id in Set.values(openingIds)) {
+      switch (Map.get(launches, Nat.compare, id)) {
+        case (?l) { if (l.stage == #opening and Map.get(openingBreakers, Nat.compare, l.id) == null) at(l.openingEnds) };
+        case null {};
+      };
+    };
+    m;
+  };
+
+  /// The second a pool's average stops changing: its newest observation plus the window. A check at or after it
+  /// reads the average every later check reads, until the price moves again.
+  func settledAt(pid : Nat) : Nat64 {
+    let ?r = Map.get(rings, Nat.compare, pid) else return 0;
+    let last = r.t[r.head];
+    if (last < 0) return 0;
+    Nat64.fromNat((Int.abs(last) + standingSet.standingAvgWindowSec) * 1_000_000_000);
+  };
+
+  /// The next time the standing check has work: an expiry (also while paused); unless paused, a fired order, a DCA
+  /// draw, a check the budget cut short, a due DCA or scheduled order, a pool not yet checked or whose price moved,
+  /// and a pool whose average is still changing (every round length, and once more when it settles).
+  func standingNext() : ?Nat64 {
+    var m : ?Nat64 = null;
+    func at(t : Nat64) { m := ?(switch m { case (?x) Nat64.min(x, t); case null t }) };
+    switch (Map.minEntry(expiryIx)) {
+      case (?(k, _)) at(k.0);
+      case null {};
+    };
+    if (paused) return m;
+    if (standingMore or Map.size(firedQ) > 0) at(now());
+    label d for ((_, dr) in Map.entries(dcaDraws)) { if (not dr.inFlight) { at(now()); break d } };
+    switch (Map.minEntry(timeIx)) {
+      case (?(k, _)) at(k.0);
+      case null {};
+    };
+    let roundNs = Nat64.fromNat(settings.roundSec * 1_000_000_000);
+    for (pid in Map.keys(standingPools)) {
+      if (poolStopped(pid) == null) {
+        switch (Map.get(poolStanding, Nat.compare, pid)) {
+          case (?ps) {
+            if (ps.dirty or ps.checks == 0) at(now()) else {
+              let st = settledAt(pid);
+              if (ps.lastCheck < st) at(Nat64.min(ps.lastCheck + roundNs, st));
+            };
+          };
+          case null at(now());
+        };
+      };
+    };
+    m;
+  };
+
+  /// Arms each duty's timer for its next work. Cheap: sizes and hints for the sweep, the open rounds and openings, the
+  /// standing indexes' fronts and the pools with open orders.
+  func kick<system>() {
+    meterCycles();
+    if (sweepWork()) armAt<system>(sweepSlot, now() + SWEEP_NS, sweepJob);
+    switch (pendingSettings) {
+      case (?ps) armAt<system>(sweepSlot, Nat64.max(ps.at, now() + TICK_NS), sweepJob);
+      case null {};
+    };
+    switch (roundsNext()) {
+      case (?t) armAt<system>(roundSlot, Nat64.max(t, now() + TICK_NS), roundJob);
+      case null {};
+    };
+    switch (standingNext()) {
+      case (?t) armAt<system>(standingSlot, Nat64.max(t, now() + TICK_NS), standingJob);
+      case null {};
+    };
+  };
+
+  func sweepJob() : async () {
+    try { await sweep() } catch (_) {};
+    kick<system>();
+  };
+  func roundJob() : async () {
+    try { await clearPass() } catch (_) {};
+    kick<system>();
+  };
+  func standingJob() : async () {
+    try { await standingTimer() } catch (_) {};
+    kick<system>();
+  };
+  /// The housekeeping timer: the duties that keep time rather than wait on work, then the audit of every listed token
+  /// (the reads started at once), with a kick before the reads and after.
+  func housekeepingJob() : async () {
+    housekeepingRuns += 1;
+    meterCycles();
+    pruneSearches();
+    ignore activateDue();
+    ignore switchWasm();
+    if (forwardDue()) ignore forwardJob();
+    if (rootReadDue()) {
+      rootReadNext := now() + ROOT_READ_NS;
+      ignore rootReadTask();
+    };
+    compactSweep();
+    historyCandleCursor := H.closeDue(candleLog, openCandles, now() / 1_000_000_000, historyCandleCursor, 500);
+    ignore rebuildHints();
+    kick<system>();
+    let reads = List.empty<async ()>();
+    for (tk in Map.keys(tokens)) List.add(reads, auditToken(tk));
+    for (f in List.values(reads)) { try { await f } catch (_) {} };
+    kick<system>(); // an audit that stopped a token's payouts, or found none, changes what the sweep has to do
+  };
+
+  func rebuildHints() : Bool {
+    legHint := legsWaiting();
+    buildHint := buildingLaunches().size() > 0;
+    Set.clear(openingIds);
+    for (l in Map.values(launches)) { if (l.stage == #opening) Set.add(openingIds, Nat.compare, l.id) };
+    true;
+  };
+
+
+  /// The exchange is low on cycles: entries that bring money in or add work are refused (E_LOW_CYCLES) until it is
+  /// topped up; exits, payouts, the sweep, reads and governance go on.
+  func lowCycles() : Bool { Cycles.balance() < cyclesReserve };
+  let ENTRY_CYCLES_MSG = "the exchange is low on cycles and takes no new deposits until it is topped up; withdrawals, cancels and claims still work";
+  /// The cycles meter: lowSince marks when the balance first fell under twice the reserve.
+  func meterCycles() {
+    if (Cycles.balance() < 2 * cyclesReserve) {
+      if (cyclesLowSince == null) cyclesLowSince := ?now();
+    } else cyclesLowSince := null;
+  };
+
+  // On install and on every upgrade: the hints and the index from the state, every duty armed, housekeeping set.
+  transient let _hints = rebuildHints();
+  transient let _armed = do { kick<system>(); true };
+  transient let _housekeeping = Timer.recurringTimer<system>(#seconds HOUSEKEEPING_SEC, housekeepingJob);
 
   // ── Ingress gate ────────────────────────────────────────────────────────────────────────
   // A query method is not served as an ingress update (it would run replicated, paid by the exchange).

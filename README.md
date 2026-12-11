@@ -8,7 +8,7 @@ orders, standing orders, and token launches on a bonding curve.
 
 - **Pools.** Concentrated or full-range liquidity on Uniswap v3-core's arithmetic (`src/math/`, `src/engine/Pool.mo`),
   at fee levels of 0.05%, 0.30% and 1.00%. The DAO's part is 1/5 of each pool fee (set at install, proposal 11:
-  `daoFeeDen` = 5; the module's built-in default is 6); liquidity providers keep 4/5, earned on every swap as v3 fee
+  `daoFeeDen` = 5, also the module's built-in default); liquidity providers keep 4/5, earned on every swap as v3 fee
   growth over their ranges. The DAO's part is held in the pool and swept to the DAO book. A launcher the DAO
   registers can open a pool with a share of that pool's DAO part (at most `maxLauncherShareBps`, default 50% of
   it), fixed at the opening; the LPs' part is unchanged. `increaseLiquidity`
@@ -25,7 +25,7 @@ orders, standing orders, and token launches on a bonding curve.
 - **Swaps.** Over one to three pools, through hub tokens (by default the ICP, ckUSDC, ckBTC and MENES ledgers; at most
   6). A swap with no route given ranks every candidate by a constant-cost estimate and plans the best `routePlans`
   (default 8) exactly, under an instruction budget; it takes the best of those (`src/Exchange.mo`).
-- **Large orders and batch rounds.** A swap that would move the pool's price by more than `largeOrderBps` (default 1%)
+- **Large orders and batch rounds.** A swap that would move the pool's price by more than `largeOrderBps` (default 5%)
   joins its pool's round (`roundSec`, default 15 s). In a round every order pays the pool fee on its whole amount, the
   two directions are netted, only the difference goes through the pool, and every order gets one rate. No order gets
   more than the same input would get at once; the units this cuts, and the dust of rounding, stay in the pool as
