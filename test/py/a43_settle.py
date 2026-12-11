@@ -188,7 +188,7 @@ def world1():
 
 
 def world2():
-    """lines 7, 1, 6, 8, 5"""
+    """lines 7, 1, 6, 8"""
     e, lp, tr, pid, t0, t1 = world(420)
     pos = pos_id(e.add(lp, pid, -887220, 887220, 200 * E, 200 * E)['ok'])
     e.set_settings(settingsDelaySec=3600)            # module list changes inside a payout's dedupe window
@@ -220,12 +220,17 @@ def world2():
     line(6, leg_state(e, lidY).startswith('paid ') and leg_state(e, lidL).startswith('paid ') and len(blocks_with(e, t1, mYm)) == 1
          and len(blocks_with(e, t1, mL)) == 1 and any(x.startswith('the ledger ') for x in recon_rows(e)),
          f'module back: Y {leg_state(e, lidY)}, L {leg_state(e, lidL)}; rows {recon_rows(e)[-1:]}')
-    # the module leaves the list again; M (larger than Y) is refused before it applies: t1 back in noRepeat, M doubtful
-    modules(e, [])
-    gM = exit_leg(e, lp, pos, t1, {'rejectBefore': None}); mM = memo(0x4C, gM['id'])
-    steps(e, 30)
-    # Y's first request applies late, the ledger not deduplicating: the watch finds the second block. M is in flight
-    # for the audit (M > Y), so only the watch can stop the token.
+    # (8): the module stays listed. M (larger than Y) is sent and held at the ledger, so it is in flight for the audit
+    # (which subtracts it from its bound): only the duplicate watch can stop the token. The ledger stops deduplicating
+    # and Y's first request, held since line 1, applies late: a second block for a payout repeated after doubt.
+    gate(e, t1, 'm', False)
+    fault(e, t1, 'icrc1_transfer', [{'hold': 'm'}])
+    n0 = e.q(e.x, 'rowCount')
+    mR = e.submit(lp, e.x, 'removeLiquidity', (Nat, pos), (Opt(Nat), [e.position(pos)['liquidity'] // 10]), (Opt(Account), []))
+    e.run(6)   # M's payout reaches the ledger and is held there; removeLiquidity replies once that call returns
+    gM = next(g for i in range(n0, e.q(e.x, 'rowCount')) for v in [e.q(e.x, 'getRow', (Nat, i))] if v
+              for g in v[0]['legs'] if pstr(g['token']) == t1.to_str() and g['amount'] > 10_000)
+    mM = memo(0x4C, gM['id'])
     e.call(GOV, t1, 'setDedup', (Bool, False))
     gate(e, t1, 'h', True); e.run(10)
     first = None
@@ -240,12 +245,38 @@ def world2():
     line(8, len(blocks_with(e, t1, mYm)) == 2 and dup['found'] and dup['found'][0]['item'] == lidY and first is not None
          and first[2] and (first[1] or '').startswith('two blocks'),
          f'blocks with Y memo {len(blocks_with(e, t1, mYm))}; first seen (step, stop reason, dup found) {first}; duplicates {str(dup)[:200]}')
+    gate(e, t1, 'm', True); steps(e, 10)
+
+
+def loses_funds_wasm():
+    """the test ledger built with loseFunds (test/plants/ledger_loses_funds.py, test/build_modules.sh), never listed"""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '.build', 'ledger-loses-funds.wasm')
+
+
+def world4():
+    """line 5"""
+    e, lp, tr, pid, t0, t1 = world(460)
+    pos = pos_id(e.add(lp, pid, -887220, 887220, 200 * E, 200 * E)['ok'])
+    steps(e, 5)
+    # t1's controller upgrades its ledger, while nothing is in flight, to a module not on ledgerModules
+    e.pic.upgrade(t1, loses_funds_wasm(), enc((LedgerInit, {'symbol': e.q(t1, 'icrc1_symbol'), 'decimals': 8, 'fee': 10_000,
+                                                            'minter': MINTER.to_str(), 'initial': []})))
+    # M refused before it applies: the re-check reads the unlisted module, t1 in noRepeat, M doubtful and not sent again
+    gM = exit_leg(e, lp, pos, t1, {'rejectBefore': None}); mM = memo(0x4C, gM['id'])
+    steps(e, 30)
+    # the ledger loses funds from the exchange's account: the audit finds the shortfall, t1 in auditStop
+    # (more than M, which the audit subtracts from its bound as a payout in doubt)
+    e.call(GOV, t1, 'loseFunds', (Account, {'owner': e.x.to_str(), 'subaccount': []}), (Nat, gM['amount'] + E))
+    for _ in range(60):
+        steps(e, 1)
+        if t1.to_str() in stopped(e): break
+    st = stopped(e).get(t1.to_str()) or ''
     # (v): t1 is in noRepeat and in auditStop with M doubtful: no reading, no settlement
     before = readings(e, t1); rows0 = settled_rows(e)
     steps(e, 40)
-    line(5, readings(e, t1) == before and settled_rows(e) == rows0 and not leg_state(e, gM['id']).startswith('paid') and calls_with(e, t1, mM) == 1,
-         f'M {leg_state(e, gM["id"])}; reading before {before} after {readings(e, t1)}')
-
+    line(5, st.startswith('audit: the ledger holds less than the books') and readings(e, t1) == before and settled_rows(e) == rows0
+         and not leg_state(e, gM['id']).startswith('paid') and calls_with(e, t1, mM) == 1,
+         f'stopped: {st[:80]}; M {leg_state(e, gM["id"])}; reading before {before} after {readings(e, t1)}')
 
 def world3():
     """lines 9, 10"""
@@ -270,7 +301,7 @@ def world3():
 
 
 def main(run_dir):
-    for w in (world1, world2, world3):
+    for w in (world1, world2, world3, world4):
         try: w()
         except Exception as ex:
             import traceback; traceback.print_exc()
