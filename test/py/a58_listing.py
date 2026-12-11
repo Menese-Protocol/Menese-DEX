@@ -192,8 +192,9 @@ def main():
         e2.call(GOV, e2.x, 'dao_register_launcher', (OldLauncherArg, {'launcher': L1.to_str(), 'maxShareBps': 1_000}))
         e2.call(GOV, e2.x, 'dao_register_launcher', (OldLauncherArg, {'launcher': L2.to_str(), 'maxShareBps': 2_000}))
         e2.list_token(e2.ledgers[1], 0, delist=True)
+        old_fields = set(plain(e2.q(e2.x, 'listTokens')[0]))   # the fields the previous release answers with
         def keep(x):
-            return (sorted(json.dumps({k: v for k, v in plain(t).items() if k != 'listedBy'}, sort_keys=True) for t in e2.q(e2.x, 'listTokens')),
+            return (sorted(json.dumps({k: v for k, v in plain(t).items() if k in old_fields}, sort_keys=True) for t in e2.q(e2.x, 'listTokens')),
                     sorted(json.dumps(plain(p)) for p in e2.q(e2.x, 'getLaunchers')['launchers']))
         before = keep(e2)
         e2.stop_upgrade_start()

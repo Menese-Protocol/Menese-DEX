@@ -365,6 +365,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The longest reservation, in seconds. A money setting, held outside Settings.
   var maxReserveSec : Nat = S.MAX_RESERVE_SEC_DEFAULT;
 
+  // ── Upgrades: a notice first ──
+  /// The upgrade announced by the DAO: the module's SHA-256, the second from which it may be installed, and why.
+  /// preupgrade refuses an upgrade unless a notice exists and its window is open; postupgrade clears it, so every
+  /// upgrade needs its own notice. Two doors set it: dao_announce_upgrade (function 1210; opens after
+  /// upgradeNoticeSec) and dao_open_upgrade_now (function 1211, critical; opens at once).
+  public type UpgradeNotice = { moduleHash : Blob; opensAt : Nat64; reason : Text; announcedAt : Nat64; now : Bool };
+  var upgradeNotice : ?UpgradeNotice = null;
+  /// Seconds between an announcement and the opening of its window. A money setting, held outside Settings.
+  var upgradeNoticeSec : Nat = S.UPGRADE_NOTICE_SEC_DEFAULT;
+
   // ── Kept price history: stable-memory Regions, not heap ──
   /// One row per swap step that moved a pool, and per cleared round (src/History.mo); no caller in any row.
   let swapLog : H.Log = H.newLog(0);
@@ -387,6 +397,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   var pendingMaxLauncherShareBps : ?Nat = null;
   var pendingMaxLaunchListingsPerDay : ?Nat = null;
   var pendingMaxReserveSec : ?Nat = null;
+  var pendingUpgradeNoticeSec : ?Nat = null;
   var launchWasm : ?Blob = null;
   var launchWasmHash : ?Blob = null;
   var pendingSettings : ?{ settings : S.Settings; at : Nat64 } = null;
@@ -478,8 +489,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// Moves the batches of an earlier build into the segment index, in chain order, once, on the upgrade that
   /// brings the index.
-  /// Marks the heap as carried over by this module's own upgrade. It does nothing else, so it cannot trap on any state.
-  system func preupgrade() { markedForUpgrade := true };
+  /// Refuses an upgrade without an open notice: a trap here aborts install_code and leaves this module and its state
+  /// as they were. The check reads two stable fields and the time, with no await and no allocation, so a notice
+  /// always makes it pass. Then marks the heap as carried over by this module's own upgrade.
+  system func preupgrade() {
+    switch (upgradeNotice) {
+      case null Runtime.trap("upgrade refused: no upgrade was announced (dao_announce_upgrade, then upgradeNoticeSec)");
+      case (?n) { if (secNow() < n.opensAt) Runtime.trap("upgrade refused: the announced upgrade may be installed from second " # Nat64.toText(n.opensAt)) };
+    };
+    markedForUpgrade := true;
+  };
 
   system func postupgrade() {
     // An upgrade with skip_pre_upgrade starts from a reset heap: every field at its initial value. It is refused here,
@@ -490,6 +509,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     guardArmed := true;
     markedForUpgrade := false;
+    // Every upgrade needs its own notice.
+    upgradeNotice := null;
     // No archive call is answered across an upgrade; the next task sends the same rows again, which the archive
     // acknowledges without copying them twice.
     historyMoving := false;
@@ -1011,6 +1032,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingMaxReserveSec) {
           case (?v) { maxReserveSec := v; pendingMaxReserveSec := null };
+          case null {}
+        };
+        switch (pendingUpgradeNoticeSec) {
+          case (?v) { upgradeNoticeSec := v; pendingUpgradeNoticeSec := null };
           case null {}
         };
         switch (pendingHistoryArchiveBytes) {
@@ -5189,6 +5214,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       } };
       case null {};
     };
+    switch (c.upgradeNoticeSec) {
+      case (?v) { switch (S.upgradeNoticeSecCheck(v)) {
+        case (?e) return #err(e);
+        case null {}
+      } };
+      case null {};
+    };
     switch (c.historyArchiveBytes) {
       case (?v) { switch (S.historyArchiveBytesCheck(v)) {
         case (?e) return #err(e);
@@ -5332,7 +5364,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
       case null d8;
     };
-    #ok((s, ret, std, mods, d9 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
+    let d10 = switch (c.upgradeNoticeSec) {
+      case (?v) {
+        let was = switch (pendingUpgradeNoticeSec) {
+          case (?p) p;
+          case null upgradeNoticeSec;
+        };
+        let t = "upgradeNoticeSec " # Nat.toText(was) # " -> " # Nat.toText(v);
+        if (d9 == "") t else d9 # "; " # t;
+      };
+      case null d9;
+    };
+    #ok((s, ret, std, mods, d10 # "; effective " # Nat.toText(settings.settingsDelaySec) # " seconds after execution" # note));
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
@@ -5386,6 +5429,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingMaxReserveSec := (switch (c.maxReserveSec) {
           case (?v) ?v;
           case null pendingMaxReserveSec;
+        });
+        pendingUpgradeNoticeSec := (switch (c.upgradeNoticeSec) {
+          case (?v) ?v;
+          case null pendingUpgradeNoticeSec;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -5444,6 +5491,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingMaxReserveSec := (switch (c.maxReserveSec) {
           case (?v) ?v;
           case null pendingMaxReserveSec;
+        });
+        pendingUpgradeNoticeSec := (switch (c.upgradeNoticeSec) {
+          case (?v) ?v;
+          case null pendingUpgradeNoticeSec;
         });
         pendingStanding := st;
         pendingModules := m;
@@ -6182,6 +6233,58 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The position cap an owner has now, and whether the DAO set it for that owner.
   public query func positionCap(owner : Principal) : async { cap : Nat; set : Bool; holds : Nat } {
     { cap = capOf(owner); set = Map.get(ownerCap, Principal.compare, owner) != null; holds = ownedCount(owner) };
+  };
+  /// An upgrade the DAO announces: the module's SHA-256 (as the install proposal will show it) and why.
+  public type UpgradeArg = { moduleHash : Blob; reason : Text };
+  func upgradeArgRefusal(a : UpgradeArg) : ?Text {
+    if (a.moduleHash.size() != 32) return ?"moduleHash is a 32-byte SHA-256";
+    if (a.reason.size() < 1 or a.reason.size() > 2_000) return ?"a reason of 1 to 2,000 characters";
+    null;
+  };
+  func noticeWas() : Text {
+    switch (upgradeNotice) {
+      case (?n) " It replaces the notice of " # hex(n.moduleHash) # " (window from second " # Nat64.toText(n.opensAt) # ").";
+      case null "";
+    };
+  };
+  func announcePlain(a : UpgradeArg) : { #ok : Text; #err : Text } {
+    switch (upgradeArgRefusal(a)) {
+      case (?e) return #err(e);
+      case null {};
+    };
+    #ok("Announce an upgrade of the exchange to the module " # hex(a.moduleHash) # ": it may be installed from " # Nat.toText(upgradeNoticeSec) # " seconds after this proposal executes (upgradeNoticeSec), and not before. Reason: " # a.reason # noticeWas());
+  };
+  public shared func validate_dao_announce_upgrade(a : UpgradeArg) : async Validation { val(announcePlain(a)) };
+  public shared ({ caller }) func dao_announce_upgrade(a : UpgradeArg) : async () {
+    requireGov(caller);
+    switch (announcePlain(a)) {
+      case (#err e) Runtime.trap(e);
+      case (#ok _) {};
+    };
+    let now = secNow();
+    upgradeNotice := ?{ moduleHash = a.moduleHash; opensAt = now + Nat64.fromNat(upgradeNoticeSec); reason = a.reason; announcedAt = now; now = false };
+  };
+  func openNowPlain(a : UpgradeArg) : { #ok : Text; #err : Text } {
+    switch (upgradeArgRefusal(a)) {
+      case (?e) return #err(e);
+      case null {};
+    };
+    #ok("Open the upgrade window now, without the notice of upgradeNoticeSec (" # Nat.toText(upgradeNoticeSec) # " seconds), for the module " # hex(a.moduleHash) # ". For an emergency only; anything less pauses the exchange first (dao_pause keeps every exit open) and announces the upgrade. Reason: " # a.reason # noticeWas());
+  };
+  public shared func validate_dao_open_upgrade_now(a : UpgradeArg) : async Validation { val(openNowPlain(a)) };
+  public shared ({ caller }) func dao_open_upgrade_now(a : UpgradeArg) : async () {
+    requireGov(caller);
+    switch (openNowPlain(a)) {
+      case (#err e) Runtime.trap(e);
+      case (#ok _) {};
+    };
+    let now = secNow();
+    upgradeNotice := ?{ moduleHash = a.moduleHash; opensAt = now; reason = a.reason; announcedAt = now; now = true };
+  };
+  /// The announced upgrade, if any (the module's SHA-256, the second its window opens, the reason, and whether the
+  /// emergency door opened it), and the notice an announcement gives now.
+  public query func getUpgradeNotice() : async { notice : ?UpgradeNotice; upgradeNoticeSec : Nat; pendingUpgradeNoticeSec : ?Nat } {
+    { notice = upgradeNotice; upgradeNoticeSec; pendingUpgradeNoticeSec };
   };
   func unlauncherPlain(p : Principal) : { #ok : Text; #err : Text } {
     if (Map.get(launchers, Principal.compare, p) == null) return #err("not a registered launcher");
@@ -9418,6 +9521,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #validate_dao_remove_launcher : () -> Principal;
       #dao_set_position_cap : () -> PositionCapArg;
       #validate_dao_set_position_cap : () -> PositionCapArg;
+      #dao_announce_upgrade : () -> UpgradeArg;
+      #validate_dao_announce_upgrade : () -> UpgradeArg;
+      #dao_open_upgrade_now : () -> UpgradeArg;
+      #validate_dao_open_upgrade_now : () -> UpgradeArg;
+      #getUpgradeNotice : () -> ();
       #positionCap : () -> Principal;
       #lockPosition : () -> (Nat, ?Nat64, ?Blob);
       #offerPosition : () -> (Nat, ?Principal, ?Blob);
@@ -9481,7 +9589,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
@@ -9490,7 +9598,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       // maintenance anyone may run; none takes an argument
       case (#activateSettings _ or #forwardDaoFees _ or #runSweep _ or #clearRounds _) arg.size() <= 64;
       // governance's doors and the validators of its proposals
-      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_set_position_cap _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_set_position_cap _ or #validate_dao_settings _) isGov(caller);
+      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_set_position_cap _ or #dao_announce_upgrade _ or #dao_open_upgrade_now _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_set_position_cap _ or #validate_dao_announce_upgrade _ or #validate_dao_open_upgrade_now _ or #validate_dao_settings _) isGov(caller);
       // paidRead is for canisters only: users read the queries, which are free
       case (#paidRead _ or #paidHistoryRead _) false;
       // a method without an arm of its own is refused at ingress until it has one (test/py/inspect_lint.py)

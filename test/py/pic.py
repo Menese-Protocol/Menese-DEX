@@ -153,10 +153,16 @@ class Pic:
         self.install_raw(cid, open(wasm_path, 'rb').read(), arg, 'install')
         return cid
 
+    @staticmethod
+    def as_installed(wasm):
+        """the bytes install_code receives, whose SHA-256 is the canister's module hash: a module too large for one
+        ingress message (2 MiB) goes in gzipped, as on the IC (`gzip -n -9` bytes; the replica decompresses them);
+        smaller modules go in as they are"""
+        if len(wasm) > 2_000_000 and wasm[:2] != b'\x1f\x8b': return gzip.compress(wasm, compresslevel=9, mtime=0)
+        return wasm
+
     def install_raw(self, cid, wasm, arg, mode):
-        # A module too large for one ingress message (2 MiB) goes in gzipped, as on the IC (`gzip -n -9`
-        # bytes; the replica decompresses them). Smaller modules go in as they are.
-        if len(wasm) > 2_000_000 and wasm[:2] != b'\x1f\x8b': wasm = gzip.compress(wasm, compresslevel=9, mtime=0)
+        wasm = self.as_installed(wasm)
         mode_v = {"install": None} if mode == 'install' else {"upgrade": [{"wasm_memory_persistence": [{"keep": None}], "skip_pre_upgrade": []}]}
         T = Types.Record({
             "wasm_module": Types.Vec(Types.Nat8), "canister_id": Types.Principal, "arg": Types.Vec(Types.Nat8),
@@ -169,8 +175,14 @@ class Pic:
         self.p.set_anonymous_sender()   # the controller that created the canister; the sender is otherwise whoever called last
         self.p.update_call_with_effective_principal(None, eff, "install_code", payload)
 
-    def upgrade(self, cid, wasm_path, arg=b'DIDL\x00\x00'):
-        self.install_raw(cid, open(wasm_path, 'rb').read(), arg, 'upgrade')
+    def upgrade(self, cid, wasm_path, arg=b'DIDL\x00\x00', announced=False):
+        """an upgrade keeping memory. A canister with an announcer (xc.Env registers one for the exchange) is upgraded
+        through its normal path: the announcer gives the notice for this module and waits out its window first, unless
+        the caller already did (announced=True). install_raw is the upgrade without that path."""
+        wasm = open(wasm_path, 'rb').read()
+        hook = getattr(self, 'announcers', {}).get(cid.bytes)
+        if hook and not announced: hook(self.as_installed(wasm))
+        self.install_raw(cid, wasm, arg, 'upgrade')
 
     def _retry(self, f, *a, kind='call', method='?'):
         """Retry transient server errors (HTTP status, connection); a canister reject is raised at once.

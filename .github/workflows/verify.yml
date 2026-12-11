@@ -155,6 +155,8 @@ jobs:
           name: moc-release
           path: tools/moc-release/moc/bin
       - run: chmod +x tools/moc-release/moc/bin/moc && tools/setup.sh packages tla tests modules
+      - name: The interface only grows (didc check against the interface the DAO installed last, docs/INVARIANTS.md rule 5)
+        run: source tools/env.sh && didc check .build/exchange.did dao/installed.did
       - name: Suites
         run: |
           source tools/env.sh

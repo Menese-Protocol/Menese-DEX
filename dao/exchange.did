@@ -9,6 +9,19 @@ type Validation =
    Err: text;
    Ok: text;
  };
+type UpgradeNotice = 
+ record {
+   announcedAt: nat64;
+   moduleHash: blob;
+   now: bool;
+   opensAt: nat64;
+   reason: text;
+ };
+type UpgradeArg = 
+ record {
+   moduleHash: blob;
+   reason: text;
+ };
 type TokenView = 
  record {
    breaker: bool;
@@ -784,6 +797,7 @@ type Change =
    standingMaxLifeSec: opt nat;
    standingMinIntervalSec: opt nat;
    tickCap: opt nat;
+   upgradeNoticeSec: opt nat;
  };
 type CarryView = 
  record {
@@ -946,10 +960,12 @@ service : {
       lastForward: nat64;
       note: text;
     }) query;
+  dao_announce_upgrade: (a: UpgradeArg) -> ();
   dao_breaker: (a: BreakerArg) -> ();
   dao_fee_settings: (c: Change) -> ();
   dao_launch_wasm: (a: WasmArg) -> ();
   dao_list_token: (a: ListArg) -> ();
+  dao_open_upgrade_now: (a: UpgradeArg) -> ();
   dao_pause: (p: bool) -> ();
   dao_pay: (a: PayArg) -> ();
   dao_register_launcher: (a: LauncherArg) -> ();
@@ -1055,6 +1071,12 @@ service : {
    (record {
       current: Standing;
       pending: opt Standing;
+    }) query;
+  getUpgradeNotice: () ->
+   (record {
+      notice: opt UpgradeNotice;
+      pendingUpgradeNoticeSec: opt nat;
+      upgradeNoticeSec: nat;
     }) query;
   increaseLiquidity: (a: IncreaseArgs) -> (variant {
                                              err: text;
@@ -1333,10 +1355,12 @@ service : {
                                         err: text;
                                         ok: text;
                                       });
+  validate_dao_announce_upgrade: (a: UpgradeArg) -> (Validation);
   validate_dao_breaker: (a: BreakerArg) -> (Validation);
   validate_dao_fee_settings: (c: Change) -> (Validation);
   validate_dao_launch_wasm: (a: WasmArg) -> (Validation);
   validate_dao_list_token: (a: ListArg) -> (Validation);
+  validate_dao_open_upgrade_now: (a: UpgradeArg) -> (Validation);
   validate_dao_pause: (p: bool) -> (Validation);
   validate_dao_pay: (a: PayArg) -> (Validation);
   validate_dao_register_launcher: (a: LauncherArg) -> (Validation);

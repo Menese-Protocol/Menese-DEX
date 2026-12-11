@@ -24,6 +24,9 @@ NAMES = {}
 APPROVE_MODULES = []
 # the pools-page reads' checks after every exchange update call (test/py/pools_check.py), when XC_POOLS_CHECK names an output dir
 POOLS_HOOK = None
+# the notice before an upgrade given when a world is made (Env.announce_upgrade); test/py/a58_notice.py, which tests the
+# notice itself, turns it off
+ANNOUNCE_AT_START = True
 for f in ('exchange.did',):   # written by test/build_modules.sh from this tree's src
     p = os.path.join(ROOT, '.build', f)
     if os.path.exists(p):
@@ -109,6 +112,7 @@ SETTING_TYPES = {'feeTiers': Vec(Nat), 'hubs': Vec(Prin), 'launchQuote': Prin, '
 MONEY_SETTINGS = {'daoFeeDen', 'feeTiers', 'settingsDelaySec', 'curveFeeBps', 'launchQuote', 'graduationTarget', 'launchSupply',
                   'creatorFeeBps', 'launchPoolFee', 'launchFee', 'launchCycles', 'launchController', 'feeSplitter', 'snsRoot', 'maxLauncherShareBps', 'historyArchiveBytes'}
 ListArg = Rec({'ledger': Prin, 'minPosition': Nat, 'delist': Types.Bool})
+UpgradeArg = Rec({'moduleHash': Blob, 'reason': Text})
 
 
 def change_arg(changes):
@@ -168,6 +172,15 @@ class Env:
             [(h, f'test launch module {i + 1}') for i, h in enumerate(APPROVE_MODULES)]
         self.x = self.pic.install(xw, self.install_arg())
         self.xs = self.x.to_str()
+        # every upgrade of the exchange in a test world takes the normal path: dao_announce_upgrade, the notice's
+        # window waited out on the PocketIC clock, then the upgrade (the emergency door has its own tests)
+        if not hasattr(self.pic, 'announcers'): self.pic.announcers = {}
+        self.pic.announcers[self.x.bytes] = self.announce_upgrade
+        # The notice is given when the world is made and its window is waited out at once, before any case builds its
+        # state: the case then runs inside the open window (as trading goes on during a notice on the IC), and its
+        # upgrade finds the notice open with no move of the clock in the middle of the case.
+        if ANNOUNCE_AT_START:
+            self.announce_upgrade(self.pic.as_installed(open(os.environ.get('XC_UPGRADE_WASM') or self.xw, 'rb').read()), settle=True)
         for u in self.users:
             for l in self.ledgers:
                 self.call(u, l, 'icrc2_approve', (ApproveArgs, {'from_subaccount': [], 'spender': acct(self.x), 'amount': BIG, 'expected_allowance': [],
@@ -384,9 +397,34 @@ class Env:
                 "payload": base64.b64encode(arg).decode()}
         return self.p._get_ok(self.p._instance_post("update/submit_ingress_message", body))
 
+    def announce_upgrade(self, installed, settle=False):
+        """the notice before an upgrade, when the module installed now requires one (dao_announce_upgrade with the
+        SHA-256 of the bytes install_code will receive), and the clock moved past the second its window opens"""
+        if b'dao_announce_upgrade' not in open(getattr(self, 'xw_now', self.xw), 'rb').read(): return
+        n = self.q(self.x, 'getUpgradeNotice')['notice']
+        if n and bytes(n[0]['moduleHash']) == hashlib.sha256(installed).digest() and n[0]['opensAt'] * 10 ** 9 <= self.now(): return
+        self.call(GOV, self.x, 'dao_announce_upgrade', (UpgradeArg, {'moduleHash': hashlib.sha256(installed).digest(), 'reason': 'test world upgrade'}))
+        n = self.q(self.x, 'getUpgradeNotice')['notice'][0]
+        wait = n['opensAt'] * 10 ** 9 - self.now()
+        if wait > 0: self.p.advance_time(wait + 10 ** 9)
+        self.run(2)
+        if settle and wait > 0:
+            # The IC charges a canister for its memory in arrears, at intervals: the charge for the whole window lands
+            # a little after the clock moves (about 125 s on PocketIC, several billion cycles for a week). Suites that
+            # measure a step's cost from the cycles balance would count it as that step's. Step the clock until it
+            # has landed (a drop of at least 1B cycles), at most 600 s, before any case builds state.
+            b = self.p.get_cycles_balance(self.x)
+            for _ in range(120):
+                self.p.advance_time(5 * 10 ** 9); self.run(1)
+                nb = self.p.get_cycles_balance(self.x)
+                if b - nb >= 10 ** 9: break
+                b = nb
+
     def stop_upgrade_start(self, wasm=None, max_rounds=400):
-        """stop (waits for in-flight calls; bounded waits time out), upgrade keeping memory, start.
-        Returns the rounds it took to stop."""
+        """the notice (announce_upgrade, while the canister runs), stop (waits for in-flight calls; bounded waits
+        time out), upgrade keeping memory, start. Returns the rounds it took to stop."""
+        target = wasm or os.environ.get('XC_UPGRADE_WASM') or self.xw
+        self.announce_upgrade(self.pic.as_installed(open(target, 'rb').read()))
         m = self.mgmt_submit('stop_canister', self.x)
         k = 0
         while self.status(m) is None and k < max_rounds:
@@ -396,7 +434,7 @@ class Env:
         assert not (isinstance(st, dict) and 'reject' in st), f'stop refused: {st}'
         # XC_UPGRADE_WASM: the module an upgrade of the build under test goes to, when that build carries a one-way
         # migration (it upgrades only from older builds): release/build.sh's exchange-steady.wasm
-        self.pic.upgrade(self.x, wasm or os.environ.get('XC_UPGRADE_WASM') or self.xw, self.install_arg())
+        self.pic.upgrade(self.x, target, self.install_arg(), announced=True)
         self.xw_now = wasm or os.environ.get('XC_UPGRADE_WASM') or self.xw
         m2 = self.mgmt_submit('start_canister', self.x)
         for _ in range(20):

@@ -277,7 +277,7 @@ reported, with no bound of its own).
 
 ### Gate G: governance (`test/py/gate_g.py`)
 
-The DAO package (`dao/`): ten generic functions (ids 1200 to 1209), each with a validator and a target on the
+The DAO package (`dao/`): twelve generic functions (ids 1200 to 1211), each with a validator and a target on the
 exchange.
 
 - Proof 1, on PocketIC: each payload encoded from its package file gives a validator `#Ok` naming each changed value,

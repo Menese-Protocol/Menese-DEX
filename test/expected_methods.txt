@@ -123,3 +123,8 @@ positionOffer
 dao_set_position_cap
 validate_dao_set_position_cap
 positionCap
+dao_announce_upgrade
+validate_dao_announce_upgrade
+dao_open_upgrade_now
+validate_dao_open_upgrade_now
+getUpgradeNotice

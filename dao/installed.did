@@ -1,0 +1,1270 @@
+type WasmArg = 
+ record {
+   pieces: vec blob;
+   sha256: blob;
+   size: nat;
+ };
+type Validation = 
+ variant {
+   Err: text;
+   Ok: text;
+ };
+type TokenView = 
+ record {
+   breaker: bool;
+   decimals: nat8;
+   delisted: bool;
+   fee: nat;
+   ledger: principal;
+   minPosition: nat;
+   reason: text;
+   symbol: text;
+ };
+type TokenAudit = 
+ record {
+   at: nat64;
+   books: nat;
+   inFlight: nat;
+   ledger: nat;
+   outFlight: nat;
+   startedDuring: nat;
+   verdict: text;
+ };
+type SwapsPage = 
+ record {
+   archive: opt principal;
+   count: nat;
+   rows: vec StepView;
+ };
+type SwapArgs = 
+ record {
+   amountIn: nat;
+   deadlineSec: opt nat;
+   fromSubaccount: opt blob;
+   minOut: nat;
+   opId: opt blob;
+   route: vec nat;
+   sqrtPriceLimitX96: opt nat;
+   to: opt Account;
+   tokenIn: principal;
+   tokenOut: principal;
+ };
+type StepView = 
+ record {
+   amount0: int;
+   amount1: int;
+   fee0: nat;
+   fee1: nat;
+   in0: nat;
+   in1: nat;
+   kind: variant {
+           round;
+           swap;
+         };
+   liquidity: nat;
+   pool: nat;
+   reserve0: nat;
+   reserve1: nat;
+   row: nat;
+   seq: nat;
+   sqrtPriceX96: nat;
+   tick: int;
+   time: nat64;
+   zeroForOne: bool;
+ };
+type StandingView = 
+ record {
+   above: bool;
+   armedCheck: nat;
+   created: nat64;
+   expires: nat64;
+   fees: nat;
+   fires: vec Fire;
+   firings: nat;
+   from: Account;
+   id: nat;
+   kind: StandingKind;
+   left: nat;
+   level: int;
+   nextAt: opt nat64;
+   onMiss: OnMiss;
+   owner: principal;
+   placeRow: nat;
+   pool: nat;
+   returned: nat;
+   rows: vec nat;
+   slicesDone: nat;
+   state: text;
+   to: Account;
+   tokenIn: principal;
+   tokenOut: principal;
+   total: nat;
+   trailStart: opt int;
+   trailTicks: int;
+   used: nat;
+ };
+type StandingRun = 
+ record {
+   at: nat64;
+   expired: nat;
+   fired: nat;
+   instructions: nat64;
+   pools: nat;
+   popped: nat;
+   rearmed: nat;
+ };
+type StandingKind = 
+ variant {
+   at: record {
+         maxDeviationBps: nat;
+         time: nat64;
+       };
+   dca: record {
+          intervalSec: nat;
+          maxDeviationBps: nat;
+          slices: nat;
+        };
+   limit: record {price: nat;};
+   stop: record {
+           price: nat;
+           slipBps: nat;
+         };
+   trailing: record {
+               slipBps: nat;
+               trailBps: nat;
+             };
+ };
+type Standing = 
+ record {
+   maxStandingPerOwner: nat;
+   maxStandingPerPool: nat;
+   standingAvgWindowSec: nat;
+   standingExecPerCheck: nat;
+   standingFeeBps: nat;
+   standingMaxLifeSec: nat;
+   standingMinIntervalSec: nat;
+ };
+type Stage = 
+ variant {
+   committed;
+   done;
+   inOpening: nat;
+   inRound: nat;
+   pulling;
+   refused: text;
+ };
+type ShareEntry = 
+ record {
+   account: Account;
+   inPools: nat;
+   owed: nat;
+   token: principal;
+ };
+type Share = 
+ record {
+   bps: nat;
+   to: Account;
+ };
+type Settings = 
+ record {
+   callTimeoutSec: nat;
+   claimAutoRetries: nat;
+   creatorFeeBps: nat;
+   creatorMaxBuyBps: nat;
+   curveFeeBps: nat;
+   daoFeeDen: nat;
+   defaultDeadlineSec: nat;
+   feeSplitter: opt principal;
+   feeTiers: vec nat;
+   forwardMinFees: nat;
+   forwardSec: nat;
+   graduationTarget: nat;
+   hubs: vec principal;
+   instantCapBps: nat;
+   largeOrderBps: nat;
+   launchController: opt principal;
+   launchCycles: nat;
+   launchFee: nat;
+   launchPoolFee: nat;
+   launchQuote: principal;
+   launchSupply: nat;
+   maxInFlightPerToken: nat;
+   maxOrdersPerRound: nat;
+   maxPositionsPerOwner: nat;
+   openingMaxBps: nat;
+   openingSec: nat;
+   roundSec: nat;
+   settingsDelaySec: nat;
+   tickCap: nat;
+ };
+type Sell = 
+ record {
+   fee: nat;
+   gross: nat;
+   out: nat;
+ };
+type RoundView = 
+ record {
+   dueAt: nat64;
+   openSqrt: nat;
+   orders: vec nat;
+   pool: nat;
+ };
+type RefuseCode = 
+ variant {
+   belowFee;
+   breaker;
+   busy;
+   deadline;
+   inProgress;
+   invalid;
+   limit;
+   locked;
+   notFound;
+   notListed;
+   notOwner;
+   paused;
+   payment;
+   slippage;
+ };
+type Reconciliation = 
+ record {
+   at: nat64;
+   balance: nat;
+   books: nat;
+   d: int;
+   doubtful: vec nat;
+   verdict: text;
+ };
+type Receipt = 
+ record {
+   compacted: opt record {chainIndex: nat;};
+   legs: vec LegView;
+   outcome: opt Outcome;
+   result: text;
+   row: nat;
+   stage: text;
+   status: opt Stage;
+ };
+type Quote = 
+ record {
+   hops:
+    vec
+     record {
+       amountIn: nat;
+       amountOut: nat;
+       capped: bool;
+       pool: nat;
+       sqrtPriceAfter: nat;
+       ticksCrossed: nat;
+     };
+   out: nat;
+   unfilled: vec record {
+                   principal;
+                   nat;
+                 };
+ };
+type PullView = 
+ record {
+   amount: nat;
+   from: Account;
+   id: nat;
+   state: text;
+   token: principal;
+ };
+type Price = 
+ record {
+   sqrtPriceX96: nat;
+   tick: int;
+ };
+type PositionView = 
+ record {
+   basis: opt BasisView;
+   earned0: nat;
+   earned1: nat;
+   id: nat;
+   liquidity: nat;
+   lock: opt variant {
+               launch;
+               owner: opt nat64;
+             };
+   locked: bool;
+   lower: int;
+   owed0: nat;
+   owed1: nat;
+   owner: principal;
+   pool: nat;
+   upper: int;
+ };
+type PoolView = 
+ record {
+   dao0: nat;
+   dao1: nat;
+   fee: nat;
+   fg0: nat;
+   fg1: nat;
+   id: nat;
+   liquidity: nat;
+   positions: nat;
+   reserve0: nat;
+   reserve1: nat;
+   share: opt Share;
+   sqrtPriceX96: nat;
+   tick: int;
+   ticks: nat;
+   token0: principal;
+   token1: principal;
+ };
+type PlaceArgs = 
+ record {
+   amount: nat;
+   fromSubaccount: opt blob;
+   kind: StandingKind;
+   lifeSec: opt nat;
+   onMiss: OnMiss;
+   pool: nat;
+   to: opt Account;
+   tokenIn: principal;
+ };
+type Period = 
+ variant {
+   day;
+   hour;
+ };
+type PayArg = 
+ record {
+   amount: nat;
+   to: Account;
+   token: principal;
+ };
+type PaidReply = 
+ variant {
+   bestRoute:
+    opt
+     record {
+       complete: bool;
+       out: nat;
+       route: vec nat;
+       shortlist: vec vec nat;
+     };
+   booksPage: Page_1;
+   launchQuoteBuy: opt Buy;
+   listMyStanding: Page_2;
+   listPoolsPage: Page_3;
+   myClaimsPage: Page_4;
+   myPositions: vec PositionView;
+   poolTicksPage: Page;
+   quote: variant {
+            err: text;
+            ok: Quote;
+          };
+   routeCandidates: vec vec nat;
+   standingMeters:
+    record {
+      backlog: record {
+                 expiries: nat;
+                 pools: nat;
+                 timed: nat;
+               };
+      budget: nat;
+      check: nat64;
+      checkMax: nat64;
+      checks: nat;
+      execMax: nat64;
+      expired: nat;
+      fired: nat;
+      lastRefusal: text;
+      open: nat;
+      pendingBudget: opt nat;
+      pools: nat;
+      popped: nat;
+      queued: nat;
+      sendsRefused: nat;
+      unitMax: nat64;
+    };
+   stateTextPage: record {
+                    next: opt nat;
+                    "text": text;
+                  };
+ };
+type PaidRead = 
+ variant {
+   bestRoute: record {
+                principal;
+                nat;
+                principal;
+              };
+   booksPage: record {
+                nat;
+                nat;
+              };
+   launchQuoteBuy: record {
+                     nat;
+                     nat;
+                   };
+   listMyStanding: record {
+                     principal;
+                     nat;
+                     nat;
+                   };
+   listPoolsPage: record {
+                    nat;
+                    nat;
+                  };
+   myClaimsPage: record {
+                   principal;
+                   nat;
+                   nat;
+                 };
+   myPositions: record {
+                  principal;
+                  opt nat;
+                  nat;
+                };
+   poolTicksPage: record {
+                    nat;
+                    nat;
+                    nat;
+                  };
+   quote: record {
+            principal;
+            nat;
+            vec nat;
+            opt nat;
+          };
+   routeCandidates: record {
+                      principal;
+                      principal;
+                    };
+   standingMeters;
+   stateTextPage: record {
+                    nat;
+                    opt nat;
+                    nat;
+                  };
+ };
+type Page_7 = 
+ record {
+   items: vec LaunchView;
+   next: opt nat;
+   total: nat;
+ };
+type Page_6 = 
+ record {
+   items: vec TokenView;
+   next: opt nat;
+   total: nat;
+ };
+type Page_5 = 
+ record {
+   items: vec ShareEntry;
+   next: opt nat;
+   total: nat;
+ };
+type Page_4 = 
+ record {
+   items: vec LegView;
+   next: opt nat;
+   total: nat;
+ };
+type Page_3 = 
+ record {
+   items: vec PoolView;
+   next: opt nat;
+   total: nat;
+ };
+type Page_2 = 
+ record {
+   items: vec StandingView;
+   next: opt nat;
+   total: nat;
+ };
+type Page_1 = 
+ record {
+   items: vec Book;
+   next: opt nat;
+   total: nat;
+ };
+type Page = 
+ record {
+   items: vec record {
+                int;
+                int;
+              };
+   next: opt nat;
+   total: nat;
+ };
+type Outcome = 
+ variant {
+   added: record {
+            liquidity: nat;
+            position: nat;
+            used0: nat;
+            used1: nat;
+          };
+   collected: record {
+                fees0: nat;
+                fees1: nat;
+                position: nat;
+              };
+   refused: RefuseCode;
+   removed:
+    record {
+      amount0: nat;
+      amount1: nat;
+      fees0: nat;
+      fees1: nat;
+      liquidity: nat;
+      position: nat;
+    };
+   swapped:
+    record {
+      amountIn: nat;
+      amountOut: nat;
+      tokenIn: principal;
+      tokenOut: principal;
+    };
+ };
+type OpeningQuote = 
+ record {
+   fee: nat;
+   fits: bool;
+   roundNet: nat;
+   tokens: nat;
+ };
+type OnMiss = 
+ variant {
+   keep;
+   refund;
+ };
+type NextRoundView = 
+ record {
+   n0: nat;
+   n1: nat;
+   waiting: vec nat;
+   way0: bool;
+   way1: bool;
+ };
+type ListArg = 
+ record {
+   delist: bool;
+   ledger: principal;
+   minPosition: nat;
+ };
+type LegView = 
+ record {
+   amount: nat;
+   id: nat;
+   state: text;
+   status: opt LegState;
+   to: Account;
+   token: principal;
+   why: text;
+ };
+type LegState = 
+ variant {
+   claim: text;
+   merged: nat;
+   paid: nat;
+   queued;
+   returned;
+   sending;
+   settled: nat;
+   unknown;
+ };
+type LedgerModule = 
+ record {
+   hash: blob;
+   name: text;
+ };
+type LauncherArg = 
+ record {
+   launcher: principal;
+   maxShareBps: nat;
+ };
+type LaunchView = 
+ record {
+   attempts: nat;
+   controller: opt principal;
+   createsLost: nat;
+   createsSent: nat;
+   creator: principal;
+   creatorCapNet: nat;
+   creatorLimitsPerPrincipal: bool;
+   creatorNet: nat;
+   feeBps: nat;
+   id: nat;
+   ledger: opt principal;
+   ledgerCycles: opt nat;
+   name: text;
+   openingCapNet: nat;
+   openingEnds: nat64;
+   openingNet: nat;
+   openingOrders: vec nat;
+   pool: opt nat;
+   poolTokens: nat;
+   position: opt nat;
+   pricedOut: nat;
+   q: nat;
+   q0: nat;
+   quote: principal;
+   realQuote: nat;
+   registration: text;
+   rootReadAt: opt nat64;
+   s: nat;
+   sidePosition: opt nat;
+   sold: nat;
+   stage: text;
+   supply: nat;
+   symbol: text;
+   t: nat;
+   t0: nat;
+   waiting: opt text;
+ };
+type LaunchSellArgs = 
+ record {
+   amount: nat;
+   deadlineSec: opt nat;
+   fromSubaccount: opt blob;
+   launch: nat;
+   minOut: nat;
+   to: opt Account;
+ };
+type LaunchBuyArgs = 
+ record {
+   amountIn: nat;
+   deadlineSec: opt nat;
+   fromSubaccount: opt blob;
+   launch: nat;
+   minOut: nat;
+   to: opt Account;
+ };
+type LaunchArgs = 
+ record {
+   fromSubaccount: opt blob;
+   name: text;
+   symbol: text;
+   tokenFee: nat;
+ };
+type JournalView = 
+ record {
+   batches: nat;
+   chain: blob;
+   compacted: nat;
+   forgotten: nat;
+   held: nat;
+   legs: nat;
+   pendingRetentionSec: opt nat;
+   pulls: nat;
+   retentionSec: nat;
+   rows: nat;
+ };
+type HistoryReply = 
+ variant {
+   candlesPage: vec CandleView;
+   swapsPage: SwapsPage;
+ };
+type HistoryRead = 
+ variant {
+   candlesPage: record {
+                  nat;
+                  Period;
+                  opt nat64;
+                  nat;
+                };
+   swapsPage: record {
+                nat;
+                opt nat;
+                nat;
+              };
+ };
+type Fire = 
+ record {
+   at: nat64;
+   avgTick: int;
+   check: nat;
+   triggerTick: int;
+ };
+type DupRecord = 
+ record {
+   amount: nat;
+   at: nat64;
+   first: nat;
+   item: nat;
+   kind: variant {
+           leg;
+           pull;
+         };
+   second: nat;
+   token: principal;
+ };
+type Change = 
+ record {
+   callTimeoutSec: opt nat;
+   claimAutoRetries: opt nat;
+   creatorFeeBps: opt nat;
+   creatorMaxBuyBps: opt nat;
+   curveFeeBps: opt nat;
+   cyclesReserve: opt nat;
+   daoFeeDen: opt nat;
+   defaultDeadlineSec: opt nat;
+   feeSplitter: opt opt principal;
+   feeTiers: opt vec nat;
+   forwardMinFees: opt nat;
+   forwardSec: opt nat;
+   graduationTarget: opt nat;
+   historyArchiveBytes: opt nat;
+   hubs: opt vec principal;
+   instantCapBps: opt nat;
+   largeOrderBps: opt nat;
+   launchController: opt opt principal;
+   launchCycles: opt nat;
+   launchFee: opt nat;
+   launchPoolFee: opt nat;
+   launchQuote: opt principal;
+   launchSupply: opt nat;
+   ledgerModules: opt vec LedgerModule;
+   maxInFlightPerToken: opt nat;
+   maxLauncherShareBps: opt nat;
+   maxOrdersPerRound: opt nat;
+   maxPositionsPerOwner: opt nat;
+   maxStandingPerOwner: opt nat;
+   maxStandingPerPool: opt nat;
+   openingMaxBps: opt nat;
+   openingSec: opt nat;
+   retentionSec: opt nat;
+   roundSec: opt nat;
+   routePlans: opt nat;
+   settingsDelaySec: opt nat;
+   snsRoot: opt opt principal;
+   standingAvgWindowSec: opt nat;
+   standingCheckBudget: opt nat;
+   standingExecPerCheck: opt nat;
+   standingFeeBps: opt nat;
+   standingMaxLifeSec: opt nat;
+   standingMinIntervalSec: opt nat;
+   tickCap: opt nat;
+ };
+type CarryView = 
+ record {
+   held: nat;
+   left: nat;
+   out: nat;
+   rounds: nat;
+ };
+type CandleView = 
+ record {
+   close: Price;
+   fee0: nat;
+   fee1: nat;
+   high: Price;
+   in0: nat;
+   in1: nat;
+   low: Price;
+   open: Price;
+   period: Period;
+   pool: nat;
+   reserve0: nat;
+   reserve1: nat;
+   seq: opt nat;
+   start: nat64;
+   swaps: nat;
+ };
+type Buy = 
+ record {
+   back: nat;
+   fee: nat;
+   graduates: bool;
+   out: nat;
+   used: nat;
+ };
+type BreakerArg = 
+ record {
+   launch: opt nat;
+   ledger: principal;
+   on: bool;
+   pool: opt nat;
+   reason: text;
+ };
+type Book = 
+ record {
+   escrow: nat;
+   inFlight: nat;
+   owed: nat;
+   reserves: nat;
+   token: principal;
+   total: nat;
+ };
+type BasisView = 
+ record {
+   back0: nat;
+   back1: nat;
+   fees0Paid: nat;
+   fees1Paid: nat;
+   put0: nat;
+   put1: nat;
+ };
+type AddArgs = 
+ record {
+   amount0: nat;
+   amount1: nat;
+   deadlineSec: opt nat;
+   fromSubaccount: opt blob;
+   lower: int;
+   minLiquidity: nat;
+   opId: opt blob;
+   open:
+    opt
+     record {
+       fee: nat;
+       share: opt Share;
+       sqrtPriceX96: nat;
+       tokenA: principal;
+       tokenB: principal;
+     };
+   pool: opt nat;
+   upper: int;
+ };
+type ActivityView = 
+ record {
+   in0_24h: nat;
+   in1_24h: nat;
+   lpFee0_30d: nat;
+   lpFee1_30d: nat;
+   since: nat64;
+ };
+type Account = 
+ record {
+   owner: principal;
+   subaccount: opt blob;
+ };
+service : {
+  activateSettings: () -> (bool);
+  addLiquidity: (a: AddArgs) -> (variant {
+                                   err: text;
+                                   ok: Receipt;
+                                 });
+  audits: () -> (vec record {
+                       nat;
+                       bool;
+                     }) query;
+  bestRoute: (tokenIn: principal, amountIn: nat, tokenOut: principal) ->
+   (opt
+     record {
+       complete: bool;
+       out: nat;
+       route: vec nat;
+       shortlist: vec vec nat;
+     }) query;
+  books: () -> (vec Book) query;
+  booksPage: (start: nat, limit: nat) -> (Page_1) query;
+  cancelOrder: (row: nat) -> (variant {
+                                err: text;
+                                ok: Receipt;
+                              });
+  cancelStanding: (id: nat) -> (variant {
+                                  err: text;
+                                  ok: StandingView;
+                                });
+  candlesPage: (pool: nat, period: Period, from: opt nat64, take: nat) ->
+   (vec CandleView) query;
+  clearOne: (pid: nat) -> ();
+  clearRounds: () -> ();
+  collectFees: (position: nat, to: opt Account, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: Receipt;
+    });
+  collectLaunchFees: (id: nat) -> (variant {
+                                     err: text;
+                                     ok: Receipt;
+                                   });
+  collectShare: (token: principal, subaccount: opt blob, to: opt Account) ->
+   (variant {
+      err: text;
+      ok: Receipt;
+    });
+  daoBookView: () -> (vec record {
+                            principal;
+                            nat;
+                          }) query;
+  daoFees: () ->
+   (record {
+      book: vec record {
+                  principal;
+                  nat;
+                };
+      inPools: vec record {
+                     principal;
+                     nat;
+                   };
+      lastForward: nat64;
+      note: text;
+    }) query;
+  dao_breaker: (a: BreakerArg) -> ();
+  dao_fee_settings: (c: Change) -> ();
+  dao_launch_wasm: (a: WasmArg) -> ();
+  dao_list_token: (a: ListArg) -> ();
+  dao_pause: (p: bool) -> ();
+  dao_pay: (a: PayArg) -> ();
+  dao_register_launcher: (a: LauncherArg) -> ();
+  dao_remove_launcher: (p: principal) -> ();
+  dao_settings: (c: Change) -> ();
+  duplicates: () ->
+   (record {
+      found: vec DupRecord;
+      shortfall: vec record {
+                       principal;
+                       nat;
+                     };
+      watching: nat;
+    }) query;
+  execStanding: (id: nat) -> ();
+  forwardDaoFees: () -> (text);
+  getAverage: (pool: nat, window: opt nat) ->
+   (opt record {
+          sqrtPriceX96: nat;
+          tick: int;
+          window: nat;
+        }) query;
+  getByOp: (caller: principal, opId: blob) -> (opt Receipt) query;
+  getCarry: (id: nat) -> (opt CarryView) query;
+  getHistoryInfo: () ->
+   (record {
+      archiveBytes: nat;
+      archives: vec record {
+                      canister: principal;
+                      first: nat;
+                      top: nat;
+                    };
+      candleRegionBytes: nat;
+      candleRows: nat;
+      creates: nat;
+      fails: nat;
+      lastError: text;
+      moves: nat;
+      moving: bool;
+      openCandles: nat;
+      outcomeBytes: nat;
+      pendingArchiveBytes: opt nat;
+      swapBase: nat;
+      swapHeldBytes: nat;
+      swapRegionBytes: nat;
+      swapRows: nat;
+    }) query;
+  getJournal: () -> (JournalView) query;
+  getLaunch: (id: nat) -> (opt LaunchView) query;
+  getLaunchControl: () ->
+   (record {
+      launchController: principal;
+      launchControllerSetting: opt principal;
+      pendingSnsRoot: opt opt principal;
+      snsRoot: opt principal;
+    }) query;
+  getLaunchWasmHash: () -> (opt blob) query;
+  getLaunchers: () ->
+   (record {
+      launchers: vec record {
+                       principal;
+                       nat;
+                     };
+      maxLauncherShareBps: nat;
+      pending: opt nat;
+    }) query;
+  getLedgerModules: () ->
+   (record {
+      current: vec LedgerModule;
+      pending: opt vec LedgerModule;
+    }) query;
+  getNextRound: (pid: nat) -> (NextRoundView) query;
+  getPendingSettings: () ->
+   (opt record {
+          at: nat64;
+          settings: Settings;
+        }) query;
+  getPool: (id: nat) -> (opt PoolView) query;
+  getPosition: (id: nat) -> (opt PositionView) query;
+  getPulls: (row: nat) -> (vec PullView) query;
+  getReconciliations: () -> (vec record {
+                                   principal;
+                                   Reconciliation;
+                                 }) query;
+  getRound: (pid: nat) -> (opt RoundView) query;
+  getRouteSettings: () ->
+   (record {
+      budget: nat64;
+      pending: opt nat;
+      queryBudget: nat64;
+      routePlans: nat;
+    }) query;
+  getRow: (id: nat) -> (opt Receipt) query;
+  getSettings: () -> (Settings) query;
+  getStanding: (id: nat) -> (opt StandingView) query;
+  getStandingSettings: () ->
+   (record {
+      current: Standing;
+      pending: opt Standing;
+    }) query;
+  isPaused: () -> (bool) query;
+  launch: (a: LaunchArgs) -> (variant {
+                                err: text;
+                                ok: LaunchView;
+                              });
+  launchBuy: (a: LaunchBuyArgs) -> (variant {
+                                      err: text;
+                                      ok: Receipt;
+                                    });
+  launchQuoteBuy: (id: nat, gross: nat) -> (opt Buy) query;
+  launchQuoteOpening: (id: nat, gross: nat) -> (opt OpeningQuote) query;
+  launchQuoteSell: (id: nat, n: nat) -> (opt Sell) query;
+  launchSell: (a: LaunchSellArgs) -> (variant {
+                                        err: text;
+                                        ok: Receipt;
+                                      });
+  launchWasmUpload: () ->
+   (record {
+      approved: opt WasmArg;
+      held: vec bool;
+      inUse: opt blob;
+      ready: bool;
+      received: nat;
+    }) query;
+  ledgerAudits: () ->
+   (record {
+      audits: vec record {
+                    principal;
+                    TokenAudit;
+                  };
+      payoutsStopped: vec record {
+                            principal;
+                            text;
+                          };
+    }) query;
+  ledgerSendRefusals: () -> (vec record {
+                                   principal;
+                                   nat;
+                                 }) query;
+  listLaunches: () -> (vec LaunchView) query;
+  listLaunchesPage: (start: nat, limit: nat) -> (Page_7) query;
+  listMyStanding: (owner: principal, start: nat, limit: nat) ->
+   (Page_2) query;
+  listPools: () -> (vec PoolView) query;
+  listPoolsPage: (start: nat, limit: nat) -> (Page_3) query;
+  listTokens: () -> (vec TokenView) query;
+  listTokensPage: (start: nat, limit: nat) -> (Page_6) query;
+  lockPosition: (position: nat, until: opt nat64, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: PositionView;
+    });
+  mergeClaims: (token: principal, to: opt Account) ->
+   (variant {
+      err: text;
+      ok: LegView;
+    });
+  meters: () ->
+   (record {
+      clear: nat64;
+      clearMax: nat64;
+      clearSkips: nat;
+      clears: nat;
+      commit: nat64;
+      commitMax: nat64;
+      cycles:
+       record {
+         balance: nat;
+         lowSince: opt nat64;
+         reserve: nat;
+         spentByLaunches: nat;
+       };
+      entry: nat64;
+      entryMax: nat64;
+      lastClear: nat64;
+      passesMax: nat;
+    }) query;
+  myClaims: (owner: principal) -> (vec LegView) query;
+  myClaimsPage: (owner: principal, start: nat, limit: nat) -> (Page_4) query;
+  myPositions: (owner: principal, after: opt nat, take: nat) ->
+   (vec PositionView) query;
+  myShares: (owner: principal, start: nat, limit: nat) -> (Page_5) query;
+  openWork: () -> (record {
+                     legs: nat;
+                     pulls: nat;
+                     searching: nat;
+                   }) query;
+  paidHistoryRead: (r: HistoryRead) -> (HistoryReply);
+  paidRead: (r: PaidRead) -> (PaidReply);
+  placeStanding: (a: PlaceArgs) -> (variant {
+                                      err: text;
+                                      ok: StandingView;
+                                    });
+  poolActivity: (pid: nat) -> (opt ActivityView) query;
+  poolFor: (tokenA: principal, tokenB: principal, fee: nat) ->
+   (opt nat) query;
+  poolTicks: (pid: nat) -> (vec record {
+                                  int;
+                                  int;
+                                }) query;
+  poolTicksPage: (pid: nat, start: nat, limit: nat) -> (Page) query;
+  quote: (tokenIn: principal, amountIn: nat, route: vec nat,
+   sqrtPriceLimitX96: opt nat) -> (variant {
+                                     err: text;
+                                     ok: Quote;
+                                   }) query;
+  removeLiquidity: (position: nat, liquidity: opt nat, to: opt Account, opId:
+   opt blob) -> (variant {
+                   err: text;
+                   ok: Receipt;
+                 });
+  routeCandidates: (tokenIn: principal, tokenOut: principal) ->
+   (vec vec nat) query;
+  rowCount: () -> (nat) query;
+  runSweep: () -> ();
+  setShareAccount: (pool: nat, to: Account) ->
+   (variant {
+      err: text;
+      ok: Share;
+    });
+  settleOne: (lid: nat) -> ();
+  standingCheck: (pool: nat) ->
+   (opt
+     record {
+       at: nat64;
+       avgTick: opt int;
+       checks: nat;
+       groupsDown: nat;
+       groupsUp: nat;
+       open: nat;
+       pending: nat;
+     }) query;
+  standingExec: (row: nat) ->
+   (opt
+     record {
+       bps: nat;
+       due: opt nat64;
+       fee: nat;
+       fire: Fire;
+       gross: nat;
+       input: nat;
+       kept: nat;
+       minOut: nat;
+       order: nat;
+       reserve: nat;
+       settled: bool;
+       used: nat;
+     }) query;
+  standingFireLog: (from: nat, limit: nat) -> (vec record {
+                                                     nat;
+                                                     nat;
+                                                   }) query;
+  standingMeters: () ->
+   (record {
+      backlog: record {
+                 expiries: nat;
+                 pools: nat;
+                 timed: nat;
+               };
+      budget: nat;
+      check: nat64;
+      checkMax: nat64;
+      checks: nat;
+      execMax: nat64;
+      expired: nat;
+      fired: nat;
+      lastRefusal: text;
+      open: nat;
+      pendingBudget: opt nat;
+      pools: nat;
+      popped: nat;
+      queued: nat;
+      sendsRefused: nat;
+      unitMax: nat64;
+    }) query;
+  standingPoolChecks: (from: nat, limit: nat) ->
+   (vec record {
+          nat;
+          nat;
+          nat;
+          opt int;
+        }) query;
+  standingQueue: () -> (vec nat) query;
+  standingRing: (pool: nat, start: nat, limit: nat) ->
+   (record {
+      items: vec record {
+                   int;
+                   int;
+                 };
+      total: nat;
+    }) query;
+  standingRuns: (from: nat, limit: nat) ->
+   (vec record {
+          nat;
+          StandingRun;
+        }) query;
+  standingTrail: (pool: nat, up: bool, start: nat) ->
+   (record {
+      groups: vec record {
+                    int;
+                    vec nat;
+                  };
+      total: nat;
+    }) query;
+  stateTextPage: (section: nat, after: opt nat, take: nat) ->
+   (record {
+      next: opt nat;
+      "text": text;
+    }) query;
+  stopped: () ->
+   (record {
+      openings: vec record {
+                      nat;
+                      text;
+                    };
+      pools: vec record {
+                   nat;
+                   text;
+                 };
+    }) query;
+  swap: (a: SwapArgs) -> (variant {
+                            err: text;
+                            ok: Receipt;
+                          });
+  swapsPage: (pool: nat, afterSeq: opt nat, take: nat) -> (SwapsPage) query;
+  takeClaim: (leg: nat, to: opt Account, opId: opt blob) ->
+   (variant {
+      err: text;
+      ok: LegView;
+    });
+  tokenState: (t: principal) ->
+   (opt
+     record {
+       breaker: bool;
+       delisted: bool;
+       fee: nat;
+       inFlight: nat;
+       reason: text;
+     }) query;
+  transfersSending: () ->
+   (record {
+      amounts: vec record {
+                     principal;
+                     nat;
+                   };
+      legs: nat;
+      pulls: nat;
+    }) query;
+  uploadLaunchWasm: (bytes: blob) -> (variant {
+                                        err: text;
+                                        ok: text;
+                                      });
+  validate_dao_breaker: (a: BreakerArg) -> (Validation);
+  validate_dao_fee_settings: (c: Change) -> (Validation);
+  validate_dao_launch_wasm: (a: WasmArg) -> (Validation);
+  validate_dao_list_token: (a: ListArg) -> (Validation);
+  validate_dao_pause: (p: bool) -> (Validation);
+  validate_dao_pay: (a: PayArg) -> (Validation);
+  validate_dao_register_launcher: (a: LauncherArg) -> (Validation);
+  validate_dao_remove_launcher: (p: principal) -> (Validation);
+  validate_dao_settings: (c: Change) -> (Validation);
+}
+

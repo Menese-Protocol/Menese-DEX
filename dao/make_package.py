@@ -63,12 +63,19 @@ FUNCS = [  # id, method, name, description, topic of its calls, critical
     (1209, 'dao_set_position_cap', 'Exchange: set one owner\'s position cap',
      'Sets the number of positions one owner (a principal) may hold, from 1 to 100,000, in place of maxPositionsPerOwner (a trading setting of function 1200), or returns the owner to maxPositionsPerOwner. The cap is checked when the owner opens or adds a new position and when it accepts a position offered to it; increasing a position it holds is not a new position. Positions the owner already holds stay when its cap is lowered or cleared; it adds no new one until it holds fewer than its cap. No token moves. The validator refuses a cap of 0 or above 100,000, an anonymous or management principal, the exchange itself, and clearing a cap the owner does not have, and states the old cap, the new one and the positions the owner holds.',
      'ApplicationBusinessLogic', False),
+    (1210, 'dao_announce_upgrade', 'Exchange: announce an upgrade',
+     'Announces an upgrade of the exchange to a module, by its SHA-256 (the hash the install proposal shows), with a reason. The exchange refuses every upgrade unless one was announced and its window is open: the window opens upgradeNoticeSec after this proposal executes (a money setting of function 1201: 3 to 14 days, 7 by default), and an upgrade before then fails in the exchange itself and leaves it as it was. Each upgrade clears the notice, so every upgrade needs its own. A new announcement replaces the one before and starts its window again. getUpgradeNotice shows the announced hash and the second the window opens, so anyone can check that the install proposal installs the announced module. The validator refuses a hash that is not 32 bytes and a reason outside 1 to 2,000 characters, and states the hash, the notice and the reason.',
+     'ApplicationBusinessLogic', False),
+    (1211, 'dao_open_upgrade_now', 'Exchange: open the upgrade window now (emergency)',
+     'Opens the upgrade window at once for a module, by its SHA-256, without the notice of upgradeNoticeSec, with a reason. For an emergency only: anything less pauses the exchange (function 1203, which keeps every exit open) and announces the upgrade (function 1210). Each upgrade clears the window. The validator refuses a hash that is not 32 bytes and a reason outside 1 to 2,000 characters, and states the hash and the reason.',
+     'CriticalDappOperations', True),
 ]
-REG_FILE = {1207: 20, 1208: 21, 1209: 22}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
+REG_FILE = {1207: 20, 1208: 21, 1209: 22, 1210: 23, 1211: 24}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
 LAST_ID = FUNCS[-1][0]
 ARG_T = {'dao_settings': 'Change', 'dao_fee_settings': 'Change', 'dao_list_token': 'ListArg', 'dao_pause': 'bool',
          'dao_breaker': 'BreakerArg', 'dao_launch_wasm': 'WasmArg', 'dao_pay': 'PayArg',
-         'dao_register_launcher': 'LauncherArg', 'dao_remove_launcher': 'principal', 'dao_set_position_cap': 'PositionCapArg'}
+         'dao_register_launcher': 'LauncherArg', 'dao_remove_launcher': 'principal', 'dao_set_position_cap': 'PositionCapArg',
+         'dao_announce_upgrade': 'UpgradeArg', 'dao_open_upgrade_now': 'UpgradeArg'}
 
 
 def head(n, title, ptype, topic, critical, after, alongside):

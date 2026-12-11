@@ -119,6 +119,23 @@ def differential(e, users, t0, t1):
     increase(A, pa, 1, (LO, HI), 7 * E, 3 * E)
     swaps(2)
 
+    # A58_INC_RANDOM=<n> (the freeze run): n more ops from a fixed seed, each a swap either way of 1 to 40 tokens or an
+    # increase of either position by 1 to 60 of each token, checked against v3-core after every op as above
+    import random
+    rng_ = random.Random(int(os.environ.get('A58_INC_SEED', '20261211')))
+    for _ in range(int(os.environ.get('A58_INC_RANDOM', '0'))):
+        if rng_.random() < 0.3:
+            who_, pos, hid, rr = (A, pa, 1, (LO, HI)) if rng_.random() < 0.5 else (B, pb, 2, (lo, hi))
+            increase(who_, pos, hid, rr, rng_.randint(1, 60) * E + rng_.randint(0, E), rng_.randint(1, 60) * E + rng_.randint(0, E))
+        else:
+            z = rng_.random() < 0.5
+            tin, tout = (t0, t1) if z else (t1, t0)
+            s = e.swap(T, tin, rng_.randint(1, 40) * E + rng_.randint(0, E), [pid], tout); e.settle(30, hold=False)
+            o = outcome(e, s['ok']['row'])
+            if not o or 'swapped' not in o: raise SystemExit(f'swap without an outcome: {s}')
+            ops.append((3, int(z), lo, hi, o['swapped']['amountIn'], R.MIN_SQRT_RATIO + 1 if z else R.MAX_SQRT_RATIO - 1, 0))
+            ex.append(('swap', (snap_pool(e, pid), None, o['swapped'])))
+
     sol = v3_run(ops)
     bad = []
     for i, (op, (kind, got), row) in enumerate(zip(ops, ex, sol)):
@@ -136,7 +153,7 @@ def differential(e, users, t0, t1):
             if sw['amountIn'] != op[4]: bad.append(f'op {i}: amountIn')
     incs = [g for k, g in ex if k == 'inc']
     credited = [(g[1]['owed0'], g[1]['owed1']) for g in incs]
-    line(1, not bad and len(incs) == 3 and all(c0 > 0 or c1 > 0 for c0, c1 in credited),
+    line(1, not bad and len(incs) >= 3 and all(c0 > 0 or c1 > 0 for c0, c1 in credited),
          f'{len(ops)} ops, {len(bad)} differ{": " + "; ".join(bad[:3]) if bad else ""}; fees credited at the increases {credited}')
     # 2: basis grows by what was used; one position each
     for g in incs:
