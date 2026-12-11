@@ -20,6 +20,9 @@ TOP_UP_THRESHOLD = 2_592_000
 RECOVERY_S = 90
 from drain import faults, memo_calls   # the fault-ledger helpers of the drain test
 
+# the management canister's reply fields read below; the exchange's interface does not name them
+for _k in ('idle_cycles_burned_per_day', 'settings', 'freezing_threshold', 'cycles'):
+    NAMES[f'_{idl_hash(_k)}'] = _k
 Settings = Rec({'freezing_threshold': Opt(Nat)})
 UpdateSettings = Rec({'canister_id': Prin, 'settings': Settings})
 StatusArg = Rec({'canister_id': Prin})
@@ -78,7 +81,8 @@ def main(run_dir):
             if not settled(state['round']['row']): raise AssertionError('a round did not settle with the threshold restored')
             state['round'] = None
         if state['round'] is None or not e.q(e.x, 'getRound', (Nat, pid)):
-            r = e.swap(b, t1, 400 * E, [pid], t0)
+            # over largeOrderBps (0.1%) and inside one clear's step, so the order settles at the round's own clear
+            r = e.swap(b, t1, 20 * E, [pid], t0)
             st = r.get('ok', {}).get('stage', str(r))
             if not st.startswith('in round'): raise AssertionError(f'round order not made: {st}')
             state['round'] = {'row': r['ok']['row'], 'due': e.q(e.x, 'getRound', (Nat, pid))[0]['dueAt']}
