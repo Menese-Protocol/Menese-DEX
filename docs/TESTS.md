@@ -25,7 +25,7 @@ Results on this commit are in `VERIFICATION.md`. How to run each suite is at the
   state; owner locks; launcher shares; settling doubt; replies, refusal codes and exactly-once
   keys; kept price history; route search bounds; the ingress inspect and the standing fee; listing by a launcher;
   reservations; adding to a position; position transfers; per-owner position caps; ledger modules in use; new ledger
-  releases; the notice before an upgrade
+  releases; the notice before an upgrade; the cycles reserve; timers set by work; the large-order default
 - [Formal checks](#formal-checks): SMT (M1 to M9), TLA+, trace validation (TV)
 - [Running](#running)
 
@@ -406,7 +406,7 @@ checks, and the lessons tests" (no cap): orders 1 to 3 units over the instant qu
 
 ### Timers (`test/py/timers.py`)
 
-The exchange's two recurring timers come back by themselves after a top-up, however close to its freezing reserve
+The exchange's timers (the sweep, the round clears and the housekeeping pass) come back by themselves after a top-up, however close to its freezing reserve
 the canister ran, with rounds and pulls open. The balance is walked toward the freezing reserve by raising the
 freezing threshold (which the IC treats as spending): from 3,000 B cycles above it in 50 B steps, then from 148 B to
 0 in 2 B steps. The sweeper's tick is read at the ledger: a pull held by a busy fault is retried at every sweep, and
@@ -771,6 +771,44 @@ notice of its own. (3) `dao_open_upgrade_now`: through at once, the validator st
 (4) Both validators refuse a hash that is not 32 bytes and an empty reason; only governance calls the methods;
 `upgradeNoticeSec` within 3 to 14 days, and a change to 3 days sets the next window. Plants, each red:
 `preupgrade_always_passes`, `notice_survives_upgrade`, `opens_at_ignores_setting`.
+
+### The cycles reserve (`test/py/a61_lowcycles.py`)
+
+The balance is put under the line by setting `cyclesReserve` above it, in the world of `exit10.py` with every exit
+ready. Pass: 3 of 3 lines. (1) Each of the seven entries that take a deposit or add work (`swap` at the instant size
+and at the round size, `addLiquidity`, `increaseLiquidity`, `placeStanding`, `launch`, `launchBuy`,
+`launcherListToken`) replies `E_LOW_CYCLES`; no row is written, no ledger has a new block, the caller's balances are
+unchanged, the books equal the ledgers, and `meters().cycles` shows `refusing`. (2) Each of the eight exits (cancel an
+order in a round, remove all, remove part, collect fees, take a claim, merge claims, sell back to the launch curve,
+cancel a standing order) commits, and every payout is delivered by the sweep, one ledger block per paid payout with
+its amount to the unit. (3) After a top-up `refusing` is false and the entries work again. Mutation tests, each red:
+`lowcycles_refuses_withdraw` (an exit refused), `lowcycles_pulls_first` (the check after the pull),
+`lowcycles_no_check`.
+
+### Timers set by work (`test/py/a61_timers.py`, `test/py/a61_idle.py`)
+
+Pass: 4 of 4 lines. (1) Idle for 1,800 s: no sweep, round or standing message, 3 housekeeping passes, no timer set.
+(2) Each kind of work sets its timer and the timer stops when the work is done: a round order (every clear within 2 s
+of its due time, one timer run per clear), a pull and a payout the ledger refuses once (each done within 15 s), a limit
+order filled after a price move (within the price average's window plus 15 s), a scheduled order (within 3 s of its
+time). No call is made to the exchange while the work is waited for. (3) An upgrade with every kind waiting (a round,
+refused pulls and payouts, a limit order, a scheduled order, a pending setting), from the same build and from the
+previous release: after the upgrade every item finishes, the pull and payout within 15 s of the ledger answering, the
+limit order within the price average's window after the last price change, the scheduled order within 3 s of its
+time, the setting within 6 s of its time. (4) The exchange is frozen (its freezing
+threshold raised over its balance) for 300 s with a round open and a refused pull, past the round's due time; the
+ledger's call count shows no sweep ran. After the top-up, with no call to the exchange, the pull is taken and the
+round clears within 90 s, and the order then fills with every clear on time. Mutation tests, each red:
+`timer_not_rearmed_postupgrade` (3), `sweep_disarms_with_queue`, `round_timer_never_armed`, `standing_price_unchecked`
+(2). `a61_idle.py` measures the cycles burned and the timer messages over 1,200 s at one-second steps: idle, with one
+standing order, and with one round order.
+
+### The large-order default (`test/py/a61_large.py`)
+
+Pass: 3 of 3 lines. (1) A fresh install has `largeOrderBps` 500 and `daoFeeDen` 5; the validator refuses 9 and 1001
+and accepts 10 and 1000. (2) On a full-range pool of 1,000 and 1,000, a swap moving the price 4.9% (490 bps on the
+squared price) fills at once. (3) On the same pool, a swap moving it 5.1% waits in the pool's round and fills at the
+clear.
 
 ## Formal checks
 

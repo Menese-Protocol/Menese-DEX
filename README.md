@@ -67,7 +67,8 @@ orders, standing orders, and token launches on a bonding curve.
 - **The payment journal.** Each request is a row. Its pulls (`icrc2_transfer_from`) are written before they are sent,
   each with a memo and a fixed `created_at_time`. Nothing else is written until the payment has arrived; the request
   then commits in one step with no `await`, after checking its price limit and minimum again. Payouts are legs, sent
-  the same way. A timer sweeps every 5 s and sends at most 100 rows' pulls and 200 legs a sweep. An attempt whose
+  the same way. While a pull, payout or watch is waiting, a timer sweeps every 5 s and sends at most 100 rows' pulls
+  and 200 legs a sweep. An attempt whose
   outcome was not seen is settled from the ledger's blocks before anything is sent again, and a refusal is believed
   only when the blocks show no transfer. A leg that cannot be paid becomes a claim (`takeClaim`). For a token whose
   ledger module is not on `ledgerModules`, a payout in doubt is never sent again automatically: the token's breaker
@@ -100,6 +101,15 @@ orders, standing orders, and token launches on a bonding curve.
   clears in a message of its own. Pool reserves stay below 2^127. List replies come in pages of at most 1,000 items and
   1,000,000 bytes. The launch ledger module arrives in pieces of at most 1,000,000 bytes, each checked against the
   SHA-256 list the DAO approved. Every update method has its own arm in the ingress inspect, and the last arm refuses.
+- **Timers set by work.** No timer runs on a schedule except one housekeeping pass every 10 minutes (the solvency
+  audit of every listed token, fee forwarding, journal retention, the cycles meter). The sweep, each pool's round
+  clear and the standing-order check are one-off timers, set by the work that needs them (a pull or payout waiting, a
+  round's due time, a price move or an order's due time or expiry) and set again from stored state after an upgrade. An
+  idle exchange runs 144 timer messages a day. `meters()` shows each timer, its runs and when it is next due.
+- **Cycles reserve.** When the balance is below `cyclesReserve`, every entry that takes a deposit or adds work (swap,
+  adding liquidity, launches and launch buys, listing, standing orders) is refused with `E_LOW_CYCLES`, before
+  anything is pulled. Exits, payouts, claims, cancels, reads and governance keep working. `meters().cycles.refusing`
+  shows it.
 - **Reads by other canisters.** Reads whose cost grows with the state are not served to calls from other canisters;
   their paged forms and the heavy reads are sold through `paidRead` and `paidHistoryRead`, at fees that cover the
   exchange's own cost (`src/ReadFees.mo`). Queries stay free.
