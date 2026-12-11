@@ -888,7 +888,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// What listing reads from a ledger: its fee, decimals and symbol, its module judged against ledgerModules, and the
   /// block log the exchange reads it through. Writes nothing, so a listing refused after these awaits leaves no trace.
-  type ListRead = { fee : Nat; dec : Nat8; sym : Text; icp : Bool };
+  type ListRead = { fee : Nat; dec : Nat8; sym : Text; icp : Bool; mod : Blob };
   func listRead(ledger : Principal) : async* { #ok : ListRead; #err : Text } {
     let l = L.actorOf(ledger);
     let (fee, dec, sym) = try {
@@ -897,8 +897,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       let s = await (with timeout = timeoutSec()) l.icrc1_symbol();
       (f, d, s);
     } catch (e) { return #err("ledger did not answer: " # Error.message(e)) };
-    switch (await* moduleKnown(ledger)) {
-      case (#ok _) {};
+    let mod = switch (await* moduleKnown(ledger)) {
+      case (#ok((_, _, b))) b;
       case (#err e or #unknown e) return #err(e);
     };
     let icp = switch (await* blockLog(ledger)) {
@@ -906,11 +906,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#icp) true;
       case (#none e) return #err(e);
     };
-    #ok({ fee; dec; sym; icp });
+    #ok({ fee; dec; sym; icp; mod });
   };
 
   /// Lists a ledger, or lists it again, with what listRead read from it. No await.
   func listWrite(ledger : Principal, minPosition : Nat, got : ListRead) {
+    Map.add(tokenModule, Principal.compare, ledger, got.mod);
     if (got.icp) Map.add(icpRead, Principal.compare, ledger, ()) else Map.remove(icpRead, Principal.compare, ledger);
     switch (Map.get(tokens, Principal.compare, ledger)) {
       case (?t) { t.fee := got.fee; t.decimals := got.dec; t.symbol := got.sym; t.minPosition := minPosition; t.delisted := false };
@@ -950,18 +951,23 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// The ledger's module, judged against ledgerModules: #ok with its hash and name when it is on the list; #err
   /// naming it when it is not; #unknown when it could not be read.
-  func moduleKnown(ledger : Principal) : async* { #ok : (Text, Text); #err : Text; #unknown : Text } {
+  func moduleKnown(ledger : Principal) : async* { #ok : (Text, Text, Blob); #err : Text; #unknown : Text } {
     let h = try { (await ic00.canister_info({ canister_id = ledger; num_requested_changes = null })).module_hash } catch (e) {
       return #unknown("the ledger's module could not be read: " # Error.message(e));
     };
     switch h {
       case null #err("the ledger has no module installed");
       case (?b) {
-        for (m in ledgerModules.values()) { if (m.hash == b) return #ok((hex(b), m.name)) };
+        if (Map.containsKey(tokens, Principal.compare, ledger)) Map.add(tokenModule, Principal.compare, ledger, b);
+        for (m in ledgerModules.values()) { if (m.hash == b) return #ok((hex(b), m.name, b)) };
         #err("the ledger's module " # hex(b) # " is not one known to refuse a repeated transfer (setting ledgerModules)");
       };
     };
   };
+  /// The module each token's ledger was last read as: at its listing and at every later read of its module (a repeat
+  /// after doubt, the audit's module check, and before a change of ledgerModules is judged). A module that a token's
+  /// ledger was last read as stays on ledgerModules (modulesInUse).
+  let tokenModule = Map.empty<Principal, Blob>();
   func feeOf(t : Principal) : Nat { switch (Map.get(tokens, Principal.compare, t)) {
     case (?i) i.fee;
     case null 0;
@@ -1495,7 +1501,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let ?tk = pick else return;
     if (Map.containsKey(auditStop, Principal.compare, tk)) return;
     switch (await* moduleKnown(tk)) {
-      case (#ok((h, name))) {
+      case (#ok((h, name, _))) {
         if (Map.containsKey(noRepeat, Principal.compare, tk)) {
           Map.remove(noRepeat, Principal.compare, tk);
           let r = newRow(self_(), #exit({ position = 0; what = "repeats resumed" }));
@@ -5330,7 +5336,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   public shared func validate_dao_settings(c : S.Change) : async Validation {
-    switch (await* readLaunchModules(c)) {
+    switch (await* readUnrecordedModules(c)) {
       case (?e) return #Err(e);
       case null {}
     };
@@ -5341,7 +5347,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   public shared ({ caller }) func dao_settings(c : S.Change) : async () {
     requireGov(caller);
-    switch (await* readLaunchModules(c)) {
+    switch (await* readUnrecordedModules(c)) {
       case (?e) Runtime.trap(e);
       case null {}
     };
@@ -5388,7 +5394,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
   public shared func validate_dao_fee_settings(c : S.Change) : async Validation {
-    switch (await* readLaunchModules(c)) {
+    switch (await* readUnrecordedModules(c)) {
       case (?e) return #Err(e);
       case null {}
     };
@@ -5399,7 +5405,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   public shared ({ caller }) func dao_fee_settings(c : S.Change) : async () {
     requireGov(caller);
-    switch (await* readLaunchModules(c)) {
+    switch (await* readUnrecordedModules(c)) {
       case (?e) Runtime.trap(e);
       case null {}
     };
@@ -5515,7 +5521,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       let d = await (with timeout = timeoutSec()) l.icrc1_decimals();
       let s = await (with timeout = timeoutSec()) l.icrc1_symbol();
       let (mh, mn) = switch (await* moduleKnown(a.ledger)) {
-        case (#ok x) x;
+        case (#ok((h, n, _))) (h, n);
         case (#err e or #unknown e) return #Err(e);
       };
       let how = switch (await* blockLog(a.ledger)) {
@@ -5799,7 +5805,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The module each launch ledger runs, by launch id, recorded when the exchange checks the ledger.
   let launchModules = Map.empty<Nat, Blob>();
   /// The modules in use, each with what uses it: the launch module in use, the approved one, the one waiting to go
-  /// in use, and the module each launch ledger runs (every launch with a ledger that has not failed).
+  /// in use, the module each launch ledger runs (every launch with a ledger that has not failed), and the module each
+  /// token's ledger was last read as (listed or delisted: a delisted token's exits still pay).
   func modulesInUse() : [(Blob, Text)] {
     let out = List.empty<(Blob, Text)>();
     switch (launchWasmHash) {
@@ -5821,6 +5828,12 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         case _ {};
       };
     };
+    for (t in Map.values(tokens)) {
+      switch (Map.get(tokenModule, Principal.compare, t.ledger)) {
+        case (?h) List.add(out, (h, "the ledger of the token " # t.symbol # " (" # Principal.toText(t.ledger) # ")" # (if (t.delisted) ", delisted, whose exits still pay" else "")));
+        case null {};
+      };
+    };
     List.toArray(out);
   };
   /// A ledgerModules list that leaves out a module in use is refused, naming the module and what uses it.
@@ -5828,13 +5841,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     for ((h, what) in modulesInUse().values()) {
       var kept = false;
       for (m in v.values()) { if (m.hash == h) kept := true };
-      if (not kept) return ?("ledgerModules leaves out " # hex(h) # ", " # what # "; a module in use stays on the list");
+      // The code is given, not classified from the text: the text names a token's symbol, which its ledger chooses.
+      if (not kept) return ?(RC.text(#invalid) # ": ledgerModules leaves out " # hex(h) # ", " # what # "; a module in use stays on the list");
     };
     null;
   };
-  /// Before a change of ledgerModules is judged: reads, through canister_info, the module of each launch ledger an
-  /// earlier build checked without recording it. A ledger whose module cannot be read refuses the change.
-  func readLaunchModules(c : S.Change) : async* ?Text {
+  /// Before a change of ledgerModules is judged: reads, through canister_info, the module of each launch ledger and
+  /// each token's ledger that an earlier build checked without recording it. A ledger whose module cannot be read
+  /// refuses the change.
+  func readUnrecordedModules(c : S.Change) : async* ?Text {
     if (not S.modulesChanged(c)) return null;
     let unread = List.empty<(Nat, Principal)>();
     for (l in Map.values(launches)) {
@@ -5851,6 +5866,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       switch h {
         case (?b) Map.add(launchModules, Nat.compare, id, b);
         case null {}
+      };
+    };
+    let unreadTokens = List.empty<Principal>();
+    for (t in Map.values(tokens)) {
+      if (not Map.containsKey(tokenModule, Principal.compare, t.ledger)) List.add(unreadTokens, t.ledger);
+    };
+    for (led in List.values(unreadTokens)) {
+      switch (await* moduleKnown(led)) {
+        case (#unknown e) return ?("the module of the token " # Principal.toText(led) # "'s ledger could not be read: " # e);
+        case _ {};
       };
     };
     null;
@@ -6404,6 +6429,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     listedBy : ?Principal;
     /// the reservation of its first pools, while it holds
     reservation : ?Reservation;
+    /// the module its ledger was last read as (SHA-256); null until its module is read after the upgrade that added it
+    moduleHash : ?Blob;
   };
   func tokenView(t : TokenInfo) : TokenView {
     {
@@ -6417,6 +6444,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       delisted = t.delisted;
       listedBy = Map.get(listedBy, Principal.compare, t.ledger);
       reservation = liveReservation(t.ledger);
+      moduleHash = Map.get(tokenModule, Principal.compare, t.ledger);
     };
   };
   /// Every token the exchange knows, listed or delisted, with its smallest position and breaker.
@@ -7469,6 +7497,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case null 1;
     }) + (switch (v.reservation) {
       case (?rv) 1 + prinBytes(rv.holder) + 8;
+      case null 1;
+    }) + (switch (v.moduleHash) {
+      case (?h) 1 + h.size();
       case null 1;
     });
   };

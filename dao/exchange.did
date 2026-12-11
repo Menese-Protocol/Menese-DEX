@@ -18,6 +18,7 @@ type TokenView =
    ledger: principal;
    listedBy: opt principal;
    minPosition: nat;
+   moduleHash: opt blob;
    reason: text;
    reservation: opt Reservation;
    symbol: text;
