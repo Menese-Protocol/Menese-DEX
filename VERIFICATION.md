@@ -1,7 +1,7 @@
 # Verification
 
 Sections 1 to 3 record commit 3643e4e (module b69f5ade); the section "Release c2bd652d" records commit d8ac67c; the
-section "Release cd5cbbf9" records the current head.
+section "Release cd5cbbf9" records commit 264743c; the section "Release e7d007dd" records the current head.
 
 How anyone can reproduce the build hash and run the checks, and the results on this commit.
 
@@ -276,7 +276,7 @@ suites of this commit:
 
 The section "Release c2bd652d" is the record of commit `d8ac67c` and its module `c2bd652d…`. This section is the
 record of the module `cd5cbbf9bc704ee4fbbf75a204b10e4b6e9fd0f2c00e3012f6c467225acc5122` and its steady module
-`070dd9c19851abb07354093828b097b7ecdc812f0d8b92c6d006e4076a97b706`, built from the current head. It adds listing by a
+`070dd9c19851abb07354093828b097b7ecdc812f0d8b92c6d006e4076a97b706`, built from commit `264743c`. It adds listing by a
 launcher, reservations, `increaseLiquidity`, position transfers, per-owner position caps, the record of the ledger
 modules in use, and the notice before an upgrade (`README.md`, `docs/TESTS.md`). The tools and the continuous checks
 are those of the section above; `tools/setup.sh modules` also builds the previous release's module from commit
@@ -370,3 +370,61 @@ the suites of this release, and `dup_no_stop`, `settle_audit_stop` and `settle_i
 |---|---|---|
 | Gate 1 (`gate1.py`, `XC_POOLS_CHECK`) | 2 x 20,000 operations, seed 20261126 | pass: 40,000 operations, 54 pools, 4 launches graduated; 0 findings on both checks; the Pools-page checks 0 findings over 38,857 calls |
 | Gate 3 (`gate3.py`) | all | pass: 10,000 pairs and 10,000 splits, 90,478 operations compared with v3-core, 60,415 swap-log rows checked; 0 findings on both checks |
+
+## Release e7d007dd
+
+The section "Release cd5cbbf9" is the record of commit `264743c` and its module `cd5cbbf9…`. This section is the
+record of the module `e7d007dd7c0eda703156e96475b56b70f5b58d78251e62c75d3a785b698317af` and its steady module
+`1331df45ae100c8e7bc4561c07dcf1b4a3673c4e7b1bb78d5b716c8b9480e1fb`, built from the current head. It adds timers set by
+work (one housekeeping timer every 10 minutes; the sweep, the round clears and the standing-order check set by the
+work that needs them), the refusal of entries under the cycles reserve (`E_LOW_CYCLES`), and the built-in defaults
+`largeOrderBps` 500 and `daoFeeDen` 5 (`README.md`, `docs/TESTS.md`). The tools and the continuous checks are those of
+the sections above.
+
+### 1. Reproduce the build
+
+As in the sections above; `BUILD.md` gives both hashes. An upgrade from `cd5cbbf9` installs `exchange-steady.wasm`.
+The stored types of `cd5cbbf9` and of this module are compatible (`moc --stable-compatible` on the two steady
+sources). A stored setting keeps its value across an upgrade: an exchange installed with `largeOrderBps` 100 or
+`daoFeeDen` 6 keeps them until a settings change.
+
+### 2. Run the checks
+
+The commands of the sections above, then the suites of this release:
+
+```sh
+tools/setup.sh && source tools/env.sh
+export XC_WASM=$PWD/.build/exchange.wasm XC_UPGRADE_WASM=$PWD/.build/exchange-steady.wasm
+python3 test/py/a61_lowcycles.py .runs/a61_lowcycles
+python3 test/py/a61_large.py .runs/a61_large
+XC_FROM=<cd5cbbf9's exchange.wasm> python3 test/py/a61_timers.py .runs/a61_timers 1234
+XC_WASM=<cd5cbbf9's exchange.wasm> python3 test/py/a61_idle.py .runs/idle before
+python3 test/py/a61_idle.py .runs/idle after
+python3 test/py/timers.py .runs/timers
+./build.sh test/harness/PoolStep.mo .build/pool_step-SK.wasm && python3 test/py/gate3.py .runs/gate3 1000 1000 20261211
+```
+
+`cd5cbbf9`'s module is built from commit `264743c` with the release compiler (its hash is in the section above).
+
+### 3. Results on this module
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `build.sh src/Exchange.mo`, twice, and `build.sh --steady`, with the release compiler, from a fresh clone | pass: `e7d007dd7c0eda703156e96475b56b70f5b58d78251e62c75d3a785b698317af` twice; steady module `1331df45ae100c8e7bc4561c07dcf1b4a3673c4e7b1bb78d5b716c8b9480e1fb` |
+| The interface only grows | `didc check .build/exchange.did dao/installed.did`, and against `cd5cbbf9`'s interface | pass, exit 0, with the `OutcomeView` warning of the section above; added: `meters().cycles.refusing` and `meters().timers` |
+| The tests job of `.github/workflows/verify.yml` | its commands | pass: 14 of 14 result lines |
+| The cycles reserve | `test/py/a61_lowcycles.py` | pass: 3 of 3 lines |
+| Timers set by work | `test/py/a61_timers.py`, `XC_FROM` `cd5cbbf9` | pass: 4 of 4 lines; line 3 from the same build and from `cd5cbbf9` |
+| The timers' return after a top-up | `test/py/timers.py` | pass: 133 stops, 105 at 1,600 B or below; 0 findings on both checks |
+| The large-order default | `test/py/a61_large.py` | pass: 3 of 3 lines |
+| Mutation tests | the seven of `docs/TESTS.md` ("The cycles reserve", "Timers set by work") | each red on its line |
+| Idle cost (`a61_idle.py`, 1,200 s at one-second steps) | `cd5cbbf9` / this module | idle 6,794,780,430,168 / 14,677,397,856 cycles a day; one standing order 6,844,984,802,136 / 20,042,299,152; one round order 6,847,363,624,464 / 109,788,670,080. Timer messages in an idle day: 190,080 / 144 |
+| Listing, reservations, transfers, ledger modules, the notice | `a58_listing`, `a58_reserve`, `a58_transfer`, `a58_modules`, `a58_notice` | pass: 6 of 6, 5 of 5, 5 of 5, 4 of 4, 4 of 4 lines |
+| Adding to a position | `test/py/a58_increase.py`, `A58_INC_RANDOM=2000` | pass: 4 of 4 lines; line 1, 2,022 operations against v3-core, 0 differences |
+| Per-owner position caps | `test/py/a58_cap.py`, n = 100,000 | pass: 4 of 4 lines; at 100,000 positions `myPositions` 3,314,528 instructions (last page), `getPosition` 5,377,020, `positionCap` 3,718,915 |
+| Exits under every state | `test/py/a43_exits.py` | pass: 256 of 256 exits committed in 32 runs; 0 findings on both checks |
+| Owner locks, launcher shares, exactly-once keys, kept price history | `a43_locks`, `a43_share`, `a43_opid`, `a43_history` | pass: 7 of 7, 6 of 6, 6 of 6, 6 of 6 lines |
+| Settling doubt | `test/py/a43_settle.py` | pass: 10 of 10 lines |
+| Upgrades from the previous release | `test/py/upgrade.py` and `test/py/standing_upgrade.py`, from `cd5cbbf9` into the steady module | pass: 13 of 13 stages each |
+| Gate 3: rounding, with `daoFeeDen` 5 | `test/py/gate3.py`, 1,000 pairs and 1,000 splits, seed 20261211 | pass: 8,977 operations compared with v3-core, 5,914 log rows; 0 findings on both checks |
+| Gate 1 | `test/py/gate1.py` | not run on this module |
