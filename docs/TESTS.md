@@ -785,6 +785,17 @@ its amount to the unit. (3) After a top-up `refusing` is false and the entries w
 `lowcycles_refuses_withdraw` (an exit refused), `lowcycles_pulls_first` (the check after the pull),
 `lowcycles_no_check`.
 
+### Entries while busy (`test/py/entries_while_busy.py`)
+
+The IC holds cycles for each call out until its reply, and the exchange's own balance reads net of them; the sweep
+spends what is above its headroom on lanes, and entries are refused under `cyclesReserve`. The probe build
+`test/probes/cycles_burn.py` spends the balance to the case's figure; 300 pulls held by `errBusy` are let through with
+every ledger call answering after 2 rounds, and every pass a second account sends a swap. Pass: 2 of 2 cases.
+(A) At 3.29 TC: no swap is refused for low cycles while the backlog drains, and every pull is credited.
+(B) 0.1 TC under the reserve: every swap is refused with `E_LOW_CYCLES`, a withdrawal is paid in its own message, the
+held pulls wait (a pass reached by the wake-up starts its first lane from about 1.05 TC), and after a top-up to the
+reserve plus 0.5 TC every pull is credited. Books equal ledger balances and the ledgers' blocks match, in both cases.
+
 ### Timers set by work (`test/py/a61_timers.py`, `test/py/a61_idle.py`)
 
 Pass: 4 of 4 lines. (1) Idle for 1,800 s: no sweep, round or standing message, 3 housekeeping passes, no timer set.

@@ -7367,9 +7367,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The cycles the IC holds for one call out until its reply: measured 83 B on a 13-node subnet (53 calls
   /// filled 4.42 TC), rounded up.
   transient let CALL_RESERVE = 100_000_000_000;
-  /// Kept free of the pass's starts: the freezing threshold (30 days of idle cost, 0.55 TC at a 0.7 GB canister) and
-  /// room for the calls of users' entries.
-  transient let SWEEP_HEADROOM = 2_000_000_000_000;
+  /// Kept free of the pass's starts: the freezing threshold (the exchange runs with 1 day, about 0.02 TC at a 0.7 GB
+  /// canister; 30 days would be 0.55 TC and its starts would be refused, not run) and room for users' own calls:
+  /// withdrawals, cancels and claims pay in their own message, at any balance. A pass reached by the wake-up reads the
+  /// balance less what the timer's calls hold, so its first lane starts at about 1.05 TC (SWEEP_HEADROOM, one lane's
+  /// 3 x CALL_RESERVE, and the timer's share; measured, test/py/entries_while_busy.py). With the floor at 1 TC a
+  /// backlog draining at 3.29 TC holds up to 1.44 TC (8 lanes) and entries stay open; near 1.6 TC and under, a busy
+  /// pass can take the balance it reads under the floor for a while.
+  transient let SWEEP_HEADROOM = 500_000_000_000;
   transient var sweepLastRoom = 0;
   // What the passes did (since this module started; not kept across an upgrade): read with sweepMeter.
   transient var sweepPasses = 0;

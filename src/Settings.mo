@@ -457,8 +457,10 @@ module {
   /// to 32. Kept beside Settings, as retentionSec is, so the persistent Settings type does not change.
   public let ROUTE_PLANS_DEFAULT : Nat = 8;
   public func routePlansCheck(v : Nat) : ?Text { if (v < 1 or v > 32) ?"routePlans 1..32" else null };
-  /// The cycles floor (Exchange.mo): no optional spend takes the balance under it.
-  public let CYCLES_RESERVE_DEFAULT : Nat = 3_000_000_000_000;
+  /// The cycles floor (Exchange.mo): no optional spend takes the balance under it, and under it no entry is taken.
+  /// 1 TC. Under it, withdrawals, cancels and claims still pay, each in its own message;
+  /// the passes' retries start again from about the floor (Exchange.mo SWEEP_HEADROOM; test/py/entries_while_busy.py).
+  public let CYCLES_RESERVE_DEFAULT : Nat = 1_000_000_000_000;
   /// The standing check's work budget, instructions per check: a fifth of a message's limit.
   public let STANDING_CHECK_BUDGET_DEFAULT : Nat = 8_000_000_000;
   /// The exchange's SNS root (Exchange.mo, launch control): not anonymous, not the management canister.
@@ -501,7 +503,7 @@ module {
     if (v < 1_000_000_000 or v > 20_000_000_000) ?"standingCheckBudget 1e9..20e9" else null;
   };
   public func cyclesReserveCheck(v : Nat) : ?Text {
-    if (v < 3_000_000_000_000 or v > 1_000_000_000_000_000) ?"cyclesReserve 3T..1000T" else null;
+    if (v < 1_000_000_000_000 or v > 1_000_000_000_000_000) ?"cyclesReserve 1T..1000T" else null;
   };
 
   /// Standing orders: kept beside Settings, as retentionSec is, so the persistent Settings type

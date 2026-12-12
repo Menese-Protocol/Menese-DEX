@@ -70,7 +70,7 @@ orders, standing orders, and token launches on a bonding curve.
   the same way. Each pull and payout has its own next try: 5 s after it is written, then 30 s, 2 min, 5 min, 15 min
   and every 30 min while the ledger refuses it or does not answer. A sweep runs when the first of them is due, takes at
   most 100 rows' pulls and 200 legs, and works them in lanes: one message works its items one after another, at most
-  16 lanes a sweep, one for each 300 B of balance above 2 TC. An attempt whose
+  16 lanes a sweep, one for each 300 B of balance above 0.5 TC. An attempt whose
   outcome was not seen is settled from the ledger's blocks before anything is sent again, and a refusal is believed
   only when the blocks show no transfer. A leg that cannot be paid becomes a claim (`takeClaim`). For a token whose
   ledger module is not on `ledgerModules`, a payout in doubt is never sent again automatically: the token's breaker
@@ -118,8 +118,11 @@ orders, standing orders, and token launches on a bonding curve.
   while the balance was at the freezing line.
 - **Cycles reserve.** When the balance is below `cyclesReserve`, every entry that takes a deposit or adds work (swap,
   adding liquidity, launches and launch buys, listing, standing orders) is refused with `E_LOW_CYCLES`, before
-  anything is pulled. Exits, payouts, claims, cancels, reads and governance keep working. `meters().cycles.refusing`
-  shows it.
+  anything is pulled. Exits, payouts, claims, cancels, reads and governance keep working: a withdrawal, cancel or
+  claim pays in its own message. `meters().cycles.refusing` shows it. The reserve is 1 TC by default (1 TC to
+  1,000 TC). The balance the exchange reads is net of the cycles the IC holds for its calls out until they answer
+  (about 83 B each), so a sweep draining a backlog lowers it for a while; at 3.29 TC a sweep of 8 lanes held 1.44 TC
+  and entries stayed open.
 - **Reads by other canisters.** Reads whose cost grows with the state are not served to calls from other canisters;
   their paged forms and the heavy reads are sold through `paidRead` and `paidHistoryRead`, at fees that cover the
   exchange's own cost (`src/ReadFees.mo`). Queries stay free.

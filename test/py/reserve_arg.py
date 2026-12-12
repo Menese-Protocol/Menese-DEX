@@ -1,10 +1,10 @@
 """The cycles floor in the upgrade argument (cyclesReserve). From the previous release (XC_FROM, its floor 20T), to the
 module under test (XC_UPGRADE_WASM):
-  1  an upgrade whose argument carries cyclesReserve 2T (under the 3T..1000T range) is refused: the running module and
+  1  an upgrade whose argument carries cyclesReserve 0.5T (under the 1T..1000T range) is refused: the running module and
      its floor stay, and it runs again once started;
-  2  an upgrade with cyclesReserve 3T takes effect with the upgrade: meters().cycles.reserve is 3T, refusing false,
+  2  an upgrade with cyclesReserve 1T takes effect with the upgrade: meters().cycles.reserve is 1T, refusing false,
      and a swap is credited and paid;
-  3  a later upgrade whose argument has no cyclesReserve keeps 3T.
+  3  a later upgrade whose argument has no cyclesReserve keeps 1T.
   XC_FROM=<wasm> XC_UPGRADE_WASM=<wasm> python3 test/py/reserve_arg.py <run_dir>"""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -35,30 +35,30 @@ def main(run_dir):
             if e.status(m) is not None: break
             e.run(1)
 
-    # 1: 2T refused
-    e.install_arg = arg_with(2 * T)
+    # 1: 0.5T refused
+    e.install_arg = arg_with(T // 2)
     try:
         e.stop_upgrade_start(); refused = False
     except Exception as x:
-        refused = 'cyclesReserve 3T..1000T' in str(x); start()
+        refused = 'cyclesReserve 1T..1000T' in str(x); start()
     r1 = e.q(e.x, 'meters')['cycles']['reserve']
     lines[1] = refused and r1 == out['before']
     out['1'] = {'refused': refused, 'reserve': r1}
-    # 2: 3T applied, a swap goes through (after the IC's install rate limit, which the refused install used up)
+    # 2: 1T applied, a swap goes through (after the IC's install rate limit, which the refused install used up)
     e.p.advance_time(600 * 10 ** 9); e.run(5)
-    e.install_arg = arg_with(3 * T)
+    e.install_arg = arg_with(1 * T)
     e.stop_upgrade_start()
     cy = e.q(e.x, 'meters')['cycles']
     r = e.swap(u, t0, 5 * E, [pid], t1)
     e.settle()
     row = e.q(e.x, 'getRow', (Nat, r['ok']['row']))[0] if 'ok' in r else None
-    lines[2] = cy['reserve'] == 3 * T and cy['refusing'] is False and row is not None and row['stage'] == 'done' and e.books_ok()
+    lines[2] = cy['reserve'] == 1 * T and cy['refusing'] is False and row is not None and row['stage'] == 'done' and e.books_ok()
     out['2'] = {'reserve': cy['reserve'], 'refusing': cy['refusing'], 'swap': str(r)[:120], 'stage': row and row['stage']}
     # 3: an upgrade without the field keeps it
     e.install_arg = base_arg
     e.stop_upgrade_start()
     r3 = e.q(e.x, 'meters')['cycles']['reserve']
-    lines[3] = r3 == 3 * T
+    lines[3] = r3 == 1 * T
     out['3'] = {'reserve': r3}
     for k, v in lines.items(): print(f'line {k}: {"green" if v else "RED"} {out[str(k)]}')
     json.dump({'lines': lines, 'out': out}, open(os.path.join(run_dir, 'reserve_arg.json'), 'w'), indent=1, default=str)
