@@ -462,8 +462,17 @@ class Env:
                 continue
             busy = self.has_rounds and any(self.q(self.x, 'getRound', (Nat, p['id'])) for p in self.q(self.x, 'listPools'))
             if w['pulls'] == 0 and w['legs'] == 0 and not busy: return True
-            self.p.advance_time(6 * 10 ** 9); self.run(3)
+            self.p.advance_time(self.settle_step(busy)); self.run(3)
         return False
+
+    def settle_step(self, busy):
+        """6 s, or, on a module with the sweep's schedule (costMeter) and no round open, the time to its next try of a
+        pull or payout when that is later: an item that kept failing waits its back-off, and time passes until then."""
+        step = 6 * 10 ** 9
+        if busy or b'costMeter' not in open(getattr(self, 'xw_now', self.xw), 'rb').read(): return step
+        nt = self.q(self.x, 'costMeter')['nextTry']
+        if nt and int(nt[0]) - self.now() > step: return int(nt[0]) - self.now() + 10 ** 9
+        return step
 
     def instant_lane(self):
         """Large-order line at its 10% ceiling, so the swaps under test stay instant (gate 4). No-op without rounds."""

@@ -218,7 +218,7 @@ def g1_listing():
     pend = e.q(e.x, 'getLedgerModules')
     if not pend['pending']: p1.append('no pending change')
     e.p.advance_time((e.q(e.x, 'getSettings')['settingsDelaySec'] + 10) * SEC); e.run(4)
-    e.call(lp, e.x, 'activateSettings')
+    e.call(GOV, e.x, 'activateSettings')   # governance: the inspect admits anyone else only while the exchange is behind
     now_mods = e.q(e.x, 'getLedgerModules')
     if len(now_mods['current']) != len(plus) or now_mods['pending']: p1.append(f'after the delay: {now_mods}')
     try: e.call(GOV, e.x, 'dao_list_token', (ListArg, {'ledger': other.to_str(), 'minPosition': 0, 'delist': False}))
@@ -236,7 +236,9 @@ def g1_module_changed():
     r = swap_held(e, tr, t0, t1, pid)
     if not r or 'ok' not in r: return check('G1-6 a module changed after listing gets no repeat', False, f'swap: {str(r)[:200]}')
     rid = r['ok']['row']; lid = leg_of(e, rid)[0]['id']; m = memo(0x4C, lid)
-    e.settle(60, hold=False)
+    # 6 minutes in 6-s steps while the ledger holds the payout: the release comes well inside the ledger's transaction
+    # window (settle() would follow the exchange's next tries, which on a back-off reach past the window)
+    for _ in range(60): e.p.advance_time(6 * SEC); e.run(3)
     ts = e.q(e.x, 'tokenState', (Prin, t1.to_str()))[0]; calls = calls_with(e, t1, m); st_mid = leg_of(e, rid)[0]['state']
     gate(e, t1, 'h', True); e.run(20); e.settle(120, hold=False)
     leg = leg_of(e, rid)[0]; bl = blocks_with(e, t1, m)

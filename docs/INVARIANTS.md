@@ -23,7 +23,8 @@ selling back to a launch curve (`launchSell`).
      exchange's books, or the duplicate watch finds a second block for one payout, that token's payouts
      stop until governance clears its breaker: paying from a short ledger would let the first claimants take the
      others' tokens.
-   In every other state a written payout is sent by the next sweep.
+   In every other state a written payout is sent again at its next try (5 s after it is written, at most 30 minutes
+   after the previous attempt), when the cycles balance covers the call.
 3. **What an exit refuses** is only what is not the caller's to take: a position or claim of someone else, a
    position under a launch lock or an owner's time lock, an amount at or below the ledger fee (it stays owed and
    is paid with the next payout in that token).

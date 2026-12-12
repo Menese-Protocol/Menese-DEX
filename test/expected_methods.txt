@@ -128,3 +128,5 @@ validate_dao_announce_upgrade
 dao_open_upgrade_now
 validate_dao_open_upgrade_now
 getUpgradeNotice
+sweepMeter
+costMeter

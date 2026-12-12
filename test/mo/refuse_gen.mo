@@ -2,7 +2,10 @@ import RC "../../src/Refuse";
 import Debug "mo:core/Debug";
 
 Debug.print(RC.text(RC.classify("a launch token trades on its curve until it graduates")) # "\t" # RC.coded(RC.coded("a launch token trades on its curve until it graduates")));
+Debug.print(RC.text(RC.classify("a launch's locked position cannot be offered")) # "\t" # RC.coded(RC.coded("a launch's locked position cannot be offered")));
+Debug.print(RC.text(RC.classify("a launch's locked position cannot be transferred")) # "\t" # RC.coded(RC.coded("a launch's locked position cannot be transferred")));
 Debug.print(RC.text(RC.classify("a launch's locked position cannot take an owner lock")) # "\t" # RC.coded(RC.coded("a launch's locked position cannot take an owner lock")));
+Debug.print(RC.text(RC.classify("a launch's locked position takes no more liquidity")) # "\t" # RC.coded(RC.coded("a launch's locked position takes no more liquidity")));
 Debug.print(RC.text(RC.classify("a lock can only be extended: it holds until second ")) # "\t" # RC.coded(RC.coded("a lock can only be extended: it holds until second ")));
 Debug.print(RC.text(RC.classify("a piece is 1 to 1000000 bytes")) # "\t" # RC.coded(RC.coded("a piece is 1 to 1000000 bytes")));
 Debug.print(RC.text(RC.classify("a share is named only by the call that opens the pool")) # "\t" # RC.coded(RC.coded("a share is named only by the call that opens the pool")));
@@ -33,9 +36,12 @@ Debug.print(RC.text(RC.classify("no claims")) # "\t" # RC.coded(RC.coded("no cla
 Debug.print(RC.text(RC.classify("no claims in this token")) # "\t" # RC.coded(RC.coded("no claims in this token")));
 Debug.print(RC.text(RC.classify("no launch")) # "\t" # RC.coded(RC.coded("no launch")));
 Debug.print(RC.text(RC.classify("no module is approved")) # "\t" # RC.coded(RC.coded("no module is approved")));
+Debug.print(RC.text(RC.classify("no offer of this position")) # "\t" # RC.coded(RC.coded("no offer of this position")));
+Debug.print(RC.text(RC.classify("no offer of this position to withdraw")) # "\t" # RC.coded(RC.coded("no offer of this position to withdraw")));
 Debug.print(RC.text(RC.classify("no order")) # "\t" # RC.coded(RC.coded("no order")));
 Debug.print(RC.text(RC.classify("no pool")) # "\t" # RC.coded(RC.coded("no pool")));
 Debug.print(RC.text(RC.classify("no position")) # "\t" # RC.coded(RC.coded("no position")));
+Debug.print(RC.text(RC.classify("no reservation holds on this token")) # "\t" # RC.coded(RC.coded("no reservation holds on this token")));
 Debug.print(RC.text(RC.classify("no row ")) # "\t" # RC.coded(RC.coded("no row ")));
 Debug.print(RC.text(RC.classify("no share owed in this token")) # "\t" # RC.coded(RC.coded("no share owed in this token")));
 Debug.print(RC.text(RC.classify("no standing order")) # "\t" # RC.coded(RC.coded("no standing order")));
@@ -44,11 +50,14 @@ Debug.print(RC.text(RC.classify("not graduated")) # "\t" # RC.coded(RC.coded("no
 Debug.print(RC.text(RC.classify("not listed")) # "\t" # RC.coded(RC.coded("not listed")));
 Debug.print(RC.text(RC.classify("not waiting in a round")) # "\t" # RC.coded(RC.coded("not waiting in a round")));
 Debug.print(RC.text(RC.classify("not your claim")) # "\t" # RC.coded(RC.coded("not your claim")));
+Debug.print(RC.text(RC.classify("not your offer: this position is offered to another principal")) # "\t" # RC.coded(RC.coded("not your offer: this position is offered to another principal")));
 Debug.print(RC.text(RC.classify("not your order")) # "\t" # RC.coded(RC.coded("not your order")));
 Debug.print(RC.text(RC.classify("not your position")) # "\t" # RC.coded(RC.coded("not your position")));
 Debug.print(RC.text(RC.classify("nothing to add")) # "\t" # RC.coded(RC.coded("nothing to add")));
 Debug.print(RC.text(RC.classify("nothing to fill")) # "\t" # RC.coded(RC.coded("nothing to fill")));
 Debug.print(RC.text(RC.classify("nothing to fill at this price")) # "\t" # RC.coded(RC.coded("nothing to fill at this price")));
+Debug.print(RC.text(RC.classify("offer it to another principal")) # "\t" # RC.coded(RC.coded("offer it to another principal")));
+Debug.print(RC.text(RC.classify("only the reservation's holder releases it")) # "\t" # RC.coded(RC.coded("only the reservation's holder releases it")));
 Debug.print(RC.text(RC.classify("only the share's account moves it")) # "\t" # RC.coded(RC.coded("only the share's account moves it")));
 Debug.print(RC.text(RC.classify("output below your minimum")) # "\t" # RC.coded(RC.coded("output below your minimum")));
 Debug.print(RC.text(RC.classify("output below your minimum (quote ")) # "\t" # RC.coded(RC.coded("output below your minimum (quote ")));
@@ -78,5 +87,6 @@ Debug.print(RC.text(RC.classify("token not listed")) # "\t" # RC.coded(RC.coded(
 Debug.print(RC.text(RC.classify("tokenIn is not in this pool")) # "\t" # RC.coded(RC.coded("tokenIn is not in this pool")));
 Debug.print(RC.text(RC.classify("too many launches being built, try again")) # "\t" # RC.coded(RC.coded("too many launches being built, try again")));
 Debug.print(RC.text(RC.classify("too many positions")) # "\t" # RC.coded(RC.coded("too many positions")));
+Debug.print(RC.text(RC.classify("too many positions: the offer stays")) # "\t" # RC.coded(RC.coded("too many positions: the offer stays")));
 Debug.print(RC.text(RC.classify("trading paused")) # "\t" # RC.coded(RC.coded("trading paused")));
 Debug.print(RC.text(RC.classify("until must be a second in the future")) # "\t" # RC.coded(RC.coded("until must be a second in the future")));

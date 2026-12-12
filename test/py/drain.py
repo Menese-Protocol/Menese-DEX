@@ -41,6 +41,13 @@ def setup(w, users=2):
     return e, LP, U, t0, t1, pid
 
 
+def plain(r):
+    """A reply without its refusal code (src/Refuse.mo: "err E_PAYMENT: payment did not arrive" reads as "err payment
+    did not arrive"), so the texts below match on this module and on modules from before the codes."""
+    if r.startswith('err E_') and ': ' in r: return 'err ' + r.split(': ', 1)[1]
+    return r
+
+
 def sweep(e, rounds):
     e.p.advance_time(6 * 10 ** 9); e.run(rounds)
 
@@ -77,7 +84,7 @@ def run_refused(w):
         n0 = e.q(e.x, 'rowCount')
         replies = {}
         for k in range(2_000):
-            r = text(e.swap(U, t0, 10 ** 6 + k, [pid], t1))
+            r = plain(text(e.swap(U, t0, 10 ** 6 + k, [pid], t1)))
             key = r[:len('err payment did not arrive: #GenericError')]
             replies[key] = replies.get(key, 0) + 1
         ow = e.q(e.x, 'openWork')
@@ -118,10 +125,18 @@ def doubt_case(w, name, script):
     if name == 'applyThenHold': e.call(GOV, t0, 'setGate', (Text, 'g'), (Bool, False))
     e.call(GOV, t0, 'setFaults', (Text, 'icrc2_transfer_from'), (Vec(Mode), script))
     b0 = (e.bal(t0, U), e.bal(t1, U))
-    r = text(e.swap(U, t0, 10 ** 8, [pid], t1))
     if name == 'applyThenHold':
+        # the swap's own pull is held at the ledger: its reply waits on that call, so the swap is submitted and read
+        # once the gate opens (a blocking call would never return while the ledger holds the pull)
+        m = e.submit(U, e.x, 'swap', (SwapArgs, e.swap_args(U, t0, 10 ** 8, [pid], t1)))
         for _ in range(40): sweep(e, 3)
         e.call(GOV, t0, 'setGate', (Text, 'g'), (Bool, True))
+        for _ in range(400):
+            if e.status(m) is not None: break
+            e.run(1)
+        r = text(e.status(m))
+    else:
+        r = text(e.swap(U, t0, 10 ** 8, [pid], t1))
     e.settle(200)
     rid = e.q(e.x, 'rowCount') - 1
     while rid >= 0 and not e.q(e.x, 'getRow', (Nat, rid)): rid -= 1
@@ -196,6 +211,7 @@ def run_parallel(w, n=20_000, rounds=16, limit=450):
 
 def run_flood(w, n=20_000, honest=100, batch=200):
     e, LP, U, t0, t1, pid = setup(w)
+    pre = set(memo_calls(e, t0))         # the LP's own pull, made by the setup (not part of the test)
     n0 = e.q(e.x, 'rowCount')
     replies, ok, msgs_h, t = {}, 0, [], time.time()
     in_flight = []   # T0's inFlight after every round of every batch (4-5)
@@ -210,7 +226,7 @@ def run_flood(w, n=20_000, honest=100, batch=200):
             e.run(1)
             in_flight.append(e.q(e.x, 'tokenState', (Prin, t0.to_str()))[0]['inFlight'])
         for m in msgs:
-            r = text(e.status(m)); key = r.split(' is ')[0] if r.startswith('err allowance') else r[:60]
+            r = plain(text(e.status(m))); key = r.split(' is ')[0] if r.startswith('err allowance') else r[:60]
             replies[key] = replies.get(key, 0) + 1
         msgs_h.append(text(e.status(mh)))
         if h % 25 == 24: print(f'  {h + 1} batches ({time.time() - t:.0f}s)', flush=True)
@@ -238,7 +254,7 @@ def run_flood(w, n=20_000, honest=100, batch=200):
     # of a batch can hold one, so T0's inFlight never passes 1; T0's ledger saw transfer_from only for the honest
     # pulls, by its own per-memo count.
     calls = memo_calls(e, t0)
-    pull_memos = sorted(i for (k, i) in calls if k == 0x50)
+    pull_memos = sorted(i for (k, i) in calls if k == 0x50 and (k, i) not in pre)
     honest_pulls = sorted(q['id'] for rid in range(n0, n0 + rows) for q in (e.q(e.x, 'getPulls', (Nat, rid)) if e.q(e.x, 'getRow', (Nat, rid)) else []))
     out.update({'b_in_flight_max': max(in_flight or [0]), 'b_in_flight_reads': len(in_flight), 'b_pull_memos_at_ledger': len(pull_memos),
                 'b_in_flight_end': e.q(e.x, 'tokenState', (Prin, t0.to_str()))[0]['inFlight']})

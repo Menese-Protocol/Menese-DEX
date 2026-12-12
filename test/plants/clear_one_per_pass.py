@@ -2,7 +2,7 @@
   B_ROOT=<tree> python3 test/plants/clear_one_per_pass.py"""
 import os
 R = os.environ['B_ROOT']
-PAIRS = [('src/Exchange.mo', '      for (pid in ds.values()) {\n        clearStarted := null;', '      for (pid in Array.sliceToArray<Nat>(ds, 0, Nat.min(1, ds.size())).values()) {\n        clearStarted := null;')]
+PAIRS = [('src/Exchange.mo', '      label rs for (pid in ds.values()) {\n        clearStarted := ?pid;', '      label rs for (pid in Array.sliceToArray<Nat>(ds, 0, Nat.min(1, ds.size())).values()) {\n        clearStarted := ?pid;')]
 for f, a, b in PAIRS:
     p = os.path.join(R, f); s = open(p).read()
     assert s.count(a) == 1, (f, a[:70])

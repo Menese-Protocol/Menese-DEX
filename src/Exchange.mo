@@ -54,7 +54,7 @@ import HA "HistoryArchive";
 import Migration "Migration";
 
 (with migration = Migration.migrate)
-persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule] }) = self {
+persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule]; cyclesReserve : ?Nat }) = self {
 
   // ── Types ──────────────────────────────────────────────────────────────────────────
 
@@ -410,7 +410,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   var routePlans : Nat = S.ROUTE_PLANS_DEFAULT;
   var pendingRoutePlans : ?Nat = null;
   /// The cycles floor: no launch takes the balance under launchCycles + cyclesReserve.
-  var cyclesReserve : Nat = S.CYCLES_RESERVE_DEFAULT;
+  var cyclesReserve : Nat = switch (init.cyclesReserve) {
+    case (?v) { switch (S.cyclesReserveCheck(v)) { case (?e) Runtime.trap(e); case null v } };
+    case null S.CYCLES_RESERVE_DEFAULT;
+  };
   var pendingCyclesReserve : ?Nat = null;
   /// The standing check's work budget, and the pool its next check starts from.
   var standingCheckBudget : Nat = S.STANDING_CHECK_BUDGET_DEFAULT;
@@ -511,6 +514,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     markedForUpgrade := false;
     // Every upgrade needs its own notice.
     upgradeNotice := null;
+    // The install argument's cycles floor, when given, takes effect with the upgrade (as the module itself does: the
+    // upgrade is governance's act); out of range, the upgrade is refused and the running module stays.
+    switch (init.cyclesReserve) {
+      case (?v) {
+        switch (S.cyclesReserveCheck(v)) { case (?e) Runtime.trap("upgrade refused: " # e); case null {} };
+        cyclesReserve := v;
+        pendingCyclesReserve := null;
+      };
+      case null {};
+    };
     // No archive call is answered across an upgrade; the next task sends the same rows again, which the archive
     // acknowledges without copying them twice.
     historyMoving := false;
@@ -830,7 +843,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// while the log holds more than historyArchiveBytes: at most HISTORY_MOVES_PER_TASK calls of MOVE_PAGES pages.
   /// The rows leave this canister only after the archive's answer shows it holds them; a lost answer is repeated by
   /// the next task with the same rows, which the archive acknowledges without copying them again.
-  func archiveTask() : async () {
+  func archiveTaskDo() : async* () {
     historyMoving := true;
     try {
       var calls = 0;
@@ -1058,8 +1071,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
 
   /// Anyone may call this once the delay has passed; the sweeper also does it.
-  public func activateSettings() : async Bool {
+  public shared ({ caller }) func activateSettings() : async Bool {
     let changed = activateDue();
+    // governance's wake (after a top-up, for instance): every scheduled pull and payout is due now
+    if (isGov(caller)) tryNow(null);
     kick<system>();
     changed;
   };
@@ -1396,7 +1411,6 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       };
     };
   };
-  func watchTask() : async () { await* watchSweep() };
 
   /// What the books hold in `tk`, and the payouts and pulls in it that the ledger may have applied without the books
   /// showing it yet: sending, unknown, or queued in doubt.
@@ -1446,7 +1460,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// call is out can lower that bound by at most its amount, so those amounts are subtracted too, and a transfer
   /// finishing during the call cannot raise a false alarm. Below the bound is a shortfall: the token's breaker trips
   /// and its payouts stop until governance clears the breaker. A surplus is recorded only.
-  func auditTask() : async () {
+  func auditTaskDo() : async* () {
     let n = Map.size(tokens);
     if (n == 0) return;
     let k = auditCursor % n;
@@ -1458,11 +1472,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       i += 1;
     };
     let ?tk = pick else return;
-    await auditToken(tk);
+    await* auditTokenDo(tk);
   };
 
   /// The audit of one token: the ledger's balance of the exchange against the books.
-  func auditToken(tk : Principal) : async () {
+  func auditTokenDo(tk : Principal) : async* () {
     let ?t = Map.get(tokens, Principal.compare, tk) else return;
     let (books, out, inn) = auditBooks(tk);
     let started0 = get(auditStarted, tk);
@@ -1522,7 +1536,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     ?List.toArray(out);
   };
-  func reconcileTask() : async () {
+  func reconcileTaskDo() : async* () {
     let n = Map.size(noRepeat);
     if (n == 0) return;
     let k = reconCursor % n;
@@ -1635,7 +1649,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     if (Map.containsKey(working, Nat.compare, p.id)) return;
     Map.add(working, Nat.compare, p.id, ());
-    try { await* pullOnceDo(p) } finally { Map.remove(working, Nat.compare, p.id) };
+    try { await* pullOnceDo(p) } finally { Map.remove(working, Nat.compare, p.id); tryKeep(p.id) };
   };
 
   /// The attempt itself. Repeats always send identical arguments.
@@ -1788,6 +1802,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     Map.add(legs, Nat.compare, id, g);
     Map.add(openLegs, Nat.compare, id, ());
+    tryAt(id, now() + SWEEP_NS, 0);
     legHint := true;
     addTo(owed, token, amount);
     let l = switch (Map.get(legsByOwner, Principal.compare, owner)) {
@@ -1810,7 +1825,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (Map.containsKey(auditStop, Principal.compare, g.token)) return;
     if (Map.containsKey(working, Nat.compare, g.id)) return;
     Map.add(working, Nat.compare, g.id, ());
-    try { await* payOnceDo(g) } finally { Map.remove(working, Nat.compare, g.id) };
+    try { await* payOnceDo(g) } finally { Map.remove(working, Nat.compare, g.id); tryKeep(g.id) };
   };
 
   /// The attempt itself. Repeats send identical arguments; arguments change only after the earlier ones are proven
@@ -1984,6 +1999,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
     Map.add(pulls, Nat.compare, p.id, p);
     Map.add(openPulls, Nat.compare, p.id, ());
+    tryAt(p.id, now() + SWEEP_NS, 0);
     r.pulls := Array.concat(r.pulls, [p.id]);
     p;
   };
@@ -3456,7 +3472,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// One clearing pass: every due round, then every due opening, each in its own message. A
   /// trap in one undoes only that one; the pass stops its pool (or its opening) with the reason, and goes on.
-  func clearPass() : async () {
+  func clearPassDo() : async* () {
     if (clearing) return;
     let ds = dueRounds();
     let os = dueOpenings();
@@ -3465,17 +3481,28 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     passesNow += 1;
     if (passesNow > meterPassesMax) meterPassesMax := passesNow;
     try {
-      for (pid in ds.values()) {
-        clearStarted := null;
+      // The mark is set here and committed at the await that starts the clear's message: a trap in the clear undoes the
+      // clear and leaves the mark, and the pool stops. A start the IC refuses (#call_error) ran nothing: no mark, no stop,
+      // and the pass ends (the round stays due). A clear the IC rejects without running it (the exchange is stopping)
+      // answers like a trap; only then, an empty message tells the two apart: rejected as well, the exchange is stopping
+      // and the pass ends with the round due; taken, the clear trapped.
+      label rs for (pid in ds.values()) {
+        clearStarted := ?pid;
         try { await clearOne(pid) } catch (e) {
+          switch (Error.code(e)) { case (#call_error _) { clearStarted := null; break rs }; case _ {} };
+          if (not (await* running())) { clearStarted := null; break rs };
           if (clearStarted == ?pid) tripRound(pid, "the round's clear failed: " # Error.message(e));
         };
+        clearStarted := null;
       };
-      for (lid in os.values()) {
-        settleStarted := null;
+      label os_ for (lid in os.values()) {
+        settleStarted := ?lid;
         try { await settleOne(lid) } catch (e) {
+          switch (Error.code(e)) { case (#call_error _) { settleStarted := null; break os_ }; case _ {} };
+          if (not (await* running())) { settleStarted := null; break os_ };
           if (settleStarted == ?lid) tripOpening(lid, "the opening's settle failed: " # Error.message(e));
         };
+        settleStarted := null;
       };
     } finally {
       clearing := false;
@@ -3488,9 +3515,16 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     meterLastClear := c;
     if (c > meterClearMax) meterClearMax := c;
   };
-  /// Anyone: runs a clearing pass now (the same pass as the timer's; it returns at once while one runs).
-  public func clearRounds() : async () {
-    await clearPass();
+  /// Whether the exchange still takes its own messages: false while it is stopping (an empty message to itself is
+  /// rejected). Sent only after a clear or a settle came back with an error.
+  func running() : async* Bool {
+    try { await (async ()); true } catch (_) { false };
+  };
+  /// Governance at any time, anyone else while the exchange is behind (`behind`): runs a clearing pass now (the same
+  /// pass as the timer's; it returns at once while one runs).
+  public shared ({ caller }) func clearRounds() : async () {
+    if (not isGov(caller) and not behind()) return;
+    await* clearPassDo();
     kick<system>();
   };
 
@@ -3501,15 +3535,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?rd) rd.dueAt <= now() and poolStopped(pid) == null and not paused;
       case null false;
     };
-    if (not still) { meterClearSkips += 1; return };
-    // The mark is committed at this await: a trap in the clear below undoes the clear and leaves the mark.
-    clearStarted := ?pid;
-    try { await (async ()) } catch (_) { clearStarted := null; return };
-    let again = switch (Map.get(rounds, Nat.compare, pid)) {
-      case (?rd) rd.dueAt <= now() and poolStopped(pid) == null and not paused;
-      case null false;
-    };
-    if (not again) { clearStarted := null; meterClearSkips += 1; return };
+    // the mark (clearStarted = pid) was set and committed by the pass that started this message
+    if (not still) { clearStarted := null; meterClearSkips += 1; return };
     clearRound(pid);
     clearStarted := null;
     meterClears += 1;
@@ -3519,10 +3546,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// One launch opening's settle, in a message of its own. Only the exchange calls it; it must still be due.
   public shared ({ caller }) func settleOne(lid : Nat) : async () {
     if (caller != self_()) Runtime.trap("only the exchange settles an opening");
-    let ?l = Map.get(launches, Nat.compare, lid) else { meterClearSkips += 1; return };
-    if (paused or not openingDue(l)) { meterClearSkips += 1; return };
-    settleStarted := ?lid;
-    try { await (async ()) } catch (_) { settleStarted := null; return };
+    let ?l = Map.get(launches, Nat.compare, lid) else { settleStarted := null; meterClearSkips += 1; return };
     if (paused or not openingDue(l)) { settleStarted := null; meterClearSkips += 1; return };
     clearOpening(l);
     settleStarted := null;
@@ -5803,7 +5827,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (not a.on) Map.remove(noRepeat, Principal.compare, a.ledger);
     // Clearing it also lets payouts stopped by the ledger audit go out again; the next audit of the token checks again.
     if (not a.on) Map.remove(auditStop, Principal.compare, a.ledger);
-    if (not a.on) legHint := true;
+    if (not a.on) { legHint := true; tryNow(?a.ledger) };
     kick<system>();
   };
 
@@ -6954,165 +6978,181 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   var sweepingUntil : Nat64 = 0;
   /// Counts sweeps, so a sweep knows whether the lease is still its own.
   transient var sweepEpoch : Nat = 0;
-  func sweep() : async () {
+  /// One housekeeping pass, in the message that runs it (the timer's job or runSweep). It takes the pulls and payouts
+  /// whose time has come from the schedule (tryIx), at most SWEEP_PULLS rows and SWEEP_LEGS payouts, and works them in
+  /// lanes: a lane is one message that works its items one after another, so a pass sends one message per lane, not
+  /// one per item (each item's own ledger calls are unchanged). Every item taken is first moved on to its next try
+  /// (BACKOFF_SEC), before any message starts: an item that closes leaves the schedule, one still open waits that
+  /// long, and an item whose work traps has been moved on already. A pass starts no more lanes than the balance above
+  /// SWEEP_HEADROOM covers (CALL_RESERVE each, three calls at once per lane) and at most SWEEP_LANES.
+  func sweepPass() : async* () {
     if (sweepingUntil > now()) return;
     sweepingUntil := now() + 900_000_000_000;
     sweepEpoch += 1;
     let mine = sweepEpoch;
     sweepPasses += 1;
     sweepLastStarts := 0;
-    // Every self-call this pass makes is started on its own (try per start): the IC refuses a call it cannot set
-    // cycles aside for, and one refusal must not end the whole pass (a backlog of 144 starts can need more than
-    // 9 TC at once). A refusal ends only the starting.
+    let n = now();
+    lastPassAt := n;
     try { ignore activateDue() } catch (e) { sweepRefused(e) };
     try { ignore switchWasm() } catch (e) { sweepRefused(e) };
     pruneSearches();
     meterCycles();
-    // DAO fees go out in their own message, which the sweep starts and never awaits: a fault in
-    // forwarding cannot stop the payouts below.
+    // DAO fees and the SNS root read go out in messages of their own, rare by their own clocks (forwardSec, ROOT_READ_NS)
     if (forwardDue()) { try { ignore forwardJob() } catch (e) { sweepRefused(e) } };
-    // the SNS root read (launch ledgers' registration and cycles), also in its own message
     if (rootReadDue()) {
-      rootReadNext := now() + ROOT_READ_NS;
+      rootReadNext := n + ROOT_READ_NS;
       try { ignore rootReadTask() } catch (e) { sweepRefused(e) };
     };
     try {
-      // Launch steps run in their own message, started here and never awaited, as fee forwarding is: a step that traps
-      // or waits cannot stop the payouts below.
       if (buildingLaunches().size() > 0) { try { ignore buildJob() } catch (e) { sweepRefused(e) } };
-      // Started attempts run as parallel self-calls; the sweep awaits them all before it ends. At most SWEEP_STARTS
-      // start in one pass, so the cycles set aside for their replies stay bounded whatever the backlog; the rest wait
-      // for the next pass (the cursors below), oldest first.
-      let tasks = List.empty<async ()>();
-      // Each call out holds a reserve of cycles until its reply (CALL_RESERVE), and a started task holds up to three at once
-      // (its own call and the ledger calls it makes). The pass starts only what the balance above SWEEP_HEADROOM covers,
-      // so the tasks it starts can make their own calls and users' entries keep room for theirs.
       let bal = Cycles.balance();
       let spare : Nat = if (bal > SWEEP_HEADROOM) bal - SWEEP_HEADROOM else 0;
-      var room = Nat.min(SWEEP_STARTS, spare / (3 * CALL_RESERVE));
-      sweepLastRoom := room;
-      var full = false; // the IC refused a start in this pass: nothing more starts until the next one
-      // the books check starts first: it is the pass's own reading of its health
-      if (room > 0) { try { List.add(tasks, auditTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e); full := true } };
-      let startedFor = Map.empty<Principal, Nat>();
-      func slot(tok : Principal) : Bool {
-        let ?t = Map.get(tokens, Principal.compare, tok) else return false;
-        let used = t.inFlight + (switch (Map.get(startedFor, Principal.compare, tok)) {
-          case (?n) n;
-          case null 0;
-        });
-        used < Nat.min(settings.maxInFlightPerToken, LEDGER_QUEUE);
-      };
-      func use(tok : Principal) {
-        Map.add(startedFor, Principal.compare, tok, 1 + (switch (Map.get(startedFor, Principal.compare, tok)) {
-          case (?n) n;
-          case null 0;
-        }));
-      };
-      // Pulls: one task per row, which works each of the row's open pulls in turn (advance).
-      let rowsStarted = Map.empty<Nat, ()>();
-      var started = 0;
-      let (pullScan, pullNext) = scan(openPulls, pullCursor);
-      var cursor = pullCursor;
-      label pullsLoop for (pid in pullScan.values()) {
-        if (started >= SWEEP_PULLS or full or room == 0) break pullsLoop;
-        cursor := pid + 1;
-        switch (Map.get(pulls, Nat.compare, pid)) {
-          case (?p) {
-            switch (Map.get(rows, Nat.compare, p.row)) {
-              case (?r) {
-                if (Map.get(rowsStarted, Nat.compare, r.id) == null and r.busyUntil <= now()) {
-                  var free = true;
-                  for (q in r.pulls.values()) {
-                    let x = pullOf(q);
-                    if ((x.state == #queued or x.state == #unknown) and not slot(x.token)) free := false;
-                  };
-                  if (free) {
-                    try {
-                      List.add(tasks, rowTask(r.id));
-                      for (q in r.pulls.values()) {
-                        let x = pullOf(q);
-                        if (x.state == #queued or x.state == #unknown) use(x.token);
-                      };
-                      Map.add(rowsStarted, Nat.compare, r.id, ());
-                      started += 1;
-                      room -= 1;
-                      sweepLastStarts += 1;
-                    } catch (e) {
-                      sweepRefused(e);
-                      full := true;
-                      cursor := pid; // this row is first in the next pass
-                      break pullsLoop;
-                    };
-                  };
-                };
-              };
-              case null {};
-            };
+      let lanes = Nat.min(SWEEP_LANES, spare / (3 * CALL_RESERVE));
+      sweepLastRoom := lanes;
+      if (lanes == 0) {
+        // nothing can start: every due item waits its next step (the balance is low; a top-up and a wake bring it back)
+        for (id in dueIds(n).values()) tryAt(id, n + backoffNs(tryFails(id)), tryFails(id) + 1);
+      } else {
+        // Items of a lane that trapped (suspectRows, suspectLegs) go one to a lane, so the item that traps is found and
+        // the others are worked; their lanes come out of the budget first, leaving at least one common lane when there
+        // are two or more. Common lanes are work[0 .. common), lanes of one are work[common .. lanes).
+        var dueSuspects = 0;
+        for (rid in Iter.toArray(Set.values(suspectRows)).values()) { if (rowDue(rid, n)) dueSuspects += 1 };
+        for (lid in Iter.toArray(Set.values(suspectLegs)).values()) { if (legDue(lid, n)) dueSuspects += 1 };
+        let alone = if (lanes == 1) Nat.min(dueSuspects, 1) else Nat.min(dueSuspects, lanes - 1);
+        let common : Nat = lanes - alone;
+        var aloneUsed = 0;
+        let work = Array.tabulate<List.List<(Nat, Work)>>(lanes, func _ = List.empty<(Nat, Work)>());
+        // the side duties, each by its own next time, at the end of the common lanes (a duty that traps ends only its
+        // lane's last item)
+        var duty = 0;
+        func addDuty(w : Work) { if (common > 0) { List.add(work[duty % common], (DUTY_LAST, w)); duty += 1 } };
+        if (Map.size(watches) > 0 and n >= watchNext) { watchNext := n + backoffNs(watchFails); watchFails += 1; addDuty(#watch) };
+        if (Map.size(tokens) > 0 and n >= auditNext) { auditNext := n + AUDIT_NS; addDuty(#audit) };
+        if (Map.size(noRepeat) > 0 and n >= reconNext) { reconNext := n + backoffNs(reconFails); reconFails += 1; addDuty(#reconcile) };
+        if (H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving and n >= archiveNext) {
+          archiveNext := n + backoffNs(archiveFails);
+          archiveFails += 1;
+          addDuty(#archive);
+        };
+        // the due items: rows with open pulls and payouts, each token on at most its free in-flight places
+        let rowsTaken = Map.empty<Nat, ()>();
+        let perToken = Map.empty<Principal, Nat>(); // items of the token given to lanes this pass
+        var rowsN = 0;
+        var legsN = 0;
+        func place(tok : Principal, fails : Nat, w : Work, suspect : Bool) : Bool {
+          let ?t = Map.get(tokens, Principal.compare, tok) else return false;
+          let cap = Nat.min(Nat.min(settings.maxInFlightPerToken, LEDGER_QUEUE), lanes);
+          if (t.inFlight >= cap) return false;
+          if (suspect) {
+            if (aloneUsed >= alone) return false;
+            List.add(work[common + aloneUsed], (fails, w));
+            aloneUsed += 1;
+            return true;
           };
-          case null {};
+          if (common == 0) return false;
+          let k = switch (Map.get(perToken, Principal.compare, tok)) { case (?x) x; case null 0 };
+          let ways : Nat = Nat.min(cap - t.inFlight, common);
+          // a token's items go round its own `ways` lanes, from a lane that depends on the token, so one token's
+          // items never run on more lanes at once than it has places in flight
+          let first = Nat32.toNat(Principal.hash(tok)) % common;
+          List.add(work[(first + k % ways) % common], (fails, w));
+          Map.add(perToken, Principal.compare, tok, k + 1);
+          true;
+        };
+        label items for (id in dueIds(n).values()) {
+          let fails = tryFails(id);
+          switch (Map.get(pulls, Nat.compare, id)) {
+            case (?p) {
+              switch (p.state) {
+                case (#queued or #unknown) {};
+                case (#sending) { tryAt(id, n + SWEEP_NS, fails); continue items };
+                case _ { tryDrop(id); continue items };
+              };
+              let ?r = Map.get(rows, Nat.compare, p.row) else { tryDrop(id); continue items };
+              if (Map.containsKey(rowsTaken, Nat.compare, r.id)) continue items; // moved on with its row below
+              // A pass full of rows leaves the rest where they are on the schedule: the earliest due go first at the
+              // next pass, so a backlog larger than a pass is worked in turn (each within ceil(n / SWEEP_PULLS) + 1
+              // passes). The next pass is SWEEP_NS after this one (sweepNext).
+              if (rowsN >= SWEEP_PULLS) continue items;
+              if (r.busyUntil > n) { tryAt(id, n + SWEEP_NS, fails); continue items };
+              if (not place(p.token, fails, #row(r.id), Set.contains(suspectRows, Nat.compare, r.id))) { tryAt(id, n + SWEEP_NS, fails); continue items };
+              Map.add(rowsTaken, Nat.compare, r.id, ());
+              rowsN += 1;
+              for (q in r.pulls.values()) {
+                let x = pullOf(q);
+                if (x.state == #queued or x.state == #unknown) { let f = tryFails(q); tryAt(q, n + backoffNs(f), f + 1) };
+              };
+              continue items;
+            };
+            case null {};
+          };
+          let ?g = Map.get(legs, Nat.compare, id) else { tryDrop(id); continue items };
+          switch (g.state) {
+            case (#queued or #unknown) {
+              // stopped by the token's audit: governance clearing the breaker puts it back at once
+              if (Map.containsKey(auditStop, Principal.compare, g.token)) { tryAt(id, n + backoffNs(BACKOFF_SEC.size()), fails); continue items };
+            };
+            case (#sending) { tryAt(id, n + SWEEP_NS, fails); continue items };
+            case (#claim why) {
+              if (g.why == FORWARD_WHY and (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries)) {
+                returnForward(g);
+                settle(g.row);
+                tryDrop(id);
+                continue items;
+              };
+              if (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries) { tryDrop(id); continue items }; // its owner takes it
+              if (Map.containsKey(auditStop, Principal.compare, g.token)) { tryAt(id, n + backoffNs(BACKOFF_SEC.size()), fails); continue items };
+            };
+            case _ { tryDrop(id); continue items };
+          };
+          if (legsN >= SWEEP_LEGS) continue items; // as rows: the rest keep their place for the next pass
+          if (not place(g.token, fails, #leg(id), Set.contains(suspectLegs, Nat.compare, id))) { tryAt(id, n + SWEEP_NS, fails); continue items };
+          // A payout the ledger refused outright (a claim kept for retry, or a refusal to confirm against the blocks)
+          // takes the short step: those attempts end by themselves, in a claim its owner takes after
+          // claimAutoRetries, so they cost a bounded number of calls. Silence and "busy" take the back-off.
+          let refused = g.definitive != null or (switch (g.state) { case (#claim _) true; case _ false });
+          switch (g.state) {
+            case (#claim _) {
+              // a claim kept for retry is queued again here, synchronously, as before
+              g.created := now();
+              g.definitive := null;
+              g.state := #queued;
+            };
+            case _ {};
+          };
+          legsN += 1;
+          tryAt(id, n + (if refused SWEEP_NS else backoffNs(fails)), fails + 1);
+        };
+        // the lanes: in each, the items that failed least first, the side duties last
+        let tasks = List.empty<([Work], async ())>();
+        label start for (i in work.keys()) {
+          if (List.size(work[i]) == 0) continue start;
+          let ws = Array.map<(Nat, Work), Work>(Array.sort<(Nat, Work)>(List.toArray(work[i]), func(a, b) = Nat.compare(a.0, b.0)), func(x) = x.1);
+          try { List.add(tasks, (ws, laneTask(ws))); sweepLastStarts += 1; costLanes += 1 } catch (e) {
+            // the IC refused the lane (cycles for the call's reserve): its items are moved on already; no more lanes
+            sweepRefused(e);
+            break start;
+          };
+        };
+        // A lane that trapped answers with an error. Its items become suspects, each worked alone at its next try; a
+        // suspect alone in a lane that traps is the one: it stays a suspect and waits the longest step. A lane that
+        // ends clears its items.
+        for ((ws, f) in List.values(tasks)) {
+          let trapped = try { await f; false } catch (_) { true };
+          if (trapped and ws.size() == 1 and isSuspect(ws[0])) { suspectWait(ws[0]); laneTraps += 1 }
+          else if (trapped) { for (w in ws.values()) suspectAdd(w); laneTraps += 1 }
+          else { for (w in ws.values()) suspectClear(w) };
         };
       };
-      pullCursor := if (started < SWEEP_PULLS and not full and room > 0) pullNext else cursor;
-      // Payouts: one task per leg; claims kept for retry are queued again here, synchronously.
-      started := 0;
-      let (legScan, legNext) = scan(openLegs, legCursor);
-      cursor := legCursor;
-      label legsLoop for (lid in legScan.values()) {
-        if (started >= SWEEP_LEGS or full or room == 0) break legsLoop;
-        cursor := lid + 1;
-        switch (Map.get(legs, Nat.compare, lid)) {
-          case (?g) {
-            switch (g.state) {
-              case (#queued or #unknown) {
-                if (slot(g.token) and not Map.containsKey(auditStop, Principal.compare, g.token)) {
-                  try { List.add(tasks, legTask(g.id)); use(g.token); started += 1; room -= 1; sweepLastStarts += 1 } catch (e) {
-                    sweepRefused(e);
-                    full := true;
-                    cursor := lid;
-                    break legsLoop;
-                  };
-                };
-              };
-              case (#claim why) {
-                if (g.why == FORWARD_WHY and (why == "below the ledger fee" or g.attempts >= settings.claimAutoRetries)) {
-                  returnForward(g);
-                  settle(g.row);
-                } else if (why != "below the ledger fee" and g.attempts < settings.claimAutoRetries and slot(g.token) and not Map.containsKey(auditStop, Principal.compare, g.token)) {
-                  g.created := now();
-                  g.definitive := null;
-                  g.state := #queued;
-                  // queued again whether or not its task starts now: a refused start leaves it for the next pass
-                  try { List.add(tasks, legTask(g.id)); use(g.token); started += 1; room -= 1; sweepLastStarts += 1 } catch (e) {
-                    sweepRefused(e);
-                    full := true;
-                    cursor := lid;
-                    break legsLoop;
-                  };
-                };
-              };
-              case _ {};
-            };
-          };
-          case null {};
-        };
-      };
-      legCursor := if (started < SWEEP_LEGS and not full and room > 0) legNext else cursor;
-      if (not full and room > 0 and Map.size(watches) > 0) { try { List.add(tasks, watchTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e); full := true } };
-      if (not full and room > 0 and Map.size(noRepeat) > 0) { try { List.add(tasks, reconcileTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e); full := true } };
-      if (not full and room > 0 and H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving) {
-        try { List.add(tasks, archiveTask()); room -= 1; sweepLastStarts += 1 } catch (e) { sweepRefused(e) };
-      };
-      for (f in List.values(tasks)) { try { await f } catch (_) {} };
       sweepFinished += 1;
       sweepFinishedAt := now();
     } catch (e) { sweepRefused(e) };
     compactSweep();
     historyCandleCursor := H.closeDue(candleLog, openCandles, now() / 1_000_000_000, historyCandleCursor, 500);
-    // what is left for the next sweep, read from the state now that this one's work is done
     legHint := legsWaiting();
     buildHint := buildingLaunches().size() > 0;
-    // a sweep that outlasted its lease leaves the lease of the sweep that started after it in place.
     if (sweepEpoch == mine) sweepingUntil := 0;
   };
 
@@ -7314,16 +7354,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   // the walk wraps around, so every open item is reached in turn (liveness property L-4 of the TLA+ model, proofs/tla/Journal.tla).
   let SWEEP_PULLS = 100;
   let SWEEP_LEGS = 200;
-  /// The most self-calls one pass starts, of every kind together (and fewer when the balance is low: CALL_RESERVE). Each start sets cycles aside for its reply until it
-  /// answers; this bounds what a pass needs at once, so a backlog drains over several passes at any balance the
-  /// exchange keeps (measured on a backlog of 144 items: 144 starts at once were refused at 9.2 TC, allowed at 24 TC).
-  let SWEEP_STARTS = SWEEP_PULLS + SWEEP_LEGS + 4; // every row and payout a pass may take, the books check, the watch, the reconciliation and the archive
+  /// The most lanes one pass starts (fewer when the balance is low: CALL_RESERVE): each lane is one message, which
+  /// works its items one after another. Each start sets cycles aside for its reply until it answers; this bounds what
+  /// a pass needs at once, so a backlog drains over several passes at any balance the exchange keeps (measured on a
+  /// backlog of 144 items: 144 starts at once were refused at 9.2 TC, allowed at 24 TC). Transient, as every constant
+  /// added from here on: a top-level `let` keeps the value of the module it was first installed with across upgrades
+  /// (enhanced orthogonal persistence), so a later change of its value would never reach an upgraded exchange.
+  transient let SWEEP_LANES = 16;
+  /// A constant of module e7d007dd, no longer read (its timer re-arm delay). An upgrade cannot drop a stable variable
+  /// (M0169), so it stays declared.
+  let LOST_NS : Nat64 = 60_000_000_000;
   /// The cycles the IC holds for one call out until its reply: measured 83 B on a 13-node subnet (53 calls
   /// filled 4.42 TC), rounded up.
-  let CALL_RESERVE = 100_000_000_000;
+  transient let CALL_RESERVE = 100_000_000_000;
   /// Kept free of the pass's starts: the freezing threshold (30 days of idle cost, 0.55 TC at a 0.7 GB canister) and
   /// room for the calls of users' entries.
-  let SWEEP_HEADROOM = 2_000_000_000_000;
+  transient let SWEEP_HEADROOM = 2_000_000_000_000;
   transient var sweepLastRoom = 0;
   // What the passes did (since this module started; not kept across an upgrade): read with sweepMeter.
   transient var sweepPasses = 0;
@@ -7331,6 +7377,27 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   transient var sweepFinishedAt : Nat64 = 0;
   transient var sweepLastStarts = 0;
   transient var sweepRefusals = 0;
+  // What the exchange's own messages were spent on, since this module started (read with costMeter): wake-ups, passes,
+  // lanes, the items the lanes worked by kind, and the round, opening and standing work the timers ran. Every message
+  // the exchange starts on its own is one of these; users' own entries are not counted here.
+  transient var costWakes = 0;
+  transient var costLanes = 0;
+  transient var costRows = 0;
+  transient var costLegs = 0;
+  transient var costDuties = 0;
+  transient var costRoundPasses = 0;
+  transient var costStandingPasses = 0;
+  transient var costHousekeeping = 0;
+  public query func costMeter() : async { wakes : Nat; passes : Nat; lanes : Nat; rows : Nat; legs : Nat; duties : Nat; roundPasses : Nat; standingPasses : Nat; housekeeping : Nat; scheduled : Nat; waiting : Nat; nextTry : ?Nat64; sendRefusals : Nat; laneTraps : Nat; suspects : Nat } {
+    var waiting = 0;
+    for ((_, (_, f)) in Map.entries(tryOf)) { if (f > 0) waiting += 1 };
+    var refused = 0;
+    for (v in Map.values(ledgerSendsRefused)) refused += v;
+    { wakes = costWakes; passes = sweepPasses; lanes = costLanes; rows = costRows; legs = costLegs; duties = costDuties;
+      roundPasses = costRoundPasses; standingPasses = costStandingPasses; housekeeping = costHousekeeping;
+      scheduled = Map.size(tryOf); waiting; nextTry = (switch (Map.minEntry(tryIx)) { case (?(k, _)) ?k.0; case null null }); sendRefusals = refused;
+      laneTraps; suspects = Set.size(suspectRows) + Set.size(suspectLegs) };
+  };
   transient var sweepLastRefusal : ?(Nat64, Text) = null;
   func sweepRefused(e : Error) {
     sweepRefusals += 1;
@@ -7342,13 +7409,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// start nothing, the balance being under SWEEP_HEADROOM plus one task's reserve: a top-up lets them go on.
   public query func sweepMeter() : async { passes : Nat; finished : Nat; finishedAt : Nat64; lastStarts : Nat; lastRoom : Nat; maxStarts : Nat; refusals : Nat; lastRefusal : ?(Nat64, Text); stalled : Bool; cyclesShort : Bool; wakeRefusals : Nat; wakeAt : Nat64 } {
     let open = Map.size(openLegs) + Map.size(openPulls) > 0;
-    { passes = sweepPasses; finished = sweepFinished; finishedAt = sweepFinishedAt; lastStarts = sweepLastStarts; lastRoom = sweepLastRoom; maxStarts = SWEEP_STARTS;
+    { passes = sweepPasses; finished = sweepFinished; finishedAt = sweepFinishedAt; lastStarts = sweepLastStarts; lastRoom = sweepLastRoom; maxStarts = SWEEP_LANES;
       refusals = sweepRefusals; lastRefusal = sweepLastRefusal; stalled = open and now() > sweepFinishedAt + 60_000_000_000; cyclesShort = open and sweepLastRoom == 0; wakeRefusals; wakeAt };
   };
   let SWEEP_SCAN = 2_000;
   // Calls to one ledger at once, whatever maxInFlightPerToken says: the IC's bound on a canister's outstanding
   // requests to one destination is 500.
   let LEDGER_QUEUE = 500;
+  /// Where tryAudit's walk of the open pulls and payouts goes on from.
   var pullCursor : Nat = 0;
   var legCursor : Nat = 0;
 
@@ -7374,18 +7442,209 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     (List.toArray(out), next);
   };
 
-  /// One row, worked in its own message: the sweep starts many at once and awaits them together.
-  func rowTask(id : Nat) : async () {
-    switch (Map.get(rows, Nat.compare, id)) {
-      case (?r) await* advance(r);
-      case null {}
+  // ── The sweep's schedule ──
+  // Every open pull and payout has a next-try time (tryIx: time and id, earliest first; tryOf: id to its time and the
+  // attempts in a row that left it open). New items get SWEEP_NS: the user's own message works them first. An item the
+  // sweep takes and that stays open waits BACKOFF_SEC longer each time, so a ledger that keeps refusing, or a balance
+  // the IC starts no call on, costs a few attempts an hour, not one every pass. An item that closes leaves it. The
+  // schedule is transient: install and upgrade put every open item on it, due at once.
+  transient let tryIx = Map.empty<TimeKey, ()>();
+  transient var lastPassAt : Nat64 = 0; // when the last sweep pass started (sweepNext's floor for items left by a full pass)
+  transient let tryOf = Map.empty<Nat, (Nat64, Nat)>();
+  transient let BACKOFF_SEC : [Nat] = [5, 30, 120, 300, 900, 1800];
+  func backoffNs(fails : Nat) : Nat64 { Nat64.fromNat(BACKOFF_SEC[Nat.min(fails, BACKOFF_SEC.size() - 1)] * 1_000_000_000) };
+  func tryAt(id : Nat, at : Nat64, fails : Nat) {
+    switch (Map.get(tryOf, Nat.compare, id)) {
+      case (?(t, _)) Map.remove(tryIx, timeCompare, (t, id));
+      case null {};
+    };
+    Map.add(tryIx, timeCompare, (at, id), ());
+    Map.add(tryOf, Nat.compare, id, (at, fails));
+  };
+  func tryDrop(id : Nat) {
+    switch (Map.take(tryOf, Nat.compare, id)) {
+      case (?(t, _)) Map.remove(tryIx, timeCompare, (t, id));
+      case null {};
     };
   };
-  /// One payout, worked in its own message.
-  func legTask(id : Nat) : async () {
-    switch (Map.get(legs, Nat.compare, id)) {
-      case (?g) { await* payOnce(g); settle(g.row) };
-      case null {}
+  func tryFails(id : Nat) : Nat {
+    switch (Map.get(tryOf, Nat.compare, id)) {
+      case (?(_, f)) f;
+      case null 0;
+    };
+  };
+  /// An open item not on the schedule goes on it, SWEEP_NS on (after a user's own message worked it).
+  func tryKeep(id : Nat) {
+    if (Map.containsKey(tryOf, Nat.compare, id)) return;
+    let open = Map.containsKey(openPulls, Nat.compare, id) or (switch (Map.get(legs, Nat.compare, id)) {
+      case (?g) Map.containsKey(openLegs, Nat.compare, id) and legActionable(g);
+      case null false;
+    });
+    if (open) tryAt(id, now() + SWEEP_NS, 0);
+  };
+  /// After a lane's attempt: a closed item leaves the schedule; an open one keeps the next try it was given.
+  func tryLeft(id : Nat) {
+    if (not Map.containsKey(openPulls, Nat.compare, id) and not Map.containsKey(openLegs, Nat.compare, id)) tryDrop(id);
+  };
+  /// The items due at `n`, earliest first, at most SWEEP_SCAN.
+  func dueIds(n : Nat64) : [Nat] {
+    let out = List.empty<Nat>();
+    label d for ((k, _) in Map.entries(tryIx)) {
+      if (k.0 > n or List.size(out) >= SWEEP_SCAN) break d;
+      List.add(out, k.1);
+    };
+    List.toArray(out);
+  };
+  /// Every item on the schedule of token `tok` (every item when null) due now, its count kept: a breaker cleared, or
+  /// governance's wake after a top-up.
+  func tryNow(tok : ?Principal) {
+    let ids = List.empty<Nat>();
+    for (id in Map.keys(tryOf)) {
+      let t = switch (Map.get(pulls, Nat.compare, id)) {
+        case (?p) ?p.token;
+        case null { switch (Map.get(legs, Nat.compare, id)) { case (?g) ?g.token; case null null } };
+      };
+      switch (tok, t) {
+        case (null, _) List.add(ids, id);
+        case (?a, ?b) { if (a == b) List.add(ids, id) };
+        case _ {};
+      };
+    };
+    let n = now();
+    for (id in List.values(ids)) tryAt(id, n, tryFails(id));
+  };
+  /// Housekeeping's check of the open sets, SWEEP_SCAN of each from a rotating place (pullCursor, legCursor): an open
+  /// item missing from the schedule goes back on it. Every way an item opens puts it on the schedule; this keeps that
+  /// true whatever path is added later.
+  func tryAudit() {
+    let (ps, pn) = scan(openPulls, pullCursor);
+    for (id in ps.values()) tryKeep(id);
+    pullCursor := pn;
+    let (gs, gn) = scan(openLegs, legCursor);
+    for (id in gs.values()) {
+      switch (Map.get(legs, Nat.compare, id)) {
+        case (?g) { if (legActionable(g)) tryKeep(id) };
+        case null {};
+      };
+    };
+    legCursor := gn;
+  };
+  /// The side duties' own next times (and their failures in a row): the watch of transfers seen twice, the
+  /// reconciliation of tokens in doubt and the history archive wait like items when a run leaves them as they were;
+  /// the books check rides along at most every AUDIT_NS (housekeeping checks every token anyway).
+  transient var watchNext : Nat64 = 0;
+  transient var watchFails = 0;
+  transient var reconNext : Nat64 = 0;
+  transient var reconFails = 0;
+  transient var archiveNext : Nat64 = 0;
+  transient var archiveFails = 0;
+  transient var auditNext : Nat64 = 0;
+  transient let AUDIT_NS : Nat64 = 60_000_000_000;
+
+  type Work = { #row : Nat; #leg : Nat; #watch; #audit; #reconcile; #archive };
+  /// The sort key of a side duty in its lane: after every item.
+  transient let DUTY_LAST = 1_000_000_000;
+  /// Rows and payouts that were in a lane that trapped: each goes in a lane of its own at its next try (sweepPass).
+  transient let suspectRows = Set.empty<Nat>();
+  transient let suspectLegs = Set.empty<Nat>();
+  /// Lanes that answered with a trap.
+  transient var laneTraps = 0;
+  func isSuspect(w : Work) : Bool {
+    switch w {
+      case (#row id) Set.contains(suspectRows, Nat.compare, id);
+      case (#leg id) Set.contains(suspectLegs, Nat.compare, id);
+      case _ false;
+    };
+  };
+  func suspectAdd(w : Work) {
+    switch w {
+      case (#row id) Set.add(suspectRows, Nat.compare, id);
+      case (#leg id) Set.add(suspectLegs, Nat.compare, id);
+      case _ {};
+    };
+  };
+  func suspectClear(w : Work) {
+    switch w {
+      case (#row id) Set.remove(suspectRows, Nat.compare, id);
+      case (#leg id) Set.remove(suspectLegs, Nat.compare, id);
+      case _ {};
+    };
+  };
+  /// The suspect that trapped alone: its open items wait the longest step, and it stays a suspect.
+  func suspectWait(w : Work) {
+    let at = now() + backoffNs(BACKOFF_SEC.size());
+    switch w {
+      case (#row id) {
+        switch (Map.get(rows, Nat.compare, id)) {
+          case (?r) { for (q in r.pulls.values()) { if (Map.containsKey(tryOf, Nat.compare, q)) tryAt(q, at, tryFails(q)) } };
+          case null Set.remove(suspectRows, Nat.compare, id);
+        };
+      };
+      case (#leg id) { if (Map.containsKey(tryOf, Nat.compare, id)) tryAt(id, at, tryFails(id)) else Set.remove(suspectLegs, Nat.compare, id) };
+      case _ {};
+    };
+  };
+  /// A suspect row is due when one of its open pulls is; a suspect payout when it is. One that left the schedule
+  /// leaves the suspects.
+  func rowDue(id : Nat, n : Nat64) : Bool {
+    let ?r = Map.get(rows, Nat.compare, id) else { Set.remove(suspectRows, Nat.compare, id); return false };
+    var on = false;
+    for (q in r.pulls.values()) {
+      switch (Map.get(tryOf, Nat.compare, q)) { case (?(t, _)) { on := true; if (t <= n) return true }; case null {} };
+    };
+    if (not on) Set.remove(suspectRows, Nat.compare, id);
+    false;
+  };
+  func legDue(id : Nat, n : Nat64) : Bool {
+    switch (Map.get(tryOf, Nat.compare, id)) {
+      case (?(t, _)) t <= n;
+      case null { Set.remove(suspectLegs, Nat.compare, id); false };
+    };
+  };
+  /// One lane of a pass: its items one after another, in one message. An item's own ledger calls are those it made in
+  /// a message of its own before. A trap in one item ends the lane, never the pass: the items after it were moved on
+  /// already, and the pass marks the lane's items as suspects, each worked in a lane of its own at its next try.
+  func laneTask(ws : [Work]) : async () {
+    for (w in ws.values()) {
+      switch w {
+        case (#row id) {
+          costRows += 1;
+          switch (Map.get(rows, Nat.compare, id)) {
+            case (?r) {
+              try { await* advance(r) } catch (_) {};
+              for (q in r.pulls.values()) tryLeft(q);
+              for (l in r.legs.values()) tryKeep(l);
+            };
+            case null {};
+          };
+        };
+        case (#leg id) {
+          costLegs += 1;
+          switch (Map.get(legs, Nat.compare, id)) {
+            case (?g) { try { await* payOnce(g) } catch (_) {}; settle(g.row); tryLeft(id) };
+            case null tryDrop(id);
+          };
+        };
+        case (#watch) {
+          costDuties += 1;
+          let before = Map.size(watches);
+          try { await* watchSweep() } catch (_) {};
+          if (Map.size(watches) < before) { watchFails := 0; watchNext := now() + SWEEP_NS };
+        };
+        case (#audit) { costDuties += 1; try { await* auditTaskDo() } catch (_) {} };
+        case (#reconcile) {
+          costDuties += 1;
+          let before = Map.size(noRepeat);
+          try { await* reconcileTaskDo() } catch (_) {};
+          if (Map.size(noRepeat) < before) { reconFails := 0; reconNext := now() + SWEEP_NS };
+        };
+        case (#archive) {
+          costDuties += 1;
+          let before = H.heldBytes(swapLog);
+          try { await* archiveTaskDo() } catch (_) {};
+          if (H.heldBytes(swapLog) < before) { archiveFails := 0; archiveNext := now() + SWEEP_NS };
+        };
+      };
     };
   };
 
@@ -7410,8 +7669,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
-  public func runSweep() : async () {
-    await sweep();
+  /// Governance, or anyone while the exchange is behind: one pass now. A call from another canister while nothing is
+  /// late returns at once.
+  public shared ({ caller }) func runSweep() : async () {
+    if (not isGov(caller) and not behind()) return;
+    await* sweepPass();
     kick<system>();
   };
 
@@ -9255,7 +9517,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// execution holds two of the canister's queue slots to itself and its started mark two more, and the queue holds
   /// 500. If the IC still refuses a message, the order is left fired in its place and the check sends no more; the
   /// next check goes on from there.
-  func standingTimer() : async () {
+  func standingTimerDo() : async* () {
     if (standingBusy) return;
     standingBusy := true;
     try {
@@ -9613,9 +9875,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let SWEEP_NS : Nat64 = 5_000_000_000;
   let TICK_NS : Nat64 = 1_000_000_000;
   let HOUSEKEEPING_SEC : Nat = 600;
-  let HOUSEKEEPING_NS : Nat64 = 600_000_000_000;
+  transient let HOUSEKEEPING_NS : Nat64 = 600_000_000_000;
   /// The wake-up after a start the IC refused: the duty stays due and is started again then.
-  let RETRY_NS : Nat64 = 60_000_000_000;
+  transient let RETRY_NS : Nat64 = 60_000_000_000;
 
   /// Sets the slot due at `at`, or keeps it when it is already due then or earlier, and moves the wake-up.
   func armAt<system>(sl : Slot, at : Nat64, _job : () -> async ()) {
@@ -9643,9 +9905,14 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// Places the IC global timer at `t` through the timer library's single entry (the library sets the global timer to
   /// its earliest entry). Kept when already there.
+  ///
+  /// A wake-up whose time has passed is placed again even when the time is the same: the IC uses up a global timer
+  /// that comes due while the balance is above the freezing reserve by less than one message's prepayment, without
+  /// running the handler (docs/TESTS.md, "The wake-up near the freezing line"). The next message that reaches here
+  /// (any caller's update, a door, a job) then sets it again.
   func setWake<system>(t : Nat64) {
     switch (wakeId) {
-      case (?id) { if (wakeAt == t) return; Timer.cancelTimer(id) };
+      case (?id) { if (wakeAt == t and t > now()) return; Timer.cancelTimer(id) };
       case null {};
     };
     wakeAt := t;
@@ -9671,6 +9938,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The canister's timer handler. The wake-up is set first, before any start: nothing after it can leave the exchange
   /// without one. Each due duty starts in its own try; the handler has no trap on its path.
   system func timer(setGlobalTimer : Nat64 -> ()) : async () {
+    costWakes += 1;
     let n = now();
     func due(sl : Slot) : Bool { switch (sl.at) { case (?t) t <= n; case null false } };
     let anyDue = due(sweepSlot) or due(roundSlot) or due(standingSlot) or housekeepingAt <= n;
@@ -9698,9 +9966,21 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   /// Whether the sweep has work now: an open pull, a leg it can send, a watched transfer, a token in doubt, a launch
   /// being built, a launch module waiting to be switched in, or history to archive.
-  func sweepWork() : Bool {
-    Map.size(openPulls) > 0 or legHint or Map.size(watches) > 0 or Map.size(noRepeat) > 0 or buildHint
-    or wasmReady != null or (H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving)
+  /// When the sweep next has work: the schedule's first item, the watch and the reconciliation by their own times, a
+  /// launch being built or a launch module waiting (SWEEP_NS on), the history archive by its own time.
+  func sweepNext() : ?Nat64 {
+    var m : ?Nat64 = null;
+    func at(t : Nat64) { m := ?(switch m { case (?x) Nat64.min(x, t); case null t }) };
+    // Items left by a full pass keep their (past) times: the next pass comes SWEEP_NS after the last one started.
+    switch (Map.minEntry(tryIx)) {
+      case (?(k, _)) at(Nat64.max(k.0, lastPassAt + SWEEP_NS));
+      case null {};
+    };
+    if (Map.size(watches) > 0) at(watchNext);
+    if (Map.size(noRepeat) > 0) at(reconNext);
+    if (buildHint or wasmReady != null) at(now() + SWEEP_NS);
+    if (H.heldBytes(swapLog) > historyArchiveBytes and not historyMoving) at(archiveNext);
+    m;
   };
 
   /// A leg the sweep would send or settle: queued or unknown on a token the audit has not stopped, a claim it retries,
@@ -9796,7 +10076,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// standing indexes' fronts and the pools with open orders.
   func kick<system>() {
     meterCycles();
-    if (sweepWork()) armAt<system>(sweepSlot, now() + SWEEP_NS, sweepJob);
+    switch (sweepNext()) {
+      case (?t) armAt<system>(sweepSlot, Nat64.max(t, now() + TICK_NS), sweepJob);
+      case null {};
+    };
     switch (pendingSettings) {
       case (?ps) armAt<system>(sweepSlot, Nat64.max(ps.at, now() + TICK_NS), sweepJob);
       case null {};
@@ -9809,24 +10092,29 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?t) armAt<system>(standingSlot, Nat64.max(t, now() + TICK_NS), standingJob);
       case null {};
     };
+    // a wake-up time already passed and no handler ran it: the IC may have used it up (setWake); place it again
+    if (wakeAt <= now()) setWake<system>(nextWake());
   };
 
   func sweepJob() : async () {
-    try { await sweep() } catch (_) {};
+    try { await* sweepPass() } catch (_) {};
     kick<system>();
   };
   func roundJob() : async () {
-    try { await clearPass() } catch (_) {};
+    costRoundPasses += 1;
+    try { await* clearPassDo() } catch (_) {};
     kick<system>();
   };
   func standingJob() : async () {
-    try { await standingTimer() } catch (_) {};
+    costStandingPasses += 1;
+    try { await* standingTimerDo() } catch (_) {};
     kick<system>();
   };
   /// The housekeeping timer: the duties that keep time rather than wait on work, then the audit of every listed token
   /// (the reads started at once), with a kick before the reads and after.
   func housekeepingJob() : async () {
     housekeepingRuns += 1;
+    costHousekeeping += 1;
     meterCycles();
     pruneSearches();
     ignore activateDue();
@@ -9839,10 +10127,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     compactSweep();
     historyCandleCursor := H.closeDue(candleLog, openCandles, now() / 1_000_000_000, historyCandleCursor, 500);
     ignore rebuildHints();
+    tryAudit();
     kick<system>();
-    let reads = List.empty<async ()>();
-    for (tk in Map.keys(tokens)) List.add(reads, auditToken(tk));
-    for (f in List.values(reads)) { try { await f } catch (_) {} };
+    // the books check of every listed token, one after another in this message (no message of its own each)
+    for (tk in Iter.toArray(Map.keys(tokens)).values()) { try { await* auditTokenDo(tk) } catch (_) {} };
     kick<system>(); // an audit that stopped a token's payouts, or found none, changes what the sweep has to do
   };
 
@@ -9858,6 +10146,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// The exchange is low on cycles: entries that bring money in or add work are refused (E_LOW_CYCLES) until it is
   /// topped up; exits, payouts, the sweep, reads and governance go on.
   func lowCycles() : Bool { Cycles.balance() < cyclesReserve };
+  /// Work due DOOR_LATE_NS ago or earlier has not run: a pass, a round, the standing check or a settings change.
+  /// While it is so, anyone may call a maintenance door (inspect); otherwise only governance.
+  transient let DOOR_LATE_NS : Nat64 = 120_000_000_000;
+  func behind() : Bool {
+    let n = now();
+    if (n < DOOR_LATE_NS) return false;
+    let late = n - DOOR_LATE_NS;
+    func past(o : ?Nat64) : Bool { switch o { case (?t) t <= late; case null false } };
+    past(sweepNext()) or past(roundsNext()) or past(standingNext()) or (switch (pendingSettings) {
+      case (?ps) ps.at <= late;
+      case null false;
+    });
+  };
   let ENTRY_CYCLES_MSG = "the exchange is low on cycles and takes no new deposits until it is topped up; withdrawals, cancels and claims still work";
   /// The cycles meter: lowSince marks when the balance first fell under twice the reserve.
   func meterCycles() {
@@ -9868,6 +10169,18 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   // On install and on every upgrade: the hints and the index from the state, every duty armed, housekeeping set.
   transient let _hints = rebuildHints();
+  // every open pull and every payout the sweep would work, on the schedule and due at once
+  transient let _tries = do {
+    let n = now();
+    for (id in Map.keys(openPulls)) tryAt(id, n, 0);
+    for (id in Map.keys(openLegs)) {
+      switch (Map.get(legs, Nat.compare, id)) {
+        case (?g) { if (legActionable(g)) tryAt(id, n, 0) };
+        case null {};
+      };
+    };
+    true;
+  };
   transient let _armed = do { housekeepingAt := now() + HOUSEKEEPING_NS; kick<system>(); setWake<system>(nextWake()); true };
 
   // ── Ingress gate ────────────────────────────────────────────────────────────────────────
@@ -10006,20 +10319,25 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #ledgerAudits : () -> ();
       #ledgerSendRefusals : () -> ();
       #sweepMeter : () -> ();
+      #costMeter : () -> ();
       #getLaunchControl : () -> ();
       #paidRead : () -> PaidRead;
       #paidHistoryRead : () -> HistoryRead;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #costMeter _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {
         not Principal.isAnonymous(caller) and arg.size() <= 4_096;
       };
       // maintenance anyone may run; none takes an argument
-      case (#activateSettings _ or #forwardDaoFees _ or #runSweep _ or #clearRounds _) arg.size() <= 64;
+      // maintenance doors: governance, or anyone while the exchange is behind (work due DOOR_LATE_NS ago has not run);
+      // none takes an argument. A refused call costs the exchange nothing.
+      case (#activateSettings _ or #runSweep _ or #clearRounds _) arg.size() <= 64 and (isGov(caller) or behind());
+      // fee forwarding: also anyone while a forward is due (forwardSec), which one call ends
+      case (#forwardDaoFees _) arg.size() <= 64 and (isGov(caller) or forwardDue() or behind());
       // governance's doors and the validators of its proposals
       case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_set_position_cap _ or #dao_announce_upgrade _ or #dao_open_upgrade_now _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_set_position_cap _ or #validate_dao_announce_upgrade _ or #validate_dao_open_upgrade_now _ or #validate_dao_settings _) isGov(caller);
       // paidRead is for canisters only: users read the queries, which are free

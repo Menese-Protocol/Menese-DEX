@@ -67,8 +67,10 @@ orders, standing orders, and token launches on a bonding curve.
 - **The payment journal.** Each request is a row. Its pulls (`icrc2_transfer_from`) are written before they are sent,
   each with a memo and a fixed `created_at_time`. Nothing else is written until the payment has arrived; the request
   then commits in one step with no `await`, after checking its price limit and minimum again. Payouts are legs, sent
-  the same way. While a pull, payout or watch is waiting, a timer sweeps every 5 s and sends at most 100 rows' pulls
-  and 200 legs a sweep. An attempt whose
+  the same way. Each pull and payout has its own next try: 5 s after it is written, then 30 s, 2 min, 5 min, 15 min
+  and every 30 min while the ledger refuses it or does not answer. A sweep runs when the first of them is due, takes at
+  most 100 rows' pulls and 200 legs, and works them in lanes: one message works its items one after another, at most
+  16 lanes a sweep, one for each 300 B of balance above 2 TC. An attempt whose
   outcome was not seen is settled from the ledger's blocks before anything is sent again, and a refusal is believed
   only when the blocks show no transfer. A leg that cannot be paid becomes a claim (`takeClaim`). For a token whose
   ledger module is not on `ledgerModules`, a payout in doubt is never sent again automatically: the token's breaker
@@ -105,7 +107,15 @@ orders, standing orders, and token launches on a bonding curve.
   audit of every listed token, fee forwarding, journal retention, the cycles meter). The sweep, each pool's round
   clear and the standing-order check are one-off timers, set by the work that needs them (a pull or payout waiting, a
   round's due time, a price move or an order's due time or expiry) and set again from stored state after an upgrade. An
-  idle exchange runs 144 timer messages a day. `meters()` shows each timer, its runs and when it is next due.
+  idle exchange runs 144 timer messages a day. `meters()` shows each timer, its runs and when it is next due;
+  `costMeter()` counts the wake-ups, lanes, rows, payouts and passes of each kind.
+- **Maintenance calls.** `runSweep` and `clearRounds` do their work for governance at any time and for any other
+  caller only while the exchange is behind (a sweep, round, standing check or setting due more than 120 s ago); at
+  other times they return at once. The ingress inspect admits these two and `activateSettings` from a caller other
+  than governance only while the exchange is behind, and `forwardDaoFees` also while a forward is due, so a refused
+  message costs the exchange nothing. `activateSettings` from governance also makes every waiting pull and payout due
+  at once. After a top-up, one such call, or any update call, sets the exchange's wake-up again if the IC used it up
+  while the balance was at the freezing line.
 - **Cycles reserve.** When the balance is below `cyclesReserve`, every entry that takes a deposit or adds work (swap,
   adding liquidity, launches and launch buys, listing, standing orders) is refused with `E_LOW_CYCLES`, before
   anything is pulled. Exits, payouts, claims, cancels, reads and governance keep working. `meters().cycles.refusing`

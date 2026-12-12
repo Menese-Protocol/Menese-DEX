@@ -2,8 +2,8 @@
   B_ROOT=<tree> python3 test/plants/timer_not_rearmed_postupgrade.py"""
 import os
 p = os.path.join(os.environ['B_ROOT'], 'src/Exchange.mo'); s = open(p).read()
-a = '  transient let _armed = do { kick<system>(); true };\n'
-b = ''
+a = '  transient let _armed = do { housekeepingAt := now() + HOUSEKEEPING_NS; kick<system>(); setWake<system>(nextWake()); true };'
+b = '  transient let _armed = do { housekeepingAt := now() + HOUSEKEEPING_NS; setWake<system>(nextWake()); true };'
 assert s.count(a) == 1
 s = s.replace(a, b)
 open(p, 'w').write(s)

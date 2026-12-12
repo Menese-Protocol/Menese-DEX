@@ -803,6 +803,30 @@ round clears within 90 s, and the order then fills with every clear on time. Mut
 (2). `a61_idle.py` measures the cycles burned and the timer messages over 1,200 s at one-second steps: idle, with one
 standing order, and with one round order.
 
+### Fewer messages (`test/py/fewer_messages.py`, `test/py/wake_walk.py`)
+
+Pass: 3 of 3 lines of `fewer_messages.py` and the walk. (1) `backoff`: a pull the ledger answers "busy" for 7,200 s of
+clock, with no call to the exchange: the ledger counts 8 to 11 calls of the pull (the swap's own attempt, then 5 s,
+5 s, 30 s, 2 min, 5 min, 15 min and every 30 min), the exchange wakes at most 30 times (`costMeter().wakes`), and the
+pull is credited at its next try once the ledger answers, with one block. (2) `doors`: with nothing behind, 250
+ingress calls each of `runSweep`, `clearRounds`, `activateSettings` and `forwardDaoFees`, from the anonymous principal
+and 249 others, are all refused by the inspect; the state hash is unchanged and the balance falls by at most 1 M
+cycles; governance's calls go through. (3) `trap`, on the probe build `test/probes/lane_trap.py` (`labTrapRow`,
+governance only) with `maxInFlightPerToken` 1, so a token's items share one lane: of three held swaps the middle row
+traps at the start of its work; within 600 s the other two are credited (the lane's items are worked alone at their
+next try) and over the next 3,600 s the marked row's lane traps at most 3 times; unmarked, it is credited by its next
+try plus 60 s; one block per pull, `blockcheck` 0 findings, books equal. The walk, `wake_walk.py`, runs on the probe
+build `test/probes/cycles_burn.py` (`labBurn`, governance only): the balance is burned to 1,000 B, 995 B, ... 0 B above
+the freezing reserve with the threshold at its value (30 days), and at each step the clock goes to the next wake-up.
+A step with no wake-up is a stop: 2,000 B are added; the stop is "back" when the exchange wakes by itself within 30 s,
+"revived" when it does not and, past the doors' 120 s, one call (anonymous `runSweep`, governance `activateSettings`,
+anonymous `clearRounds`, in turn) brings the wake-ups back with no further call. RED: a stop neither back nor revived.
+After the walk the held pull is credited at its next try. Measured: the IC uses up a global timer that comes due while
+the balance is 164 to 165 B above the reserve, without running it (a canister whose handler only counts and re-arms
+loses it at the same point); below that the timer is held and runs after the top-up. Mutation tests, each red:
+`backoff_flat` (1), `door_open_to_anyone` (2), `lane_suspects_off` (3, on the probe build), `wake_not_replaced` (the
+walk, on the probe build).
+
 ### The large-order default (`test/py/a61_large.py`)
 
 Pass: 3 of 3 lines. (1) A fresh install has `largeOrderBps` 500 and `daoFeeDen` 5; the validator refuses 9 and 1001

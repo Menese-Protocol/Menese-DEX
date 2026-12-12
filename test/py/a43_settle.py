@@ -41,8 +41,10 @@ def line(k, ok, why=''):
 
 
 def steps(e, k, dt=6):
+    """k wake-ups of the exchange: each step is dt seconds, or the time to the exchange's next try of a pull or payout
+    when that is later (a module with per-item next tries waits its back-off; time passes until then)."""
     for _ in range(k):
-        e.p.advance_time(dt * SEC); e.run(3)
+        e.p.advance_time(max(dt * SEC, e.settle_step(False))); e.run(3)
 
 
 def to_alt(e, t1, users):

@@ -47,7 +47,10 @@ def setup(archive=None):
     return e, t0, e.icp, e.q(e.x, 'listPools')[0]['id']
 
 
-def sweep(e, ticks=700): e.p.advance_time(6 * 10 ** 9); e.run(ticks)
+def sweep(e, ticks=700):
+    """One sweep that works the item: 6 s, or the time to the exchange's next try of a pull or payout when that is later
+    (a module with per-item next tries searches at each try of the item; the bounds below count those searches)."""
+    e.p.advance_time(max(6 * 10 ** 9, e.settle_step(False))); e.run(ticks)
 
 
 def newest_row(e):
