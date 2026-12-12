@@ -305,12 +305,15 @@ def case_main(kind, applied, upgrade=False):
 
 
 def case_above():
-    """S-5 on ICP form: a matching transfer lands above the tip the search began from. The released ledger cannot
-    hold a call back and then apply it (a call either runs within rounds or expires before it runs), so the item is made
-    absent (its call expired unrun), and once its search has begun, the user sends the exact transfer the pull
-    expects: from the user to the exchange, the pull's amount and memo. The ICP match takes a transfer for a pull,
-    as the ICRC-3 match does. The 30,000 filler blocks go on while the exchange is stopped; it is started past both
-    windows, and its first sweep (20,000 blocks) begins the search without ending it."""
+    """S-5 on ICP form, under strict matching. The released
+    ledger cannot hold a call back and then apply it (a call either runs within rounds or expires before it runs), so
+    the item is made absent (its call expired unrun), and once its search has begun, the user sends a transfer that
+    looks like the pull: from the user to the exchange, the pull's amount and memo, above the tip the search began
+    from. A pull is only ever the exchange's own transfer_from, so this transfer is never taken for it: the pull ends
+    failed ("moved no money"), the books do not move, the ledger holds exactly the transfer above the books, and the
+    ledger audit records it as a surplus and stops nothing (governance can return it). The 30,000 filler blocks go on
+    while the exchange is stopped; it is started past both windows, and its first sweep (20,000 blocks) begins the
+    search without ending it."""
     e, t0, icp, pid = setup()
     p1, p2 = [], []
     rid, item, notes = unknown_item(e, t0, icp, pid, 'pull', False, while_stopped=lambda e, iid: ({'tip': e.filler(F1, F2, 30_000)}, None))
@@ -329,10 +332,33 @@ def case_above():
     out.update({'tip_before': tip, 'after_first_search': s1, 'late_transfer': str(r)[:80], 'states': states})
     if 'Ok' not in r: p1.append(f'the late transfer was refused: {r}')
     elif s1.startswith('credited') or s1.startswith('failed'): p1.append(f'the search ended in its first sweep ({s1}), before the transfer')
-    elif not states[-1].startswith('credited'): p1.append(f'ends {states[-1]}: the transfer above the starting tip was not found')
+    elif not states[-1].startswith('failed'): p1.append(f'ends {states[-1]}: a transfer the user sends is never the pull (strict matching), so the pull must end failed')
     e.settle()
     if len(memo_on_chain(e, icp, 'pull', g['id'])) != 1: p2.append('the pull\'s memo is not on exactly one block')
-    end(e, p2)
+    # proof 2, the ledger's own blocks: the one block with the pull's memo is the user's transfer, which the exchange
+    # never sent; every other block matches, and the books match the ledger for every token but ICP, where the ledger
+    # holds exactly the user's transfer above the books
+    itxt = icp.to_str() if hasattr(icp, 'to_str') else str(icp)
+    own = f'unknown exchange memo on the ledger: kind {hex(BC.PULL)} id {g["id"]}'
+    found, _ = BC.reconcile(e)
+    if own not in found: p2.append(f'the user\'s transfer is not seen on the ledger as a block the exchange did not send: {found[:3]}')
+    surplus = f'token {itxt[:5]}: books '
+    for f in found:
+        if f == own: continue
+        if f.startswith(surplus) and ' != balance from blocks ' in f:
+            bk, bl = (int(x) for x in f[len(surplus):].split(' != balance from blocks '))
+            if bl - bk == g['amount']: continue  # exactly the user's transfer, which the exchange never books
+        p2.append(f)
+    for tok, (led, total, *_rest) in e.books_check().items():
+        want = g['amount'] if tok == itxt else 0
+        if led - total != want: p2.append(f'{tok}: ledger {led} - books {total} = {led - total}, expected {want}')
+    # proof 1, the exchange's own view: the audit records the surplus and stops nothing
+    e.p.advance_time(2 * 3600 * 10 ** 9); sweep(e); sweep(e)
+    la = e.q(e.x, 'ledgerAudits')
+    verdict = next((a['verdict'] for t, a in la['audits'] if (t.to_str() if hasattr(t, 'to_str') else str(t)) == itxt), None)
+    out.update({'audit_verdict': verdict, 'payouts_stopped': [str(x) for x in la['payoutsStopped']]})
+    if verdict != f'surplus {g["amount"]}': p1.append(f'audit verdict for ICP {verdict!r}, expected surplus {g["amount"]}')
+    if la['payoutsStopped']: p1.append(f'the audit stopped payouts: {la["payoutsStopped"]}')
     return out, p1, p2
 
 

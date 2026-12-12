@@ -427,7 +427,11 @@ One seeded world with finished rows, rows with claims, unknown legs and open pul
 - Proof 2, independent: the chain recomputed from the receipts the test saved equals the canister's; `blockcheck.py`
   matches every ledger block to a memo id, compacted rows included.
 - Release: faults off, held calls released, one claim taken; those rows finish and are compacted in turn, and the
-  chain still equals the test's.
+  chain still equals the test's. The snapshot is taken once every held row but the claim not taken has finished (at
+  most 3 h): held work resumes on its own back-off, and the time it took is recorded (`release_settled_min`), not
+  judged here (the drain lines judge speed).
+- Upgrade: to the steady module (`XC_UPGRADE_WASM`), since a build with a one-way migration upgrades only from older
+  builds. Governance's doors (`validate_dao_settings`, `activateSettings`) are called as governance.
 - **Pass:** 0 findings in both proofs. Broken version: `test/plants/retention_compact_claims.py` (a claim leg counts as
   final): red in both proofs.
 
@@ -470,7 +474,7 @@ bytes before the item cap. A probe is expected green, unlike a plant.
 | A2-1 | 1,000 seeded accounts' identifiers, computed by `src/IcpBlocks.mo` in a canister (`test/harness/IcpIdHarness.mo`), in Python from the ICP ledger documentation, and by the ICP ledger's own `account_identifier` | all three agree | `test/plants/icp_id_crc_le.py` (CRC32 written little-endian): 1,000 findings |
 | A2-2 | `swap` against DFINITY's ICP ledger (`test/py/icpx.py`: the released wasm, at its id on an NNS subnet) | credited and paid, `blockcheck` 0 findings | |
 | A2-3 | `archive`, `archive_down`: the item's block archived, and the archive stopped | found in the archive; unknown while the archive is down, then settled | `test/plants/icp_no_archive.py`: unknown for good |
-| A2-4 | the S lines on ICP form, with 61,000 filler transfers | as S-1 to S-6 | `test/plants/search_restart.py` |
+| A2-4 | the S lines on ICP form, with 61,000 filler transfers | as S-1 to S-6, except S-5: the ICP ledger cannot hold a call and apply it late, so the late transfer is the user's own, and under strict matching it is never the pull: the pull ends failed, the books do not move, the ledger holds exactly that transfer above the books, and the audit records `surplus <amount>` and stops nothing | `test/plants/search_restart.py` |
 
 ### Cancels, governance doors, launch fee floor, fee forwarding, returned money (B1 to B5)
 

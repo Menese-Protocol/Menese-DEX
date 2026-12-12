@@ -150,9 +150,10 @@ def main(run_dir, wasm):
                          if any(l.get('state') == 'sending' for l in ((e.q(e.x, 'getRow', (Nat, rid)) or [{}])[0].get('legs') or []))), None)
     if held_leg_row is None: f1('setup: no row with a payout held in flight')
     INFO['held'] = {'pull_row': held_pull_row, 'leg_row': held_leg_row, 'claim_rows': claim_rows}
-    # retentionSec 1 day through the DAO path; 0 and 91 days refused by the validator
+    # retentionSec 1 day through the DAO path; 0 and 91 days refused by the validator, which governance calls (the
+    # validate_dao_* doors are governance's only, as the dao_* doors)
     for bad in (0, 91 * DAY):
-        st, rb = raw(e, who(999), 'validate_dao_settings', didc_enc(did, '(Change)', f'(record {{ retentionSec = opt {bad} }})'))
+        st, rb = raw(e, GOV, 'validate_dao_settings', didc_enc(did, '(Change)', f'(record {{ retentionSec = opt {bad} }})'))
         if st != 'ok' or 'Err' not in str(dec(rb)): f1(f'validate_dao_settings accepted retentionSec {bad}: {st} {rb if st != "ok" else dec(rb)}')
     st, rb = raw(e, GOV, 'dao_settings', didc_enc(did, '(Change)', f'(record {{ retentionSec = opt {DAY} }})'))
     if st != 'ok': f1(f'dao_settings retentionSec: {rb}')
@@ -164,7 +165,7 @@ def main(run_dir, wasm):
     from lessons import rts
     heap_before = rts(e)
     e.p.advance_time((e.q(e.x, 'getSettings')['settingsDelaySec'] + 10) * 10 ** 9); e.run(4)
-    e.call(U, e.x, 'activateSettings')
+    e.call(GOV, e.x, 'activateSettings')  # a maintenance door: governance's (or anyone's while the exchange is behind)
     if e.q(e.x, 'getJournal')['retentionSec'] != DAY: f1(f'retentionSec after the delay: {e.q(e.x, "getJournal")}')
     INFO['snapshot_rows'] = len(S)
     fin = sorted(rid for rid, (r, ps) in S.items() if finished(r, ps))
@@ -212,7 +213,8 @@ def main(run_dir, wasm):
     findings = [x for x in findings if 'unfinished' not in x]   # the held pull and leg are open by design here
     if findings: f2(f'blockcheck: {findings[:5]}')
     # the upgrade keeps every answer and the chain
-    e.stop_upgrade_start(wasm=wasm)
+    # a build with a one-way migration upgrades only from older builds: it goes to its steady twin (XC_UPGRADE_WASM)
+    e.stop_upgrade_start(wasm=os.environ.get('XC_UPGRADE_WASM') or wasm)
     A2 = answers(e, list(S) + failed_rows)
     # Principal objects compare by identity in the agent library: compare the printed answers
     if {r: str(v) for r, v in A2.items()} != {r: str(v) for r, v in A.items()}:
@@ -232,7 +234,7 @@ def main(run_dir, wasm):
         st, rb = raw(e, GOV, 'dao_settings', didc_enc(did, '(Change)', f'(record {{ retentionSec = opt {sec} }})'))
         if st != 'ok': f1(f'dao_settings retentionSec {sec}: {rb}')
         e.p.advance_time((e.q(e.x, 'getSettings')['settingsDelaySec'] + 10) * 10 ** 9); e.run(4)
-        e.call(U, e.x, 'activateSettings'); tick(e, 2)
+        e.call(GOV, e.x, 'activateSettings'); tick(e, 2)
         if e.q(e.x, 'getJournal')['retentionSec'] != sec: f1(f'retentionSec not {sec}: {e.q(e.x, "getJournal")["retentionSec"]}')
     set_retention(90 * DAY)
     compacted_before_release = e.q(e.x, 'getJournal')['compacted']
@@ -244,8 +246,16 @@ def main(run_dir, wasm):
     tick(e, 120)
     tk = e.call(V, e.x, 'takeClaim', (Nat, claims[0]['id']), (Opt(Account), [])) if claims else {'err': 'no claim'}
     if 'ok' not in tk: f1(f'takeClaim: {tk}')
-    tick(e, 60)
-    S2 = snapshot(e)
+    # Held work that waited through the outage resumes on its own back-off (a payout found unknown searches, then
+    # sends: up to two 30-min steps), so the snapshot waits until every row but the claim not taken has finished,
+    # at most 3 h. How long that took is recorded; how fast a backlog drains is test/py/drain.py's to judge.
+    for waited in range(0, 181):
+        S2 = snapshot(e)
+        if held_pull_row not in S2 and all(finished(*S2[rid]) for rid in S2 if rid != claim_rows[1]): break
+        tick(e, 10)
+    else:
+        f1(f'held work not finished 3 h after the release: {sorted(r for r in S2 if r != claim_rows[1] and not finished(*S2[r]))}')
+    INFO['release_settled_min'] = 12 + waited   # the 120 ticks of 6 s before the claim, then 1-min steps
     if e.q(e.x, 'getJournal')['compacted'] != compacted_before_release: f1('rows compacted while retention was 90 days')
     # the held pull: released more than a day after it was made, the ledger refuses it as too old; the
     # exchange then finds no block with its memo and the row is removed whole (design point 1)

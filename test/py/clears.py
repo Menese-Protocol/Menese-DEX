@@ -6,7 +6,8 @@ order waits in its pool's round). Time is held while the orders go in, then set 
 the replica advances one round at a time (no time passes, so only the first timer tick starts a pass), and the
 exchange is read between rounds.
 cases:
-  guard    two clearRounds calls are submitted in the round the timer's pass starts (A1-2)
+  guard    two clearRounds calls are submitted by governance in the round the timer's pass starts (A1-2; clearRounds
+           is a maintenance door: governance's, or anyone's while the exchange is behind)
   breaker  once the pass has cleared some rounds and before it reaches the last due pool A, the DAO stops A (A1-3,
            the still-due re-check)
   cancel   A holds a single order. Once the pass has started and before it reaches A, that order is cancelled and a
@@ -96,7 +97,7 @@ def case_guard():
     pids = list(placed)
     p1, p2 = [], []
     go(e, due)
-    msgs = [e.submit(TR[0], e.x, 'clearRounds'), e.submit(TR[1], e.x, 'clearRounds')]
+    msgs = [e.submit(GOV, e.x, 'clearRounds'), e.submit(GOV, e.x, 'clearRounds')]
     k = drain(e, pids)
     m = meters(e)
     out = {'case': 'guard', 'pools': len(pids), 'orders': ORDERS, 'rounds_run': k, 'meters': m, 'replies': [str(e.status(x))[:80] for x in msgs]}
