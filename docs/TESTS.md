@@ -876,6 +876,29 @@ see rounds as they were written for.
 Proof M9 is unchanged by the rule: a round's band is still three times the fee, and the rest that ends an order trades
 before the batch, so no member of the batch shares its price.
 
+### Opening at the market price (`test/py/pool_open_market.py`)
+
+A new pool of two coins that both have a market price opens at that price, read when it opens (`openAtMarket`); the
+price the opener names counts only when a coin of the pair has none, and then the first deposit sets it. A coin has a
+market price when it is a dollar coin, a feed asset, the pool fee token with its MENES/ICP pool set, or priced by one of
+the exchange's own pools. The price must be read within `priceMaxAgeSec`, or the opening is refused with nothing taken:
+an old price is never used, nor the opener's. After a reading that missed, the next one waits 60 s, doubling with each
+further miss up to `priceMaxAgeSec`. Run with `XC_WASM`.
+
+| Line | Check | Pass | Broken version |
+|---|---|---|---|
+| 1 | ICP + dollar coin, opener names ICP at $1.20, feed $2.00 | opens at the price computed from the two market prices (Python reference from the same integers), not the opener's | `test/plants/pom_market_ignored.py` (the opener's price) |
+| 2 | the same pair at another fee level, opener names $5.00 | opens at the market price | `pom_market_ignored.py` |
+| 3 | MENES + dollar coin, opener names MENES at $1.00 | opens at MENES's market price (MENES/ICP pool times ICP's rate) | `pom_market_ignored.py` |
+| 4 | ICP + X and X + Y (X, Y without a market price) | open at exactly the opener's price | — |
+| 5 | the feed failed 400 s ago | ICP + dollar coin and MENES + dollar coin refused at entry ("the market price of ICP / MEN could not be read"), nothing written, no balance moved, no pool; within 60 s of the last miss, still refused with no new read; after it, opens at the market price | `pom_market_ignored.py`, `pom_stale_ok.py` (an old price is used), `pom_no_retry.py` (a miss waits `priceMaxAgeSec`) |
+| 6 | a feed that never answered | ICP + dollar coin refused; dollar coin + X opens at the opener's price | `pom_availability_only.py` (a coin counts as priced only while a price is at hand) |
+| 7 | the MENES/ICP pool paused | MENES + dollar coin refused | `pom_availability_only.py` |
+| 8 | openings tried every 30 s for 10 minutes on a feed that stays down | the feed read 4 times, at 0, 60, 180 and 420 s | `pom_retry_flat.py` (a miss always waits 60 s) |
+
+`test/py/pool_open_fee.py` line 11 opens ICP + an unknown coin on the failed feed (the fee still uses the last rate);
+a pair of two market-priced coins is refused there, as line 5 above.
+
 ## Formal checks
 
 ### SMT (`proofs/smt/`)

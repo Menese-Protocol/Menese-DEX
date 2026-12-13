@@ -16,8 +16,9 @@ Each line is a case; every case ends with the books equal to the ledgers.
   8  two openings of one pair at once: one pays, the other joins and gets the fee back; the DAO book grows by one fee;
   9  an opening refused at its commit (a breaker comes on while its deposit is still arriving) returns the fee;
   10 adding to a pool and increaseLiquidity pay no fee;
-  11 a failed feed read keeps the last rate; a world whose feed never answers charges the fallback, and the dollar
-     coin's least value still holds;
+  11 a failed feed read keeps the last rate for the fee (ICP + an unknown coin, which opens at the opener's price; a
+     pair of two market-priced coins is refused on an old price, test/py/pool_open_market.py line 5); a world whose
+     feed never answers charges the fallback, and the dollar coin's least value still holds;
   12 the bounds: MENES pumped 10x on the MENES/ICP pool charges the floor, dumped 10x the ceiling; a paused or thin
      (ICP side under $5,000) MENES/ICP pool charges the fallback;
   13 a fee of $0 charges nothing and the quote has no fee;
@@ -303,7 +304,7 @@ def main():
     e.call(GOV, e.xrc, 'setFailing', (Bool, True))
     e.p.advance_time(400 * 10 ** 9); e.run(2)
     k0, d0 = e.xrc_calls(), e.dao('MEN')
-    r = e.open(A, 'ICP', 'USD', 600)
+    r = e.open(A, 'ICP', 'Y', 600, tier=10000)
     done(e, r)
     line(11, 'ok' in r and e.xrc_calls() == k0 + 1 and e.dao('MEN') - d0 == want and e.books_ok(), (r, e.xrc_calls(), e.dao('MEN') - d0))
     e.call(GOV, e.xrc, 'setFailing', (Bool, False))
