@@ -59,7 +59,7 @@ def main(run_dir):
     t0, t1 = e.ledgers
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, 10000 * E, 10000 * E)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10, roundSec=300)
+    e.set_settings(roundSec=300); e.large_orders(10, 10)
     state = {'pull': None, 'round': None}
 
     def ensure():

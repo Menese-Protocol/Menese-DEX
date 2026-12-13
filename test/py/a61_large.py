@@ -6,6 +6,13 @@ Lines:
     the squared price) fills at once: its receipt is committed without a round, and the pool's price moved 490 bps;
   3 on an identical pool, a swap moving the price 5.1% (moveBps 510) is placed in the pool's batch round, and fills at
     the round's clear.
+  On a build with the two-round rule (2026-12-13, getRoundSettings) the price-move line is retired and the lines read:
+  1 largeOrderBps stays in the settings record at 500 and any change naming it is refused as retired; roundEntryBps
+    5000 and maxRounds 2 at a fresh install, their bounds kept (roundEntryBps 10..9000, maxRounds 1..50);
+  2 on a full-range pool of 1,000 and 1,000, a swap whose output is 48.5% of the reserve of the coin it takes fills at
+    once (committed, no round);
+  3 on an identical pool, a swap taking 51.5% is placed in the pool's round and fills at the round's clear.
+  The two-round rule itself is test/py/rounds_cap.py.
   XC_WASM=<module> python3 test/py/a61_large.py <run_dir>"""
 import json, math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,8 +41,20 @@ def gross_for(bps, liquidity):
     return math.ceil(net * 1_000_000 / (1_000_000 - FEE)) + 1
 
 
+class DefaultRounds(Env):
+    """a world installed with the built-in large-order settings, not the harness's ROUNDS_COMPAT"""
+    def rounds(self): return {'roundEntryBps': 5000, 'maxRounds': 2}
+
+
+def gross_for_share(share, liquidity):
+    """the input of token1 whose output on a full-range pool at price 1 is `share` of its token0 reserve (fee on top):
+    out = L x / (L + x) for net input x, so x = L s / (1 - s)"""
+    net = math.ceil(liquidity * share / (1 - share))
+    return math.ceil(net * 1_000_000 / (1_000_000 - FEE)) + 1
+
+
 def pool_world(lp, u):
-    e = Env(2, [lp, u])
+    e = DefaultRounds(2, [lp, u])
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, 1000 * E, 1000 * E)
     e.settle(30, hold=False)
     pid = e.q(e.x, 'listPools')[0]['id']
@@ -49,24 +68,37 @@ def main(run_dir):
     lp, u = who(6200), who(6201)
     e, pid, t0, t1, pz = pool_world(lp, u)
     s = e.q(e.x, 'getSettings')
+    two_round = e.built_with('getRoundSettings')
     line(1, s['largeOrderBps'] == 500 and s['daoFeeDen'] == 5, f'largeOrderBps {s["largeOrderBps"]}, daoFeeDen {s["daoFeeDen"]}')
-    for v, want in ((9, 'Err'), (10, 'Ok'), (1000, 'Ok'), (1001, 'Err')):
-        got = validation(e, 'dao_settings', didc_enc('(Change)', f'(record {{ largeOrderBps = opt {v} }})'))
-        line(1, got[0] == want, f'largeOrderBps {v}: {got}')
+    if two_round:
+        rs = e.q(e.x, 'getRoundSettings')
+        line(1, rs['current'] == {'roundEntryBps': 5000, 'maxRounds': 2} and rs['pending'] == [], f'getRoundSettings {rs}')
+        for v in (10, 500, 1000):
+            got = validation(e, 'dao_settings', didc_enc('(Change)', f'(record {{ largeOrderBps = opt {v} }})'))
+            line(1, got[0] == 'Err' and 'retired' in str(got[1]), f'largeOrderBps {v}: {got}')
+        for f, v, want in (('roundEntryBps', 9, 'Err'), ('roundEntryBps', 10, 'Ok'), ('roundEntryBps', 9000, 'Ok'), ('roundEntryBps', 9001, 'Err'),
+                           ('maxRounds', 0, 'Err'), ('maxRounds', 1, 'Ok'), ('maxRounds', 50, 'Ok'), ('maxRounds', 51, 'Err')):
+            got = validation(e, 'dao_settings', didc_enc('(Change)', f'(record {{ {f} = opt {v} }})'))
+            line(1, got[0] == want, f'{f} {v}: {got}')
+    else:
+        for v, want in ((9, 'Err'), (10, 'Ok'), (1000, 'Ok'), (1001, 'Err')):
+            got = validation(e, 'dao_settings', didc_enc('(Change)', f'(record {{ largeOrderBps = opt {v} }})'))
+            line(1, got[0] == want, f'largeOrderBps {v}: {got}')
 
-    # 2: 4.9% fills at once
+    # 2: under the line, it fills at once
     L = pz['liquidity']
-    a = gross_for(490.5, L)
+    a = gross_for_share(0.485, L) if two_round else gross_for(490.5, L)
     s0 = pz['sqrtPriceX96']
     r = e.swap(u, t1, a, [pid], t0)
     st = r.get('ok', {}).get('stage', '')
     s1 = e.pool(pid)['sqrtPriceX96']
-    line(2, 'ok' in r and not st.startswith('in round') and move_bps(s0, s1) == 490 and not e.q(e.x, 'getRound', (Nat, pid)),
+    moved = (two_round or move_bps(s0, s1) == 490)
+    line(2, 'ok' in r and not st.startswith('in round') and moved and not e.q(e.x, 'getRound', (Nat, pid)),
          f'input {a}: stage {st!r}, moved {move_bps(s0, s1)} bps')
 
-    # 3: 5.1% goes to the round
+    # 3: past the line, it goes to the round
     e, pid, t0, t1, pz = pool_world(lp, u)
-    a = gross_for(510.5, pz['liquidity'])
+    a = gross_for_share(0.515, pz['liquidity']) if two_round else gross_for(510.5, pz['liquidity'])
     s0 = pz['sqrtPriceX96']
     r = e.swap(u, t1, a, [pid], t0)
     st = r.get('ok', {}).get('stage', '')

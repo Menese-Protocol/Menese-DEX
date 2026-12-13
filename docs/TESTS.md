@@ -849,6 +849,33 @@ and accepts 10 and 1000. (2) On a full-range pool of 1,000 and 1,000, a swap mov
 squared price) fills at once. (3) On the same pool, a swap moving it 5.1% waits in the pool's round and fills at the
 clear.
 
+On a build with the two-round rule (`getRoundSettings`) the lines read: (1) `largeOrderBps` stays in the settings
+record at 500 and every change naming it is refused as retired; `roundEntryBps` 5,000 and `maxRounds` 2 at a fresh
+install, the validator refuses `roundEntryBps` 9 and 9,001 and `maxRounds` 0 and 51 and accepts 10, 9,000, 1 and 50;
+(2) a swap taking 48.5% of the reserve of the coin it takes out fills at once; (3) one taking 51.5% waits for the round.
+
+### Large orders and the two-round rule (`test/py/rounds_cap.py`)
+
+An order is large when its output from the first pool is at least `roundEntryBps` of that pool's reserve of the coin
+taken out. At its `maxRounds`-th clear, its rest trades first, as its own swap, to the order's own price limit; the
+round's batch runs after it, and anything past the limit comes back. Run with `XC_WASM`, `XC_UPGRADE_WASM` (its steady
+twin) and `XC_OLD_WASM` (the build before the rule). The other harnesses install with `ROUNDS_COMPAT` (test/py/xc.py:
+an order taking 2.4% of a side is large, which on an even range is the retired 5% move, and up to 50 rounds), so they
+see rounds as they were written for.
+
+| Line | Check | Pass | Broken version |
+|---|---|---|---|
+| 1 | 48.5% and 51.5% of the reserve; the 60% order with `roundEntryBps` 9,000 | at once; in the round; at once | `test/plants/rc_entry_from_input.py` (the share is taken on the input) |
+| 2 | a 60% order on a pool of 1,000 and 1,000 | carried after the first clear (rounds 1); done after the second, one output leg, no carry, no round open; output the instant swap's less at most 2 units; balances equal legs; books equal | `test/plants/rc_max_rounds_fixed.py` (a fixed 50 rounds) |
+| 3 | the same order with a limit at half the price | the rest fills to the limit, the unfilled part comes back as one leg, the pool at or above the limit, balances equal legs, books equal | — |
+| 4 | a small same-way swap and a small other-way swap while the big order's round is open | the same-way one waits for the round after; the other-way one trades at once; the joiner's round trip (sell back all it bought) loses token0; the big order's output at least line 2's | `test/plants/rc_rest_after_batch.py` (the rest after the batch: the joiner's round trip gains) |
+| 5 | `maxRounds` 1 | the order ends at its first clear as its own swap, the instant output within a unit | `rc_max_rounds_fixed.py` |
+| 6 | `dao_settings` `roundEntryBps` 6,000, `maxRounds` 3 | pending, then current after the delay; a 55% order then fills at once | — |
+| 7 | an order carried twice on the build before the rule (`largeOrderBps` 10), upgraded to this build | `getRoundSettings` gives the install argument's values; its next clear ends it with one output leg; balances equal legs; books equal | `rc_max_rounds_fixed.py` |
+
+Proof M9 is unchanged by the rule: a round's band is still three times the fee, and the rest that ends an order trades
+before the batch, so no member of the batch shares its price.
+
 ## Formal checks
 
 ### SMT (`proofs/smt/`)

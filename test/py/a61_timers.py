@@ -268,7 +268,10 @@ def line3(lp, u, frm, label):
     e.settle(30, hold=False)
     if 'ok' not in oa or 'ok' not in ol: raise SystemExit(f'orders not placed: {oa} {ol}')
     oa, ol = oa['ok']['id'], ol['ok']['id']
-    e.call(GOV, e.x, 'dao_settings', change_arg({'largeOrderBps': 600}))
+    # a trading setting that changes nothing the timers depend on: roundEntryBps on a build with the two-round rule,
+    # the retired largeOrderBps on one before it
+    two_round = e.built_with('getRoundSettings')
+    e.call(GOV, e.x, 'dao_settings', change_arg({'roundEntryBps': 600} if two_round else {'largeOrderBps': 600}))
     s_at = e.q(e.x, 'getPendingSettings')[0]['at']
     # the price moved 4% (the limit order's trigger is reached by the average about half a window later)
     e.swap(lp, t1, 2 * E + 2 * E // 10, [pid], t0)
@@ -318,7 +321,8 @@ def line3(lp, u, frm, label):
     line(3, fa is not None and when <= fa <= when + 3 * SEC, f'[{label}] timed order fired {None if fa is None else (fa - when) / SEC} s after its time')
     # the settings change: the clock goes to a minute before its time, then one second per round
     if e.now() < s_at - 60 * SEC: e.p.set_time(s_at - 60 * SEC); e.run(2)
-    k = until(e, lambda: e.q(e.x, 'getPendingSettings') == [] and e.q(e.x, 'getSettings')['largeOrderBps'] == 600, 60 + 6)
+    in_force = (lambda: e.q(e.x, 'getRoundSettings')['current']['roundEntryBps'] == 600) if two_round else (lambda: e.q(e.x, 'getSettings')['largeOrderBps'] == 600)
+    k = until(e, lambda: e.q(e.x, 'getPendingSettings') == [] and in_force(), 60 + 6)
     line(3, k is not None and e.now() <= s_at + 6 * SEC, f'[{label}] settings change in force {(e.now() - s_at) / SEC:.0f} s after its time')
     e.settle(30, hold=False)
     line(3, e.books_ok(), f'[{label}] books {e.books_check()}')

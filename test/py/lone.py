@@ -23,7 +23,7 @@ def lone_orders(seed, n):
     for _ in range(rng.randint(0, 6)):
         c = rng.randint(-30, 30) * 60; w = rng.randint(1, 20) * 60
         e.add(lp, pid, c - w, c + w, rng.randint(100, 3000) * E, rng.randint(100, 3000) * E)
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     cap = e.q(e.x, 'getSettings')['tickCap']
     p1, p2, cuts, over, compared = [], [], [], [], 0
     for i in range(n):

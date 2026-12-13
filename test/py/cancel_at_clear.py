@@ -26,7 +26,7 @@ def c5(out):
     e = Env(2, [lp, a]); t0, t1 = e.ledgers
     e.open_pool(lp, 500, 2 ** 96, -887270, 887270, 10000 * E8, 10000 * E8)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     rs = e.q(e.x, 'getSettings')['roundSec']
     r = e.swap(a, t0, 300 * E8, [pid], t1); rid = r['ok']['row']
     due = e.q(e.x, 'getRound', (Nat, pid))[0]['dueAt']
@@ -52,7 +52,7 @@ def main():
     t0, t1 = e.ledgers
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, 10000 * E8, 10000 * E8)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     cap = e.q(e.x, 'getSettings')['tickCap']
     res, fails = {}, []
     # C1 and C2 in one round

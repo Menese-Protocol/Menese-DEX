@@ -35,7 +35,7 @@ def setup(seed, deadline=None):
     pool_e = int(os.environ.get('LARGE_POOL_E', '10000'))
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, pool_e * E, pool_e * E)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     # each victim's balances before its swap pulls its input (proof 2 counts from here)
     e.carry_b0 = {(v, i): e.bal(l, v) for v in victims for i, l in enumerate(e.ledgers)}
     vrows = []
@@ -215,7 +215,7 @@ def upgrade(seed):
     t0, t1 = e.ledgers
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, int(os.environ.get('LARGE_POOL_E', '10000')) * E, int(os.environ.get('LARGE_POOL_E', '10000')) * E)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     e.carry_b0 = {(v, i): e.bal(l, v) for v in victims for i, l in enumerate(e.ledgers)}
     vrows = []
     for v in victims:

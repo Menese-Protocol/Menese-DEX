@@ -40,7 +40,7 @@ def case_instant():
     e.open_pool(lps[0], 500, 2 ** 96, -887270, 887270, 100 * E, 100 * E)
     pid = e.q(e.x, 'listPools')[0]['id']
     n = pack(e, pid, lps, -300, 300)
-    e.set_settings(tickCap=50, largeOrderBps=1000)
+    e.set_settings(tickCap=50); e.large_orders(9000, 1000)
     sim = snapshot(e, pid)
     amt = 400 * E
     want = sim.swap(True, amt, extreme(True), 50, 500)
@@ -158,7 +158,7 @@ def case_routing():
     openp(T[0], T[2], 10000, 8000 * E, 8000 * E)
     openp(T[2], T[3], 3000, 3000 * E, 3000 * E)
     openp(T[1], T[2], 500, 9000 * E, 9000 * E)
-    e.set_settings(hubs=[T[1].to_str(), T[2].to_str()], largeOrderBps=1000)
+    e.set_settings(hubs=[T[1].to_str(), T[2].to_str()]); e.large_orders(9000, 1000)
     amt = 30 * E
     best = e.q(e.x, 'bestRoute', (Prin, T[0].to_str()), (Nat, amt), (Prin, T[3].to_str()))
     # second proof: enumerate every path of at most 3 pools through the hubs from the pool list, quote each

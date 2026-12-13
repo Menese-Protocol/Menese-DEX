@@ -108,7 +108,7 @@ def main(run_dir, wasm):
     e.settle()
     # traffic that finishes
     for k in range(20): e.swap(U, t0 if k % 2 else t1, (5 + k) * E, [pid], t1 if k % 2 else t0)
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     for k in range(3): e.swap(U, t0, (200 + 50 * k) * E, [pid], t1)
     e.settle(120)
     e.collect(LP, pos); e.remove(LP, pos, None); e.settle()

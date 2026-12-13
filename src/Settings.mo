@@ -16,7 +16,7 @@ module {
     daoFeeDen : Nat; // DAO part of each pool fee = fee / daoFeeDen; 0 = none (decision 4)
     feeTiers : [Nat]; // fee levels open for new pools, pips (decision 4)
     tickCap : Nat; // most initialized ticks one hop may cross
-    largeOrderBps : Nat; // price move that makes an order large (decision 12)
+    largeOrderBps : Nat; // retired 2026-12-13: a large order is set by Rounds.roundEntryBps; kept so the stored record keeps its type, never read, and a change naming it is refused
     instantCapBps : Nat; // most price move by instant swaps within one round
     roundSec : Nat; // round length, seconds (decision 12)
     settingsDelaySec : Nat; // adopted setting takes effect after this delay (decision 8)
@@ -200,6 +200,9 @@ module {
     priceMaxAgeSec : ?Nat;
     poolOpenMinUsd : ?Nat;
     routeMinUsd : ?Nat;
+    // Large orders and their rounds, held outside Settings (Rounds below): trading settings.
+    roundEntryBps : ?Nat;
+    maxRounds : ?Nat;
   };
 
   public func merge(s : Settings, c : Change) : Settings = {
@@ -322,13 +325,13 @@ module {
   };
 
   public func isEmpty(c : Change) : Bool {
-    c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and c.routePlans == null and c.cyclesReserve == null and c.standingCheckBudget == null and c.snsRoot == null and c.maxLauncherShareBps == null and c.historyArchiveBytes == null and c.maxLaunchListingsPerDay == null and c.maxReserveSec == null and c.upgradeNoticeSec == null and not standingChanged(c) and not modulesChanged(c) and not poolOpenChanged(c)
+    c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and c.routePlans == null and c.cyclesReserve == null and c.standingCheckBudget == null and c.snsRoot == null and c.maxLauncherShareBps == null and c.historyArchiveBytes == null and c.maxLaunchListingsPerDay == null and c.maxReserveSec == null and c.upgradeNoticeSec == null and not standingChanged(c) and not modulesChanged(c) and not poolOpenChanged(c) and not roundsChanged(c)
   };
   public func hasMoney(c : Change) : Bool {
     c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.snsRoot != null or c.maxLauncherShareBps != null or c.historyArchiveBytes != null or c.maxLaunchListingsPerDay != null or c.maxReserveSec != null or c.upgradeNoticeSec != null or c.feeSplitter != null or c.standingFeeBps != null or modulesChanged(c) or poolOpenChanged(c);
   };
   public func hasTrading(c : Change) : Bool {
-    c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null or c.routePlans != null or c.cyclesReserve != null or c.standingCheckBudget != null or c.standingAvgWindowSec != null or c.maxStandingPerOwner != null or c.maxStandingPerPool != null or c.standingMinIntervalSec != null or c.standingMaxLifeSec != null or c.standingExecPerCheck != null;
+    c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null or c.routePlans != null or c.cyclesReserve != null or c.standingCheckBudget != null or c.standingAvgWindowSec != null or c.maxStandingPerOwner != null or c.maxStandingPerPool != null or c.standingMinIntervalSec != null or c.standingMaxLifeSec != null or c.standingExecPerCheck != null or roundsChanged(c);
   };
 
   func natsText(a : [Nat]) : Text { Text.join(Iter.map<Nat, Text>(a.values(), Nat.toText), ", ") };
@@ -832,6 +835,51 @@ module {
     one("priceMaxAgeSec", s.priceMaxAgeSec, c.priceMaxAgeSec);
     one("poolOpenMinUsd", s.poolOpenMinUsd, c.poolOpenMinUsd);
     one("routeMinUsd", s.routeMinUsd, c.routeMinUsd);
+    Text.join(List.values(parts), "; ");
+  };
+
+  /// Large orders: an
+  /// order is large when its output on its first pool is at least roundEntryBps of what that pool holds of the coin
+  /// taken out (its reserve: every position, not only those in range). A large order meets at most maxRounds clears:
+  /// in each but its last it takes part in its pool's batch (one rate, the band of 3 x the fee, proof M9); at its
+  /// last, before that round's batch, what is left of it trades as one swap of its own down to its own price limit,
+  /// and the rest comes back.
+  public type Rounds = {
+    roundEntryBps : Nat; // share of the first pool's reserve of the coin taken out that makes an order large
+    maxRounds : Nat; // the most clears a large order meets; at the last, its rest trades as its own swap
+  };
+
+  public func roundsDefaults() : Rounds = { roundEntryBps = 5_000; maxRounds = 2 };
+
+  public func roundsCheck(s : Rounds) : ?Text {
+    if (s.roundEntryBps < 10 or s.roundEntryBps > 9_000) return ?"roundEntryBps 10..9000";
+    if (s.maxRounds < 1 or s.maxRounds > 50) return ?"maxRounds 1..50";
+    null;
+  };
+
+  public func roundsChanged(c : Change) : Bool { c.roundEntryBps != null or c.maxRounds != null };
+
+  public func roundsMerge(s : Rounds, c : Change) : Rounds = {
+    roundEntryBps = switch (c.roundEntryBps) {
+      case (?v) v;
+      case null s.roundEntryBps;
+    };
+    maxRounds = switch (c.maxRounds) {
+      case (?v) v;
+      case null s.maxRounds;
+    };
+  };
+
+  public func roundsDescribe(s : Rounds, c : Change) : Text {
+    let parts = List.empty<Text>();
+    switch (c.roundEntryBps) {
+      case (?v) List.add(parts, "roundEntryBps " # Nat.toText(s.roundEntryBps) # " -> " # Nat.toText(v));
+      case null {};
+    };
+    switch (c.maxRounds) {
+      case (?v) List.add(parts, "maxRounds " # Nat.toText(s.maxRounds) # " -> " # Nat.toText(v));
+      case null {};
+    };
     Text.join(List.values(parts), "; ");
   };
 

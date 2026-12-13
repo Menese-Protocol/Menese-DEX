@@ -102,6 +102,13 @@ SettingsF = Rec({'daoFeeDen': Nat, 'feeTiers': Vec(Nat), 'tickCap': Nat, 'largeO
                  'creatorMaxBuyBps': Nat, 'creatorFeeBps': Nat, 'launchPoolFee': Nat, 'launchFee': Nat, 'launchCycles': Nat,
                  'launchController': Opt(Prin)})
 GetBlocks = Vec(Rec({'start': Nat, 'length': Nat}))
+# large orders (src/Settings.mo Rounds): the install argument's rounds. A test world installs with ROUNDS_COMPAT, the
+# classification the harnesses were written for (an order taking 2.4% of a side is large: on one even range a 5% price
+# move, the retired largeOrderBps 500, takes 1 - 1/sqrt(1.05) = 2.41% of the side) and room for many rounds, so the carry and band harnesses see rounds
+# as before; a world that tests the two-round rule sets its own (test/py/rounds_cap.py). A build before rounds ignores
+# the field.
+RoundsT = Rec({'roundEntryBps': Nat, 'maxRounds': Nat})
+ROUNDS_COMPAT = {'roundEntryBps': 240, 'maxRounds': 50}
 # opening a pool (src/Settings.mo PoolOpen): the install argument's poolOpen. A test world installs with the fee, the
 # least value and the route floor off (POOL_OPEN_OFF), so every other harness opens pools as before; a world that tests
 # them sets its own (test/py/pool_open_fee.py). A build before poolOpen ignores the field.
@@ -212,8 +219,9 @@ class Env:
         LM = Opt(Vec(Rec({'hash': Types.Vec(Types.Nat8), 'name': Types.Text})))
         mods = [{'hash': list(h), 'name': n} for h, n in getattr(self, 'modules', [])]
         po = self.pool_open() if hasattr(self, 'pool_open') else POOL_OPEN_OFF
-        return enc((Rec({'governance': Prin, 'ledgerModules': LM, 'poolOpen': Opt(PoolOpenT)}),
-                    {'governance': GOV.to_str(), 'ledgerModules': [mods] if mods else [], 'poolOpen': [po]}))
+        ro = self.rounds() if hasattr(self, 'rounds') else ROUNDS_COMPAT
+        return enc((Rec({'governance': Prin, 'ledgerModules': LM, 'poolOpen': Opt(PoolOpenT), 'rounds': Opt(RoundsT)}),
+                    {'governance': GOV.to_str(), 'ledgerModules': [mods] if mods else [], 'poolOpen': [po], 'rounds': [ro]}))
 
     def call(self, who_, cid, m, *tv):
         hook = POOLS_HOOK and cid == getattr(self, 'x', None) and POOLS_HOOK.wants(m)
@@ -487,9 +495,22 @@ class Env:
         if nt and int(nt[0]) - self.now() > step: return int(nt[0]) - self.now() + 10 ** 9
         return step
 
+    def built_with(self, name):
+        """whether the exchange module running now carries a method of this name"""
+        return name.encode() in open(getattr(self, 'xw_now', self.xw), 'rb').read()
+
+    def large_orders(self, entry_bps, old_bps, max_rounds=None):
+        """Sets what makes an order large: roundEntryBps (a share of the first pool's reserve) on a build with the
+        two-round rule, the retired largeOrderBps (a price move) on one before it. max_rounds, when given, is set with it."""
+        if self.built_with('getRoundSettings'):
+            ch = {'roundEntryBps': entry_bps}
+            if max_rounds is not None: ch['maxRounds'] = max_rounds
+            return self.set_settings(**ch)
+        return self.set_settings(largeOrderBps=old_bps)
+
     def instant_lane(self):
-        """Large-order line at its 10% ceiling, so the swaps under test stay instant (gate 4). No-op without rounds."""
-        if self.has_rounds: self.set_settings(largeOrderBps=1000)
+        """Large-order line at its ceiling, so the swaps under test stay instant (gate 4). No-op without rounds."""
+        if self.has_rounds: self.large_orders(9000, 1000)
 
 
 def pl_open(w):

@@ -54,7 +54,7 @@ import HA "HistoryArchive";
 import Migration "Migration";
 
 (with migration = Migration.migrate)
-persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule]; cyclesReserve : ?Nat; poolOpen : ?S.PoolOpen }) = self {
+persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule]; cyclesReserve : ?Nat; poolOpen : ?S.PoolOpen; rounds : ?S.Rounds }) = self {
 
   // ── Types ──────────────────────────────────────────────────────────────────────────
 
@@ -191,6 +191,20 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     v;
   };
   var pendingPoolOpen : ?S.PoolOpen = null;
+  /// Large orders and their rounds (S.Rounds): the install argument's values, or the defaults; set once, at the
+  /// install or the upgrade that adds them, and changed by governance through dao_settings, after the settings delay.
+  var roundsSet : S.Rounds = do {
+    let v = switch (init.rounds) {
+      case (?x) x;
+      case null S.roundsDefaults();
+    };
+    switch (S.roundsCheck(v)) {
+      case (?e) Runtime.trap(e);
+      case null {}
+    };
+    v;
+  };
+  var pendingRounds : ?S.Rounds = null;
   /// The pool fee an opening row pulled: row -> (token, amount), until the add commits or is refused.
   let openFees = Map.empty<Nat, (Principal, Nat)>();
   var nextId : Nat = 1;
@@ -1081,6 +1095,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingPoolOpen) {
           case (?v) { poolOpenSet := v; pendingPoolOpen := null };
+          case null {}
+        };
+        switch (pendingRounds) {
+          case (?v) { roundsSet := v; pendingRounds := null };
           case null {}
         };
         for (x in Map.values(pools)) x.pool.daoDen := settings.daoFeeDen;
@@ -2700,14 +2718,20 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
 
   type Lane = { #instant; #round; #wait };
 
-  /// Which lane a swap takes. Large (the first pool's price moves more than largeOrderBps): the first
-  /// pool's open round. Otherwise, for every pool on the route with an open round: a swap going a way that
-  /// round has had waits for the round after it; a swap the other way that would take the pool further than
-  /// instantCapBps from the round's opening price joins the first pool's open round. Otherwise instant.
-  /// Pure: reads only.
+  /// A large order (S.Rounds): its output on this hop's pool is at least roundEntryBps of what the pool holds of the
+  /// coin taken out (the pool's reserve of it: every position, in range or not).
+  func isLarge(h : Hop) : Bool {
+    let held = if (h.plan.zeroForOne) h.rec.pool.reserve1 else h.rec.pool.reserve0;
+    held > 0 and P.planOut(h.plan) * 10_000 >= held * roundsSet.roundEntryBps;
+  };
+
+  /// Which lane a swap takes. Large (its output on the first pool is at least roundEntryBps of that pool's reserve of
+  /// the coin taken out, isLarge): the first pool's open round. Otherwise, for every pool on the route with an open
+  /// round: a swap going a way that round has had waits for the round after it; a swap the other way that would take
+  /// the pool further than instantCapBps from the round's opening price joins the first pool's open round. Otherwise
+  /// instant. Pure: reads only.
   func lane(hops : [Hop]) : Lane {
-    let h0 = hops[0];
-    if (moveBps(h0.rec.pool.sqrtPriceX96, h0.plan.sqrtPriceX96) > settings.largeOrderBps) return #round;
+    if (isLarge(hops[0])) return #round;
     var past = false;
     for (h in hops.values()) {
       switch (Map.get(rounds, Nat.compare, h.rec.pool.id)) {
@@ -3374,6 +3398,69 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (q.amountIn == 0) q.minOut else (q.minOut * input + q.amountIn - 1) / q.amountIn;
   };
 
+  /// An order's last clear (S.Rounds): what is left of it, g of its input (in escrow), trades as one swap of its own on
+  /// its route, the first pool down to the order's own price limit, before the round's batch. Its output joins what
+  /// earlier rounds gave it; input the swap cannot take at its price comes back with it. Every check runs before
+  /// anything is written; a refused rest comes back whole (returnRest: a fill from earlier rounds is paid, an order
+  /// with none is refused).
+  func restSwap(r : Row, q : SwapReq, g : Nat) {
+    for (pid in q.route.values()) {
+      switch (Map.get(pools, Nat.compare, pid)) {
+        case (?rec) {
+          switch (tokenOpen(rec.token0), tokenOpen(rec.token1)) {
+            case (null, null) {};
+            case (?e, _) return returnRest(r, q, e);
+            case (_, ?e) return returnRest(r, q, e);
+          };
+          switch (poolStopped(pid)) {
+            case (?e) return returnRest(r, q, e);
+            case null {}
+          };
+        };
+        case null return returnRest(r, q, "no pool");
+      };
+    };
+    switch (planRoute(q.tokenIn, g, q.route, q.sqrtPriceLimitX96)) {
+      case (#err e) returnRest(r, q, "the rest could not trade: " # e);
+      case (#ok((hops, out, leftovers))) {
+        if (hops[hops.size() - 1].tokenOut != q.tokenOut) return returnRest(r, q, "route ends in another token");
+        // planRoute lists the first pool's unused input first; what follows came out of a pool on the way
+        let used0 = P.planIn(hops[0].plan);
+        let leftIn = g - used0 : Nat;
+        let mids = if (leftIn > 0) Array.sliceToArray<(Principal, Nat)>(leftovers, 1, leftovers.size()) else leftovers;
+        if (used0 == 0 or out == 0) return returnRest(r, q, "nothing more fills within your price");
+        if (out < Nat.max(minShare(q, used0), 1)) return returnRest(r, q, "the rest's output below your minimum");
+        if (heldOf(r.id) + out <= ledgerFee(q.tokenOut)) return returnRest(r, q, BELOW_OUT_MSG);
+        for (h in hops.values()) {
+          let reserveOut = if (h.plan.zeroForOne) h.rec.pool.reserve1 else h.rec.pool.reserve0;
+          if (P.planOut(h.plan) > reserveOut) return returnRest(r, q, "pool reserves short");
+          let reserveIn = if (h.plan.zeroForOne) h.rec.pool.reserve0 else h.rec.pool.reserve1;
+          if (reserveIn + P.planIn(h.plan) >= P.RESERVE_CAP) return returnRest(r, q, "pool at its reserve cap");
+        };
+        // All checks passed: write everything.
+        for (h in hops.values()) { if (not applyCounted(h.rec.pool, h.plan, r.id)) Runtime.trap("apply after check") };
+        subFrom(escrow, q.tokenIn, used0);
+        for ((tok, amt) in mids.values()) addLeg(r, tok, r.caller, backTo(r, tok), amt, "unfilled part");
+        addTo(escrow, q.tokenOut, out);
+        Map.add(heldOut, Nat.compare, r.id, heldOf(r.id) + out);
+        let c = switch (Map.get(carries, Nat.compare, r.id)) {
+          case (?c) c;
+          case null { let c : Carry = { var left = 0; var out = 0; var rounds = 0 }; c };
+        };
+        c.out += out;
+        c.rounds += 1;
+        c.left := leftIn;
+        Map.add(carries, Nat.compare, r.id, c);
+        if (leftIn > 0) return returnRest(r, q, "the rest past your price limit");
+        Map.remove(carries, Nat.compare, r.id);
+        payOut(r, q, 0);
+        r.result := "out " # Nat.toText(c.out) # unfilledText(mids) # " (" # carryText(c) # ", the last as its own swap)";
+        r.stage := #committed;
+        standingFilled(r, 0);
+      };
+    };
+  };
+
   /// Clears one pool's round in one synchronous step.
   func clearRound(pid : Nat) {
     let ?rd = Map.get(rounds, Nat.compare, pid) else return;
@@ -3409,6 +3496,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         case null {};
       };
+    };
+    // An order at its last clear (S.Rounds.maxRounds): before the batch, what is left of it trades as one swap of its
+    // own, in arrival order (restSwap). Nobody shares that swap's price, so joining the round gains nothing from it, and
+    // the batch that follows starts from the price it leaves (proof M9 bounds the batch). An order cancelled during
+    // this round stays in the batch and its rest comes back at this clear (design P).
+    do {
+      let stay = List.empty<Live>();
+      for (o in List.values(live)) {
+        let met = switch (Map.get(carries, Nat.compare, o.r.id)) {
+          case (?c) c.rounds;
+          case null 0;
+        };
+        if (met + 1 >= roundsSet.maxRounds and not Set.contains(cancelsAtClear, Nat.compare, o.r.id)) restSwap(o.r, o.q, o.g)
+        else List.add(stay, o);
+      };
+      live := stay;
     };
     // Solve; while some order misses its minimum, the newest such order leaves and the round is solved
     // again (Tachyon's rule). Past the instruction budget, all such orders leave at once.
@@ -5422,6 +5525,23 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     at;
   };
 
+  /// The large-order settings a change is applied over: the pending ones when there are some.
+  func roundsBase() : S.Rounds {
+    switch (pendingRounds) {
+      case (?v) v;
+      case null roundsSet;
+    };
+  };
+  /// The large-order settings after a change (null when it changes none), checked against their bounds.
+  func roundsPlan(c : S.Change) : { #ok : ?S.Rounds; #err : Text } {
+    if (not S.roundsChanged(c)) return #ok(null);
+    let v = S.roundsMerge(roundsBase(), c);
+    switch (S.roundsCheck(v)) {
+      case (?e) #err(e);
+      case null #ok(?v);
+    };
+  };
+
   /// The pool-opening settings a change is applied over: the pending ones when there are some.
   func poolOpenBase() : S.PoolOpen {
     switch (pendingPoolOpen) {
@@ -5445,6 +5565,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     #err : Text;
   } {
     if (S.isEmpty(c)) return #err("nothing to change");
+    if (c.largeOrderBps != null) return #err("largeOrderBps is retired: a large order is set by roundEntryBps (a share of the first pool's reserve)");
     if (money and S.hasTrading(c)) return #err("this change has trading settings: they go through dao_settings");
     if (not money and S.hasMoney(c)) return #err("this change moves money or charges: it goes through dao_fee_settings");
     let base = switch (pendingSettings) {
@@ -5566,12 +5687,20 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       if (a == "") b else if (b == "") a else a # "; " # b;
     };
     let d1m = do { let m = S.modulesDescribe(baseMods, c); if (m == "") d0 else if (d0 == "") m else d0 # "; " # m };
-    let d1 = switch (poolOpenPlan(c)) {
+    let d1p = switch (poolOpenPlan(c)) {
       case (#err e) return #err(e);
       case (#ok null) d1m;
       case (#ok(?_)) {
         let m = S.poolOpenDescribe(poolOpenBase(), c);
         if (d1m == "") m else d1m # "; " # m;
+      };
+    };
+    let d1 = switch (roundsPlan(c)) {
+      case (#err e) return #err(e);
+      case (#ok null) d1p;
+      case (#ok(?_)) {
+        let m = S.roundsDescribe(roundsBase(), c);
+        if (d1p == "") m else d1p # "; " # m;
       };
     };
     let d = switch (c.retentionSec) {
@@ -5750,6 +5879,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case (#ok(?v)) pendingPoolOpen := ?v;
           case _ {};
         };
+        switch (roundsPlan(c)) {
+          case (#ok(?v)) pendingRounds := ?v;
+          case _ {};
+        };
       };
       case (#err e) Runtime.trap(e);
     };
@@ -5814,6 +5947,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         pendingModules := m;
         switch (poolOpenPlan(c)) {
           case (#ok(?v)) pendingPoolOpen := ?v;
+          case _ {};
+        };
+        switch (roundsPlan(c)) {
+          case (#ok(?v)) pendingRounds := ?v;
           case _ {};
         };
       };
@@ -10211,6 +10348,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
+  /// The large-order settings, and those waiting for their delay.
+  public query func getRoundSettings() : async { current : S.Rounds; pending : ?S.Rounds } {
+    { current = roundsSet; pending = pendingRounds };
+  };
+
   /// The pool-opening settings, and those waiting for their delay.
   public query func getPoolOpenSettings() : async { current : S.PoolOpen; pending : ?S.PoolOpen } {
     { current = poolOpenSet; pending = pendingPoolOpen };
@@ -10912,6 +11054,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #poolOpenTerms : () -> (Principal, Principal, Nat);
       #usdValue : () -> (Principal, Nat);
       #getPoolOpenSettings : () -> ();
+      #getRoundSettings : () -> ();
       #standingCheck : () -> Nat;
       #standingRing : () -> (Nat, Nat, Nat);
       #standingTrail : () -> (Nat, Bool, Nat);
@@ -10936,7 +11079,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #poolOpenTerms _ or #usdValue _ or #getPoolOpenSettings _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #costMeter _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #poolOpenTerms _ or #usdValue _ or #getPoolOpenSettings _ or #getRoundSettings _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #costMeter _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {

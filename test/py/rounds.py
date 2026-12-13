@@ -138,12 +138,23 @@ class Ways:
     def has(self, z): return self.way0 if z else self.way1
 
 
-def predict(e, pid, ways, z, amt, large_bps, cap_bps, cap):
+def large_rule(e):
+    """the running build's large-order rule: ('share', roundEntryBps), an output of at least that share of the first
+    pool's reserve of the coin taken out; or, on a build before it, ('move', largeOrderBps), a price move past it"""
+    if e.built_with('getRoundSettings'): return ('share', e.q(e.x, 'getRoundSettings')['current']['roundEntryBps'])
+    return ('move', e.q(e.x, 'getSettings')['largeOrderBps'])
+
+
+def predict(e, pid, ways, z, amt, large, cap_bps, cap):
     """the lane the design gives this order now: 'round', 'wait' or 'instant' (and the predicted price)"""
-    cur = PoolSim.from_exchange(e.pool(pid), e.q(e.x, 'poolTicks', (Nat, pid)))
+    pv = e.pool(pid)
+    cur = PoolSim.from_exchange(pv, e.q(e.x, 'poolTicks', (Nat, pid)))
     q = cur.swap(z, amt, extreme(z), cap)
     if q is None: return None, cur, None
-    if move_bps(cur.sqrtP, q['sqrtP']) > large_bps: return 'round', cur, q
+    kind, v = large
+    if kind == 'move' and move_bps(cur.sqrtP, q['sqrtP']) > v: return 'round', cur, q
+    held = pv['reserve1'] if z else pv['reserve0']
+    if kind == 'share' and held > 0 and q['out'] * 10_000 >= held * v: return 'round', cur, q
     if ways is not None:
         if ways.has(z): return 'wait', cur, q
         if move_bps(ways.open, q['sqrtP']) > cap_bps: return 'round', cur, q
@@ -321,13 +332,13 @@ def one_round(seed):
     for _ in range(rng.randint(0, 6)):
         c = rng.randint(-30, 30) * 60; w = rng.randint(1, 20) * 60
         e.add(lp, pid, c - w, c + w, rng.randint(100, 3000) * E, rng.randint(100, 3000) * E)
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     n = rng.randint(2, 30)
     sp0 = e.pool(pid)['sqrtPriceX96']
     orders, waiting = [], []
     instant = 0
     ways = None
-    st_ = e.q(e.x, 'getSettings'); large_bps, cap_bps, cap = st_['largeOrderBps'], st_['instantCapBps'], st_['tickCap']
+    st_ = e.q(e.x, 'getSettings'); large, cap_bps, cap = large_rule(e), st_['instantCapBps'], st_['tickCap']
     for i in range(n):
         u = traders[i]
         z = rng.random() < (0.5 if rng.random() < 0.7 else 0.85)
@@ -335,7 +346,7 @@ def one_round(seed):
         spot = amt * sp0 * sp0 // Q192 if z else amt * Q192 // (sp0 * sp0)
         mo = 0 if rng.random() < 0.5 else spot * rng.randint(90, 101) // 100
         # the second implementation decides the lane first (option B, from the design); the exchange must agree
-        want, cur, q = predict(e, pid, ways, z, amt, large_bps, cap_bps, cap)
+        want, cur, q = predict(e, pid, ways, z, amt, large, cap_bps, cap)
         if want is None: return {'seed': seed, 'proof1': [f'order {i}: the second implementation cannot quote it'], 'proof2': ['not run']}
         r = e.swap(u, t0 if z else t1, amt, [pid], t1 if z else t0, min_out=mo)
         st = r.get('ok', {}).get('stage', str(r))
@@ -414,7 +425,7 @@ def round_of_victims(seed, n_extra_users=0, pool_e=10000, large_bps=None):
     t0, t1 = e.ledgers
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, pool_e * E, pool_e * E)
     pid = e.q(e.x, 'listPools')[0]['id']
-    if large_bps is not None: e.set_settings(largeOrderBps=large_bps)   # supplementary: every victim large
+    if large_bps is not None: e.large_orders(large_bps, large_bps)   # supplementary: every victim large
     vol = 0
     vorders = []
     for v in victims:                                   # victims buy token1 with token0 in the round
@@ -430,14 +441,14 @@ def other_way(seed):
     predicted past the cap joins the open round."""
     rng, e, pid, lp, att, _, vol = round_of_victims(seed)
     t0, t1 = e.ledgers
-    st_ = e.q(e.x, 'getSettings'); large_bps, cap_bps, cap = st_['largeOrderBps'], st_['instantCapBps'], st_['tickCap']
+    st_ = e.q(e.x, 'getSettings'); large, cap_bps, cap = large_rule(e), st_['instantCapBps'], st_['tickCap']
     rd = e.q(e.x, 'getRound', (Nat, pid))[0]
     ways = Ways(rd['openSqrt']); ways.way0 = True      # the victims' side is the round's way
     p1 = []
     lanes = []
     for i in range(60):
         amt = rng.randint(2, 12) * E
-        want, cur, q = predict(e, pid, ways, False, amt, large_bps, cap_bps, cap)
+        want, cur, q = predict(e, pid, ways, False, amt, large, cap_bps, cap)
         r = e.swap(att, t1, amt, [pid], t0)
         st = r.get('ok', {}).get('stage', str(r))
         lanes.append(want)
@@ -514,7 +525,7 @@ def dense_round_of_victims(seed):
     pid = e.q(e.x, 'listPools')[0]['id']
     e.add(lp, pid, -120, -60, 1200 * E, 10 * E)
     e.settle()
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     vol = 0
     vorders = []
     for v in victims:
@@ -546,7 +557,7 @@ def limit_partial(seed):
     t0, t1 = e.ledgers
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, 10000 * E, 10000 * E)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     sp = e.pool(pid)['sqrtPriceX96']
     lim = {'loose': math.isqrt(sp * sp * 98 // 100), 'tight': math.isqrt(sp * sp * 998 // 1000)}
     rows = {}
@@ -751,7 +762,7 @@ def limit_turns(seed):
     t0, t1 = e.ledgers
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, 10000 * E, 10000 * E)
     pid = e.q(e.x, 'listPools')[0]['id']
-    e.set_settings(largeOrderBps=10)
+    e.large_orders(10, 10)
     sp = e.pool(pid)['sqrtPriceX96']
     lim = {'loose': math.isqrt(sp * sp * 98 // 100), 'tight': math.isqrt(sp * sp * 998 // 1000)}
     rows = {}

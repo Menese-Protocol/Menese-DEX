@@ -26,7 +26,7 @@ def world(wasm):
     e = Env(2, users, exchange_wasm=wasm)
     lp = users[0]
     e.open_pool(lp, 3000, 2 ** 96, -887220, 887220, 10 ** 13, 10 ** 13)
-    e.set_settings(retentionSec=86_400, largeOrderBps=10)
+    e.set_settings(retentionSec=86_400); e.large_orders(10, 10)
     pid = e.q(e.x, 'listPools')[0]['id']
     return e, users, pid
 
