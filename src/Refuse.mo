@@ -85,6 +85,7 @@ module {
   /// A reply text with its code in front (once).
   public func coded(t : Text) : Text {
     if (Text.startsWith(t, #text(LOW_CYCLES # ": "))) return t;
+    if (Text.startsWith(t, #text(POOL_TOO_SMALL # ": "))) return t;
     switch (carried(t)) {
       case (?_) t;
       case null text(classify(t)) # ": " # t;
@@ -96,4 +97,10 @@ module {
   /// kept outcome ever carries it, and the kept outcomes' type stays as it is.
   public let LOW_CYCLES = "E_LOW_CYCLES";
   public func lowCycles(t : Text) : Text { LOW_CYCLES # ": " # t };
+
+  /// The code of the refusal of a new pool whose first deposit is worth less than the least value (poolOpenMinUsd).
+  /// A reply code only, as LOW_CYCLES is: given at entry, before anything is written. A row refused for it at its
+  /// commit carries the text under #invalid.
+  public let POOL_TOO_SMALL = "E_POOL_TOO_SMALL";
+  public func poolTooSmall(t : Text) : Text { POOL_TOO_SMALL # ": " # t };
 };

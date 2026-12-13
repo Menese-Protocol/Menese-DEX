@@ -185,6 +185,21 @@ module {
     standingMaxLifeSec : ?Nat;
     standingExecPerCheck : ?Nat;
     ledgerModules : ?[LedgerModule]; // held outside Settings (Exchange.mo, ledgerModules); a money setting
+    // Opening a pool, held outside Settings (PoolOpen below): all money settings.
+    poolFeeToken : ??Principal;
+    poolOpenFeeUsd : ?Nat;
+    poolFeeWindowSec : ?Nat;
+    poolFeeMinDepthUsd : ?Nat;
+    poolFeeMenesFallback : ?Nat;
+    poolFeeMenesMin : ?Nat;
+    poolFeeMenesMax : ?Nat;
+    dollarCoins : ?[Principal];
+    feedAssets : ?[FeedAsset];
+    xrc : ??Principal;
+    menesIcpPool : ??Principal;
+    priceMaxAgeSec : ?Nat;
+    poolOpenMinUsd : ?Nat;
+    routeMinUsd : ?Nat;
   };
 
   public func merge(s : Settings, c : Change) : Settings = {
@@ -307,10 +322,10 @@ module {
   };
 
   public func isEmpty(c : Change) : Bool {
-    c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and c.routePlans == null and c.cyclesReserve == null and c.standingCheckBudget == null and c.snsRoot == null and c.maxLauncherShareBps == null and c.historyArchiveBytes == null and c.maxLaunchListingsPerDay == null and c.maxReserveSec == null and c.upgradeNoticeSec == null and not standingChanged(c) and not modulesChanged(c)
+    c.daoFeeDen == null and c.feeTiers == null and c.tickCap == null and c.largeOrderBps == null and c.instantCapBps == null and c.roundSec == null and c.settingsDelaySec == null and c.callTimeoutSec == null and c.maxInFlightPerToken == null and c.maxPositionsPerOwner == null and c.maxOrdersPerRound == null and c.defaultDeadlineSec == null and c.claimAutoRetries == null and c.curveFeeBps == null and c.hubs == null and c.launchQuote == null and c.graduationTarget == null and c.launchSupply == null and c.openingSec == null and c.openingMaxBps == null and c.creatorMaxBuyBps == null and c.creatorFeeBps == null and c.launchPoolFee == null and c.launchFee == null and c.launchCycles == null and c.launchController == null and c.feeSplitter == null and c.forwardSec == null and c.forwardMinFees == null and c.retentionSec == null and c.routePlans == null and c.cyclesReserve == null and c.standingCheckBudget == null and c.snsRoot == null and c.maxLauncherShareBps == null and c.historyArchiveBytes == null and c.maxLaunchListingsPerDay == null and c.maxReserveSec == null and c.upgradeNoticeSec == null and not standingChanged(c) and not modulesChanged(c) and not poolOpenChanged(c)
   };
   public func hasMoney(c : Change) : Bool {
-    c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.snsRoot != null or c.maxLauncherShareBps != null or c.historyArchiveBytes != null or c.maxLaunchListingsPerDay != null or c.maxReserveSec != null or c.upgradeNoticeSec != null or c.feeSplitter != null or c.standingFeeBps != null or modulesChanged(c);
+    c.daoFeeDen != null or c.feeTiers != null or c.settingsDelaySec != null or c.curveFeeBps != null or c.launchQuote != null or c.graduationTarget != null or c.launchSupply != null or c.creatorFeeBps != null or c.launchPoolFee != null or c.launchFee != null or c.launchCycles != null or c.launchController != null or c.snsRoot != null or c.maxLauncherShareBps != null or c.historyArchiveBytes != null or c.maxLaunchListingsPerDay != null or c.maxReserveSec != null or c.upgradeNoticeSec != null or c.feeSplitter != null or c.standingFeeBps != null or modulesChanged(c) or poolOpenChanged(c);
   };
   public func hasTrading(c : Change) : Bool {
     c.tickCap != null or c.largeOrderBps != null or c.instantCapBps != null or c.roundSec != null or c.callTimeoutSec != null or c.maxInFlightPerToken != null or c.maxPositionsPerOwner != null or c.maxOrdersPerRound != null or c.defaultDeadlineSec != null or c.claimAutoRetries != null or c.hubs != null or c.openingSec != null or c.openingMaxBps != null or c.creatorMaxBuyBps != null or c.forwardSec != null or c.forwardMinFees != null or c.retentionSec != null or c.routePlans != null or c.cyclesReserve != null or c.standingCheckBudget != null or c.standingAvgWindowSec != null or c.maxStandingPerOwner != null or c.maxStandingPerPool != null or c.standingMinIntervalSec != null or c.standingMaxLifeSec != null or c.standingExecPerCheck != null;
@@ -661,6 +676,163 @@ module {
         "ledgerModules " # Nat.toText(old.size()) # " entries -> " # Nat.toText(v.size()) # " entries: " # Text.join(List.values(parts), "; ");
       };
     };
+  };
+
+  /// Opening a pool (Exchange.mo, "Opening a pool"): the fee whoever opens a pool pays, in the fee token, and the
+  /// least value a new pool with a priced coin must hold. Kept beside Settings, as the standing settings are, so the
+  /// persistent Settings type does not change; every field is a money setting (dao_fee_settings), effective after the
+  /// same delay. Dollar amounts are in millionths of a dollar ($1 = 1_000_000).
+  ///
+  /// Where a dollar price comes from: a dollar coin is $1 a whole coin; a feed asset (ICP, ckBTC, ckETH) is the IC
+  /// exchange rate canister's rate against USD; the fee token (MENES) is its MENES/ICP pool's ICP per MENES times
+  /// ICP's rate; any other token is the exchange's own deepest pool against a priced coin, averaged over
+  /// poolFeeWindowSec. A pool prices a token only when its priced side holds poolFeeMinDepthUsd.
+  public type FeedAsset = { token : Principal; symbol : Text };
+  public type PoolOpen = {
+    poolFeeToken : ?Principal; // the token the fee is paid in (MENES); null: no fee
+    poolOpenFeeUsd : Nat; // the fee's value; 0: no fee
+    poolFeeWindowSec : Nat; // the averaged price's window on the exchange's own pools
+    poolFeeMinDepthUsd : Nat; // a pool prices a token only when its priced side holds at least this
+    poolFeeMenesFallback : Nat; // the fee, in fee-token units, while the fee token has no price
+    poolFeeMenesMin : Nat; // the fee is never below this, in fee-token units
+    poolFeeMenesMax : Nat; // the fee is never above this, in fee-token units
+    dollarCoins : [Principal]; // tokens counted at $1 a whole coin (ckUSDC, ckUSDT)
+    feedAssets : [FeedAsset]; // tokens priced by the exchange rate canister, by its symbol (ICP, BTC, ETH)
+    xrc : ?Principal; // the exchange rate canister; null: no feed prices
+    menesIcpPool : ?Principal; // the MENES/ICP pool (getPoolInfo) that prices the fee token; null: none
+    priceMaxAgeSec : Nat; // feed and MENES/ICP prices are read again when older than this, on a pool opening
+    poolOpenMinUsd : Nat; // the least value a new pool's first deposit must hold when a coin of it is priced; 0: none
+    routeMinUsd : Nat; // a priced pool holding less is left out of routes through other pools; 0: never
+  };
+
+  public let USD : Nat = 1_000_000;
+
+  /// $20 in MENES; MENES priced on the MENES/ICP pool dwtki (ICP side at least $5,000) times ICP's feed rate; while
+  /// MENES has no price, 160 MENES ($20 at $0.125), never under 80 or over 640 MENES; ckUSDC and ckUSDT at $1; ICP,
+  /// ckBTC and ckETH from the exchange rate canister; a new pool with a priced coin holds at least $1,000; routes
+  /// through other pools leave out priced pools under $500. The DAO's install argument
+  /// sets the values it is installed with.
+  public func poolOpenDefaults() : PoolOpen = {
+    poolFeeToken = ?Principal.fromText("drgmr-ayaaa-aaaab-aereq-cai");
+    poolOpenFeeUsd = 20 * USD;
+    poolFeeWindowSec = 1_800;
+    poolFeeMinDepthUsd = 5_000 * USD;
+    poolFeeMenesFallback = 16_000_000_000;
+    poolFeeMenesMin = 8_000_000_000;
+    poolFeeMenesMax = 64_000_000_000;
+    dollarCoins = [
+      Principal.fromText("xevnm-gaaaa-aaaar-qafnq-cai"),
+      Principal.fromText("cngnf-vqaaa-aaaar-qag4q-cai"),
+    ];
+    feedAssets = [
+      { token = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai"); symbol = "ICP" },
+      { token = Principal.fromText("mxzaz-hqaaa-aaaar-qaada-cai"); symbol = "BTC" },
+      { token = Principal.fromText("ss2fx-dyaaa-aaaar-qacoq-cai"); symbol = "ETH" },
+    ];
+    xrc = ?Principal.fromText("uf6dk-hyaaa-aaaaq-qaaaq-cai");
+    menesIcpPool = ?Principal.fromText("dwtki-maaaa-aaaab-afleq-cai");
+    priceMaxAgeSec = 300;
+    poolOpenMinUsd = 1_000 * USD;
+    routeMinUsd = 500 * USD;
+  };
+
+  /// The pool fee is never set above 10^16 fee-token units: all 100,000,000 MENES (8 decimals).
+  public let POOL_FEE_UNITS_MAX : Nat = 10_000_000_000_000_000;
+
+  /// Hard bounds of the pool-opening settings.
+  public func poolOpenCheck(s : PoolOpen) : ?Text {
+    if (s.poolOpenFeeUsd > 1_000 * USD) return ?"poolOpenFeeUsd 0..$1,000 (millionths of a dollar)";
+    if (s.poolFeeWindowSec < 300 or s.poolFeeWindowSec > 3_600) return ?"poolFeeWindowSec 300..3600";
+    if (s.poolFeeMinDepthUsd < 100 * USD or s.poolFeeMinDepthUsd > 10_000_000 * USD) return ?"poolFeeMinDepthUsd $100..$10,000,000";
+    if (s.poolFeeMenesMax > POOL_FEE_UNITS_MAX) return ?"poolFeeMenesMax at most 10^16 units (100,000,000 MENES)";
+    if (s.poolFeeMenesMin > s.poolFeeMenesFallback or s.poolFeeMenesFallback > s.poolFeeMenesMax) return ?"poolFeeMenesMin <= poolFeeMenesFallback <= poolFeeMenesMax";
+    if (s.poolFeeToken != null and s.poolOpenFeeUsd > 0 and s.poolFeeMenesMin == 0) return ?"poolFeeMenesMin must be above 0 while the fee is on";
+    if (s.dollarCoins.size() > 4) return ?"at most 4 dollarCoins";
+    if (s.feedAssets.size() > 8) return ?"at most 8 feedAssets";
+    let all = Array.concat(s.dollarCoins, Array.map<FeedAsset, Principal>(s.feedAssets, func(f) { f.token }));
+    var i = 0;
+    while (i < all.size()) {
+      var j = i + 1;
+      while (j < all.size()) { if (all[i] == all[j]) return ?"a token repeats in dollarCoins and feedAssets"; j += 1 };
+      i += 1;
+    };
+    for (f in s.feedAssets.values()) {
+      if (f.symbol.size() < 1 or f.symbol.size() > 10) return ?"feedAssets: each symbol is 1 to 10 characters";
+    };
+    if (s.priceMaxAgeSec < 60 or s.priceMaxAgeSec > 3_600) return ?"priceMaxAgeSec 60..3600";
+    if (s.poolOpenMinUsd > 10_000_000 * USD) return ?"poolOpenMinUsd 0..$10,000,000";
+    if (s.routeMinUsd > 10_000_000 * USD) return ?"routeMinUsd 0..$10,000,000";
+    null;
+  };
+
+  public func poolOpenChanged(c : Change) : Bool {
+    c.poolFeeToken != null or c.poolOpenFeeUsd != null or c.poolFeeWindowSec != null or c.poolFeeMinDepthUsd != null or c.poolFeeMenesFallback != null or c.poolFeeMenesMin != null or c.poolFeeMenesMax != null or c.dollarCoins != null or c.feedAssets != null or c.xrc != null or c.menesIcpPool != null or c.priceMaxAgeSec != null or c.poolOpenMinUsd != null or c.routeMinUsd != null;
+  };
+
+  public func poolOpenMerge(s : PoolOpen, c : Change) : PoolOpen {
+    func n(v : ?Nat, old : Nat) : Nat { switch v { case (?x) x; case null old } };
+    func p(v : ??Principal, old : ?Principal) : ?Principal { switch v { case (?x) x; case null old } };
+    {
+      poolFeeToken = p(c.poolFeeToken, s.poolFeeToken);
+      poolOpenFeeUsd = n(c.poolOpenFeeUsd, s.poolOpenFeeUsd);
+      poolFeeWindowSec = n(c.poolFeeWindowSec, s.poolFeeWindowSec);
+      poolFeeMinDepthUsd = n(c.poolFeeMinDepthUsd, s.poolFeeMinDepthUsd);
+      poolFeeMenesFallback = n(c.poolFeeMenesFallback, s.poolFeeMenesFallback);
+      poolFeeMenesMin = n(c.poolFeeMenesMin, s.poolFeeMenesMin);
+      poolFeeMenesMax = n(c.poolFeeMenesMax, s.poolFeeMenesMax);
+      dollarCoins = switch (c.dollarCoins) {
+        case (?v) v;
+        case null s.dollarCoins;
+      };
+      feedAssets = switch (c.feedAssets) {
+        case (?v) v;
+        case null s.feedAssets;
+      };
+      xrc = p(c.xrc, s.xrc);
+      menesIcpPool = p(c.menesIcpPool, s.menesIcpPool);
+      priceMaxAgeSec = n(c.priceMaxAgeSec, s.priceMaxAgeSec);
+      poolOpenMinUsd = n(c.poolOpenMinUsd, s.poolOpenMinUsd);
+      routeMinUsd = n(c.routeMinUsd, s.routeMinUsd);
+    };
+  };
+
+  public func poolOpenDescribe(s : PoolOpen, c : Change) : Text {
+    let parts = List.empty<Text>();
+    func one(name : Text, old : Nat, v : ?Nat) {
+      switch v {
+        case (?x) List.add(parts, name # " " # Nat.toText(old) # " -> " # Nat.toText(x));
+        case null {}
+      };
+    };
+    func show(x : ?Principal) : Text { switch x { case (?p) Principal.toText(p); case null "none" } };
+    func pr(name : Text, old : ?Principal, v : ??Principal) {
+      switch v {
+        case (?x) List.add(parts, name # " " # show(old) # " -> " # show(x));
+        case null {}
+      };
+    };
+    func feeds(l : [FeedAsset]) : Text { Text.join(Iter.map<FeedAsset, Text>(l.values(), func(f) { f.symbol # "=" # Principal.toText(f.token) }), ", ") };
+    pr("poolFeeToken", s.poolFeeToken, c.poolFeeToken);
+    one("poolOpenFeeUsd", s.poolOpenFeeUsd, c.poolOpenFeeUsd);
+    one("poolFeeWindowSec", s.poolFeeWindowSec, c.poolFeeWindowSec);
+    one("poolFeeMinDepthUsd", s.poolFeeMinDepthUsd, c.poolFeeMinDepthUsd);
+    one("poolFeeMenesFallback", s.poolFeeMenesFallback, c.poolFeeMenesFallback);
+    one("poolFeeMenesMin", s.poolFeeMenesMin, c.poolFeeMenesMin);
+    one("poolFeeMenesMax", s.poolFeeMenesMax, c.poolFeeMenesMax);
+    switch (c.dollarCoins) {
+      case (?v) List.add(parts, "dollarCoins " # prinsText(s.dollarCoins) # " -> " # prinsText(v));
+      case null {};
+    };
+    switch (c.feedAssets) {
+      case (?v) List.add(parts, "feedAssets " # feeds(s.feedAssets) # " -> " # feeds(v));
+      case null {};
+    };
+    pr("xrc", s.xrc, c.xrc);
+    pr("menesIcpPool", s.menesIcpPool, c.menesIcpPool);
+    one("priceMaxAgeSec", s.priceMaxAgeSec, c.priceMaxAgeSec);
+    one("poolOpenMinUsd", s.poolOpenMinUsd, c.poolOpenMinUsd);
+    one("routeMinUsd", s.routeMinUsd, c.routeMinUsd);
+    Text.join(List.values(parts), "; ");
   };
 
   public func hasTier(s : Settings, fee : Nat) : Bool { Array.find<Nat>(s.feeTiers, func(f) { f == fee }) != null };

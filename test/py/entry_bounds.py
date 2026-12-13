@@ -71,7 +71,7 @@ def plain(t, prin):
     if isinstance(t, (K.NullClass, K.ReservedClass)): return None
     if isinstance(t, K.OptClass): return []
     if isinstance(t, K.VecClass): return []
-    if isinstance(t, K.TupleClass): return [plain(v, prin) for v in t._fields.values()]
+    if isinstance(t, K.TupleClass): return tuple(plain(v, prin) for v in t._fields.values())
     if isinstance(t, K.RecordClass): return {k: plain(v, prin) for k, v in t._fields.items()}
     if isinstance(t, K.VariantClass):
         k, v = next(iter(t._fields.items())); return {k: plain(v, prin)}
@@ -91,7 +91,7 @@ def put(t, base, path, leaf, prin):
         return [put(t._type, cur, rest, leaf, prin)]
     if s[0] == 't':
         out = list(base); ty = list(t._fields.values())[s[1]]
-        out[s[1]] = put(ty, out[s[1]], rest, leaf, prin); return out
+        out[s[1]] = put(ty, out[s[1]], rest, leaf, prin); return tuple(out)
     if s[0] == 'f':
         out = dict(base); out[s[1]] = put(t._fields[s[1]], base[s[1]], rest, leaf, prin); return out
     if s[0] == 'c':
@@ -129,12 +129,12 @@ def bases(e, U, t0, t1, pid, ms):
     T0, T1 = t0.to_str(), t1.to_str()
     cur = textify(e.q(e.x, 'getSettings'))
     b = {
-        'swap': [e.swap_args(U, t0, 10 ** 6, [pid], t1)],
+        'swap': [dict(e.swap_args(U, t0, 10 ** 6, [pid], t1), opId=[])],
         'quote': [T0, 10 ** 6, [pid], []],
         'bestRoute': [T0, 10 ** 6, T1],
         'routeCandidates': [T0, T1],
         'addLiquidity': [{'pool': [pid], 'open': [], 'lower': -887220, 'upper': 887220, 'amount0': 10 ** 6, 'amount1': 10 ** 6,
-                          'minLiquidity': 0, 'deadlineSec': [], 'fromSubaccount': []}],
+                          'minLiquidity': 0, 'deadlineSec': [], 'fromSubaccount': [], 'maxPoolFee': [], 'opId': []}],
         'poolFor': [T0, T1, 3000],
         'getPool': [pid], 'poolTicks': [pid], 'getRound': [pid], 'getNextRound': [pid],
         'validateSettings': [cur],
@@ -241,7 +241,7 @@ def run_edges(w, run_dir):
 
     def add(lower, upper):
         return call('addLiquidity', (AddArgs, {'pool': [pid], 'open': [], 'lower': lower, 'upper': upper, 'amount0': 10 ** 6, 'amount1': 10 ** 6,
-                                               'minLiquidity': 0, 'deadlineSec': [], 'fromSubaccount': []}))
+                                               'minLiquidity': 0, 'deadlineSec': [], 'fromSubaccount': [], 'maxPoolFee': [], 'opId': []}))
     stable_call('addLiquidity lower -887272', lambda: add(-887272, 887220), MSG['tick'], False)
     stable_call('addLiquidity lower -887273', lambda: add(-887273, 887220), MSG['tick'], True)
     stable_call('addLiquidity upper 887272', lambda: add(-887220, 887272), MSG['tick'], False)

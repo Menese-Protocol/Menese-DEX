@@ -102,6 +102,17 @@ SettingsF = Rec({'daoFeeDen': Nat, 'feeTiers': Vec(Nat), 'tickCap': Nat, 'largeO
                  'creatorMaxBuyBps': Nat, 'creatorFeeBps': Nat, 'launchPoolFee': Nat, 'launchFee': Nat, 'launchCycles': Nat,
                  'launchController': Opt(Prin)})
 GetBlocks = Vec(Rec({'start': Nat, 'length': Nat}))
+# opening a pool (src/Settings.mo PoolOpen): the install argument's poolOpen. A test world installs with the fee, the
+# least value and the route floor off (POOL_OPEN_OFF), so every other harness opens pools as before; a world that tests
+# them sets its own (test/py/pool_open_fee.py). A build before poolOpen ignores the field.
+FeedAssetT = Rec({'token': Prin, 'symbol': Text})
+PoolOpenT = Rec({'poolFeeToken': Opt(Prin), 'poolOpenFeeUsd': Nat, 'poolFeeWindowSec': Nat, 'poolFeeMinDepthUsd': Nat,
+                 'poolFeeMenesFallback': Nat, 'poolFeeMenesMin': Nat, 'poolFeeMenesMax': Nat, 'dollarCoins': Vec(Prin),
+                 'feedAssets': Vec(FeedAssetT), 'xrc': Opt(Prin), 'menesIcpPool': Opt(Prin), 'priceMaxAgeSec': Nat,
+                 'poolOpenMinUsd': Nat, 'routeMinUsd': Nat})
+POOL_OPEN_OFF = {'poolFeeToken': [], 'poolOpenFeeUsd': 0, 'poolFeeWindowSec': 1800, 'poolFeeMinDepthUsd': 5_000_000_000,
+                 'poolFeeMenesFallback': 0, 'poolFeeMenesMin': 0, 'poolFeeMenesMax': 0, 'dollarCoins': [], 'feedAssets': [],
+                 'xrc': [], 'menesIcpPool': [], 'priceMaxAgeSec': 300, 'poolOpenMinUsd': 0, 'routeMinUsd': 0}
 LedgerInit = Rec({'symbol': Text, 'decimals': Nat8, 'fee': Nat, 'minter': Prin, 'initial': Vec(Types.Tuple(Prin, Nat))})
 
 SETTING_TYPES = {'feeTiers': Vec(Nat), 'hubs': Vec(Prin), 'launchQuote': Prin, 'launchController': Opt(Prin), 'feeSplitter': Opt(Prin), 'snsRoot': Opt(Prin)}
@@ -200,7 +211,9 @@ class Env:
         before ledgerModules ignores the field."""
         LM = Opt(Vec(Rec({'hash': Types.Vec(Types.Nat8), 'name': Types.Text})))
         mods = [{'hash': list(h), 'name': n} for h, n in getattr(self, 'modules', [])]
-        return enc((Rec({'governance': Prin, 'ledgerModules': LM}), {'governance': GOV.to_str(), 'ledgerModules': [mods] if mods else []}))
+        po = self.pool_open() if hasattr(self, 'pool_open') else POOL_OPEN_OFF
+        return enc((Rec({'governance': Prin, 'ledgerModules': LM, 'poolOpen': Opt(PoolOpenT)}),
+                    {'governance': GOV.to_str(), 'ledgerModules': [mods] if mods else [], 'poolOpen': [po]}))
 
     def call(self, who_, cid, m, *tv):
         hook = POOLS_HOOK and cid == getattr(self, 'x', None) and POOLS_HOOK.wants(m)

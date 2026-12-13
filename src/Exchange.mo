@@ -54,7 +54,7 @@ import HA "HistoryArchive";
 import Migration "Migration";
 
 (with migration = Migration.migrate)
-persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule]; cyclesReserve : ?Nat }) = self {
+persistent actor class Exchange(init : { governance : Principal; paused : ?Bool; ledgerModules : ?[S.LedgerModule]; cyclesReserve : ?Nat; poolOpen : ?S.PoolOpen }) = self {
 
   // ── Types ──────────────────────────────────────────────────────────────────────────
 
@@ -177,6 +177,22 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     l;
   };
   var pendingModules : ?[S.LedgerModule] = null;
+  /// Opening a pool: the fee and the least value (S.PoolOpen). The install argument's values, or the defaults; set
+  /// once, at the install or the upgrade that adds them, and changed by governance through dao_fee_settings.
+  var poolOpenSet : S.PoolOpen = do {
+    let v = switch (init.poolOpen) {
+      case (?x) x;
+      case null S.poolOpenDefaults();
+    };
+    switch (S.poolOpenCheck(v)) {
+      case (?e) Runtime.trap(e);
+      case null {}
+    };
+    v;
+  };
+  var pendingPoolOpen : ?S.PoolOpen = null;
+  /// The pool fee an opening row pulled: row -> (token, amount), until the add commits or is refused.
+  let openFees = Map.empty<Nat, (Principal, Nat)>();
   var nextId : Nat = 1;
   /// The upgrade guard: preupgrade marks the heap; postupgrade refuses an unmarked one.
   var markedForUpgrade : Bool = false;
@@ -1061,6 +1077,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         };
         switch (pendingModules) {
           case (?v) { ledgerModules := v; pendingModules := null };
+          case null {}
+        };
+        switch (pendingPoolOpen) {
+          case (?v) { poolOpenSet := v; pendingPoolOpen := null };
           case null {}
         };
         for (x in Map.values(pools)) x.pool.daoDen := settings.daoFeeDen;
@@ -2335,15 +2355,25 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   /// Option 3b: before anything is written, the caller's allowance to the exchange and balance are read on each
   /// ledger the entry pulls from, all calls started at once, and the request is refused when either is below the
   /// amount plus the ledger fee, or cannot be read. An expired allowance counts as none.
-  func payable(needs : [(Principal, Account, Nat)]) : async* ?Text {
+  func payable(needs0 : [(Principal, Account, Nat)]) : async* ?Text {
+    // one check per token and account: two pulls of one token (a pool fee in a token of the pool) need both amounts
+    // and both ledger fees
+    let needs = List.empty<(Principal, Account, Nat, Nat)>();
+    for ((tok, from, amount) in needs0.values()) {
+      let ?t = Map.get(tokens, Principal.compare, tok) else return ?"token not listed";
+      switch (List.findIndex<(Principal, Account, Nat, Nat)>(needs, func(n) { n.0 == tok and n.1 == from })) {
+        case (?i) { let n = List.at(needs, i); List.put(needs, i, (tok, from, n.2 + amount, n.3 + t.fee)) };
+        case null List.add(needs, (tok, from, amount, t.fee));
+      };
+    };
     let reads = List.empty<(Text, Nat, async { allowance : Nat; expires_at : ?Nat64 }, async Nat)>();
-    for ((tok, from, amount) in needs.values()) {
+    for ((tok, from, amount, fees) in List.values(needs)) {
       let ?t = Map.get(tokens, Principal.compare, tok) else return ?"token not listed";
       let l = L.actorOf(tok);
       try {
         let fa = (with timeout = timeoutSec()) l.icrc2_allowance({ account = from; spender = main() });
         let fb = (with timeout = timeoutSec()) l.icrc1_balance_of(from);
-        List.add(reads, (t.symbol, amount + t.fee, fa, fb));
+        List.add(reads, (t.symbol, amount + fees, fa, fb));
       } catch (_) { return ?"token busy, try again" };
     };
     for ((sym, need, fa, fb) in List.values(reads)) {
@@ -2392,6 +2422,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     if (not allOk) {
       refundAll("payment did not arrive");
       Map.remove(increaseOf, Nat.compare, r.id);
+      Map.remove(openFees, Nat.compare, r.id);
       launchFeeRefused(r);
       standingRefused(r);
       // a request that moved no money leaves nothing: every pull failed on the doubt rule's proof that it
@@ -3065,18 +3096,23 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     func poolsBetween(a : Principal, b : Principal) : [Nat] {
       Array.filter<Nat>(pairPools(a, b), func(id) { poolStopped(id) == null });
     };
+    // a pool under routeMinUsd is a candidate only on its own (a direct trade), never a hop of a longer route
+    let memo = Map.empty<Principal, ?UsdPrice>();
+    func hops(a : Principal, b : Principal) : [Nat] {
+      Array.filter<Nat>(poolsBetween(a, b), func(id) { not thinPool(id, memo) });
+    };
     let out = List.empty<[Nat]>();
     for (p in poolsBetween(tin, tout).values()) List.add(out, [p]);
     let hubs = Array.filter<Principal>(settings.hubs, func(h) { h != tin and h != tout });
     for (h in hubs.values()) {
-      for (p1 in poolsBetween(tin, h).values()) { for (p2 in poolsBetween(h, tout).values()) List.add(out, [p1, p2]) };
+      for (p1 in hops(tin, h).values()) { for (p2 in hops(h, tout).values()) List.add(out, [p1, p2]) };
     };
     for (h1 in hubs.values()) {
       for (h2 in hubs.values()) {
         if (h1 != h2) {
-          for (p1 in poolsBetween(tin, h1).values()) {
-            for (p2 in poolsBetween(h1, h2).values()) {
-              for (p3 in poolsBetween(h2, tout).values()) List.add(out, [p1, p2, p3]);
+          for (p1 in hops(tin, h1).values()) {
+            for (p2 in hops(h1, h2).values()) {
+              for (p3 in hops(h2, tout).values()) List.add(out, [p1, p2, p3]);
             };
           };
         };
@@ -3785,6 +3821,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     // the share this opening asks for: taken here, so a refund below leaves no entry behind
     let shareAsk = Map.take(openShares, Nat.compare, r.id);
     let incr = Map.take(increaseOf, Nat.compare, r.id);
+    // the pool fee this row pulled: the DAO's if the row opens the pool, back to the caller otherwise (refundAll
+    // returns it with the deposits: every credited pull of the row goes back)
+    let feeHeld = Map.take(openFees, Nat.compare, r.id);
     if (paused) return refundAll("deposits paused");
     if (now() > q.deadline) return refundAll("deadline passed");
     // Find or open the pool (opening happens here, after payment, so a failed payment leaves nothing).
@@ -3839,6 +3878,21 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (#ok l) l;
       case (#err e) return refundAll(e);
     };
+    if (fresh) {
+      // the opening's checks again, on the prices as they are now (the last await is behind)
+      switch (openMinRefusal(p, rec.token0, rec.token1, q.lower, q.upper, liq)) {
+        case (?e) return refundAll(e);
+        case null {};
+      };
+      // a row that pulled no fee opens a pool only while opening has none (the fee came on after its entry: ask again)
+      if (feeHeld == null) {
+        switch (poolFeeQuote()) {
+          case (#none) {};
+          case (#fee _) return refundAll("opening a pool now has a pool fee: read poolOpenTerms and ask again");
+          case (#err e) return refundAll(e);
+        };
+      };
+    };
     let posId = newId();
     switch (P.mint(p, posId, q.lower, q.upper, liq)) {
       case (#err e) return refundAll("mint: " # e);
@@ -3860,6 +3914,19 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         addLeg(r, rec.token0, r.caller, backTo(r, rec.token0), q.amount0 - a0 : Nat, "unused deposit");
         addLeg(r, rec.token1, r.caller, backTo(r, rec.token1), q.amount1 - a1 : Nat, "unused deposit");
         r.result := "position " # Nat.toText(posId) # " liquidity " # Nat.toText(liq);
+        switch feeHeld {
+          case (?(ft, fa)) {
+            subFrom(escrow, ft, fa);
+            if (fresh) {
+              addTo(daoBook, ft, fa);
+              r.result #= "; pool fee " # Nat.toText(fa) # " paid";
+            } else {
+              addLeg(r, ft, r.caller, backTo(r, ft), fa, "pool fee returned: the pool was opened first by another call");
+              r.result #= "; pool fee returned";
+            };
+          };
+          case null {};
+        };
         Map.add(outcomes, Nat.compare, r.id, #added({ position = posId; liquidity = liq; used0 = a0; used1 = a1 }));
         r.stage := #committed;
       };
@@ -4017,9 +4084,13 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     fromSubaccount : ?Blob;
     /// the caller's key for this operation
     opId : ?Blob;
+    /// opening a pool: the most pool fee the caller accepts, in the fee token (poolOpenTerms); null: any
+    maxPoolFee : ?Nat;
   };
 
-  /// Add liquidity to a pool, or open a pool and add its first liquidity, in one call.
+  /// Add liquidity to a pool, or open a pool and add its first liquidity, in one call. Opening a pool pays the pool
+  /// fee (poolOpenTerms) to the DAO, once, and its first position must hold poolOpenMinUsd when a coin of it is
+  /// priced; a call that ends up joining a pool another call opened first gets the fee back.
   /// For `open`, token0/token1 are tokenA/tokenB sorted by ledger id, and amount0/amount1 follow that order.
   public shared ({ caller }) func addLiquidity(a : AddArgs) : async { #ok : Receipt; #err : Text } {
     if (not opOk(a.opId)) return #err(RC.coded(OPID_MSG));
@@ -4109,12 +4180,44 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (null, null) null;
     };
     let ?pv = view else return #err(RC.coded("no pool"));
-    switch (sizeAdd(pv, t0, t1, a.lower, a.upper, a.amount0, a.amount1, a.minLiquidity, caller, true)) {
+    let liqAsk = switch (sizeAdd(pv, t0, t1, a.lower, a.upper, a.amount0, a.amount1, a.minLiquidity, caller, true)) {
       case (#err e) return #err(RC.coded(e));
-      case (#ok _) {};
+      case (#ok l) l;
+    };
+    // Opening a new pool: its least value and its fee, on prices read now (readPrices), before anything is pulled.
+    let opening = switch (a.pool, open) {
+      case (null, ?o) Map.get(pairs, Text.compare, pairKey(o.token0, o.token1, o.fee)) == null;
+      case _ false;
+    };
+    var feeAsk : ?(Principal, Nat) = null;
+    if (opening) {
+      await* readPrices();
+      switch (openMinRefusal(pv, t0, t1, a.lower, a.upper, liqAsk)) {
+        case (?e) return #err(RC.poolTooSmall(e));
+        case null {};
+      };
+      switch (poolFeeQuote()) {
+        case (#none) {};
+        case (#err e) return #err(RC.coded(e));
+        case (#fee q) {
+          switch (tokenOpen(q.token)) {
+            case (?e) return #err(RC.coded(e));
+            case null {};
+          };
+          switch (a.maxPoolFee) {
+            case (?m) { if (q.amount > m) return #err(RC.coded("the pool fee is " # Nat.toText(q.amount) # ", above your maxPoolFee " # Nat.toText(m) # "; read poolOpenTerms again")) };
+            case null {};
+          };
+          feeAsk := ?(q.token, q.amount);
+        };
+      };
     };
     let payFrom = { owner = caller; subaccount = a.fromSubaccount };
-    let needs = Array.concat<(Principal, Account, Nat)>(if (a.amount0 > 0)[(t0, payFrom, a.amount0)] else [], if (a.amount1 > 0)[(t1, payFrom, a.amount1)] else []);
+    let needs0 = Array.concat<(Principal, Account, Nat)>(if (a.amount0 > 0)[(t0, payFrom, a.amount0)] else [], if (a.amount1 > 0)[(t1, payFrom, a.amount1)] else []);
+    let needs = switch feeAsk {
+      case (?(ft, fa)) Array.concat<(Principal, Account, Nat)>(needs0, [(ft, payFrom, fa)]);
+      case null needs0;
+    };
     switch (await* payable(needs)) {
       case (?e) return #err(RC.coded(e));
       case null {}
@@ -4139,6 +4242,11 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       case (?#leg _) return #err(RC.coded(OPID_OTHER_MSG));
       case null {};
     };
+    // a pool opened by another call while this one waited is joined, and joining pays no fee
+    let feePull : ?(Principal, Nat) = switch (feeAsk, open) {
+      case (?f, ?o) { if (Map.get(pairs, Text.compare, pairKey(o.token0, o.token1, o.fee)) == null) ?f else null };
+      case _ null;
+    };
     let r = newRow(caller, #add({ pool = a.pool; open; lower = a.lower; upper = a.upper; amount0 = a.amount0; amount1 = a.amount1; minLiquidity = a.minLiquidity; deadline }));
     opBindRow(caller, a.opId, r.id);
     switch shareAsk {
@@ -4148,6 +4256,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let from = { owner = caller; subaccount = a.fromSubaccount };
     if (a.amount0 > 0) ignore newPull(r, t0, from, a.amount0);
     if (a.amount1 > 0) ignore newPull(r, t1, from, a.amount1);
+    switch feePull {
+      case (?(ft, fa)) { Map.add(openFees, Nat.compare, r.id, (ft, fa)); ignore newPull(r, ft, from, fa) };
+      case null {};
+    };
     await* advance(r);
     entryReply(r);
   };
@@ -5310,6 +5422,23 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     at;
   };
 
+  /// The pool-opening settings a change is applied over: the pending ones when there are some.
+  func poolOpenBase() : S.PoolOpen {
+    switch (pendingPoolOpen) {
+      case (?v) v;
+      case null poolOpenSet;
+    };
+  };
+  /// The pool-opening settings after a change (null when it changes none), checked against their bounds.
+  func poolOpenPlan(c : S.Change) : { #ok : ?S.PoolOpen; #err : Text } {
+    if (not S.poolOpenChanged(c)) return #ok(null);
+    let v = S.poolOpenMerge(poolOpenBase(), c);
+    switch (S.poolOpenCheck(v)) {
+      case (?e) #err(e);
+      case null #ok(?v);
+    };
+  };
+
   /// A change is applied over the pending settings when there are some, otherwise over the current ones.
   func changePlan(c : S.Change, money : Bool) : {
     #ok : (S.Settings, ?Nat, ?S.Standing, ?[S.LedgerModule], Text);
@@ -5436,7 +5565,15 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       let b = S.standingDescribe(baseStd, c);
       if (a == "") b else if (b == "") a else a # "; " # b;
     };
-    let d1 = do { let m = S.modulesDescribe(baseMods, c); if (m == "") d0 else if (d0 == "") m else d0 # "; " # m };
+    let d1m = do { let m = S.modulesDescribe(baseMods, c); if (m == "") d0 else if (d0 == "") m else d0 # "; " # m };
+    let d1 = switch (poolOpenPlan(c)) {
+      case (#err e) return #err(e);
+      case (#ok null) d1m;
+      case (#ok(?_)) {
+        let m = S.poolOpenDescribe(poolOpenBase(), c);
+        if (d1m == "") m else d1m # "; " # m;
+      };
+    };
     let d = switch (c.retentionSec) {
       case (?v) {
         let t = "retentionSec " # Nat.toText(baseRet) # " -> " # Nat.toText(v);
@@ -5609,6 +5746,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         });
         pendingStanding := st;
         pendingModules := m;
+        switch (poolOpenPlan(c)) {
+          case (#ok(?v)) pendingPoolOpen := ?v;
+          case _ {};
+        };
       };
       case (#err e) Runtime.trap(e);
     };
@@ -5671,6 +5812,10 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         });
         pendingStanding := st;
         pendingModules := m;
+        switch (poolOpenPlan(c)) {
+          case (#ok(?v)) pendingPoolOpen := ?v;
+          case _ {};
+        };
       };
       case (#err e) Runtime.trap(e);
     };
@@ -5892,6 +6037,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     switch (a.pool, a.launch) {
       case (?_, ?_) return #err("a pool or a launch, not both");
       case (?pid, null) {
+        // an id past the amount bound is no pool, and is never turned into text
+        if (not B.amount(pid)) return #err("no such pool");
         let ?rec = Map.get(pools, Nat.compare, pid) else return #err("no pool " # Nat.toText(pid));
         if (rec.token0 != a.ledger and rec.token1 != a.ledger) return #err("pool " # Nat.toText(pid) # " does not hold " # t.symbol);
         let cur = Map.get(poolBreakers, Nat.compare, pid);
@@ -5904,6 +6051,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         );
       };
       case (null, ?lid) {
+        if (not B.amount(lid)) return #err("no such launch");
         let ?l = Map.get(launches, Nat.compare, lid) else return #err("no launch " # Nat.toText(lid));
         if (l.quote != a.ledger) return #err("launch " # Nat.toText(lid) # " is not quoted in " # t.symbol);
         let cur = Map.get(openingBreakers, Nat.compare, lid);
@@ -8751,6 +8899,292 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   };
   func avgOf(pid : Nat) : ?Int { avgOver(pid, standingSet.standingAvgWindowSec) };
 
+  // ── Opening a pool: dollar prices, the fee, the least value ──────────────────────────
+  //
+  // A dollar price is millionths of a dollar per base unit of a token, as a fraction num / den (S.PoolOpen says
+  // where each comes from). Feed and MENES/ICP prices are read from other canisters only on a pool opening, and only
+  // when older than priceMaxAgeSec: the exchange spends nothing on them while nobody opens a pool.
+
+  public type UsdPrice = { num : Nat; den : Nat };
+  type XrcAsset = { symbol : Text; class_ : { #Cryptocurrency; #FiatCurrency } };
+  type XrcError = {
+    #AnonymousPrincipalNotAllowed;
+    #Pending;
+    #CryptoBaseAssetNotFound;
+    #CryptoQuoteAssetNotFound;
+    #StablecoinRateNotFound;
+    #StablecoinRateTooFewRates;
+    #StablecoinRateZeroRate;
+    #ForexInvalidTimestamp;
+    #ForexBaseAssetNotFound;
+    #ForexQuoteAssetNotFound;
+    #ForexAssetsNotFound;
+    #RateLimited;
+    #NotEnoughCycles;
+    #FailedToAcceptCycles;
+    #InconsistentRatesReceived;
+    #Other : { code : Nat32; description : Text };
+  };
+  type Xrc = actor {
+    get_exchange_rate : shared { base_asset : XrcAsset; quote_asset : XrcAsset; timestamp : ?Nat64 } -> async {
+      #Ok : { timestamp : Nat64; rate : Nat64; metadata : { decimals : Nat32 } };
+      #Err : XrcError;
+    };
+  };
+  type MenesIcpPool = actor {
+    getPoolInfo : shared query () -> async { icpReserve : Nat; menesReserve : Nat; paused : Bool };
+  };
+  /// The cycles a call to the exchange rate canister carries; what it does not use comes back.
+  transient let XRC_CYCLES : Nat = 1_000_000_000;
+  /// The last feed rates read, per token, with when they were read; and the MENES/ICP pool's reserves (ICP, fee
+  /// token). Not kept across an upgrade: the first opening after one reads them again.
+  transient let feedRates = Map.empty<Principal, (UsdPrice, Nat64)>();
+  transient var menesIcp : ?(Nat, Nat, Nat64) = null;
+  transient var pricesReadAt : Nat64 = 0;
+  transient var pricesReading = false;
+
+  /// ICP's rate: the feed asset whose symbol is ICP (the MENES/ICP pool's other side).
+  func icpRate() : ?UsdPrice {
+    let ?f = Array.find<S.FeedAsset>(poolOpenSet.feedAssets, func(f) { f.symbol == "ICP" }) else return null;
+    switch (Map.get(feedRates, Principal.compare, f.token)) {
+      case (?(p, _)) ?p;
+      case null null;
+    };
+  };
+  func isDollar(t : Principal) : Bool { Array.find<Principal>(poolOpenSet.dollarCoins, func(d) { d == t }) != null };
+  func decOf(t : Principal) : ?Nat { switch (Map.get(tokens, Principal.compare, t)) {
+    case (?i) ?Nat8.toNat(i.decimals);
+    case null null;
+  } };
+
+  /// Reads the feed rates and the MENES/ICP pool again when they are older than priceMaxAgeSec: every call started at
+  /// once, each answer kept on its own (a failed one keeps the last value). One reading at a time.
+  func readPrices() : async* () {
+    let ps = poolOpenSet;
+    if (pricesReading or now() < pricesReadAt + Nat64.fromNat(ps.priceMaxAgeSec * 1_000_000_000)) return;
+    pricesReading := true;
+    pricesReadAt := now();
+    let usd : XrcAsset = { symbol = "USD"; class_ = #FiatCurrency };
+    let calls = List.empty<(Principal, async { #Ok : { timestamp : Nat64; rate : Nat64; metadata : { decimals : Nat32 } }; #Err : XrcError })>();
+    var pool : ?(async { icpReserve : Nat; menesReserve : Nat; paused : Bool }) = null;
+    try {
+      switch (ps.xrc) {
+        case (?x) {
+          let xrc : Xrc = actor (Principal.toText(x));
+          for (f in ps.feedAssets.values()) {
+            // the cycles floor: no feed read takes the balance under it
+            if (Cycles.balance() >= cyclesReserve + XRC_CYCLES) {
+              List.add(calls, (f.token, (with cycles = XRC_CYCLES; timeout = timeoutSec()) xrc.get_exchange_rate({ base_asset = { symbol = f.symbol; class_ = #Cryptocurrency }; quote_asset = usd; timestamp = null })));
+            };
+          };
+        };
+        case null {};
+      };
+      switch (ps.menesIcpPool) {
+        case (?m) { let mp : MenesIcpPool = actor (Principal.toText(m)); pool := ?((with timeout = timeoutSec()) mp.getPoolInfo()) };
+        case null {};
+      };
+    } catch (_) {};
+    for ((tok, call) in List.values(calls)) {
+      try {
+        switch (await call) {
+          case (#Ok r) {
+            switch (decOf(tok)) {
+              case (?d) { if (r.rate > 0) Map.add(feedRates, Principal.compare, tok, ({ num = Nat64.toNat(r.rate) * S.USD; den = 10 ** Nat32.toNat(r.metadata.decimals) * 10 ** d }, now())) };
+              case null {};
+            };
+          };
+          case (#Err _) {};
+        };
+      } catch (_) {};
+    };
+    switch pool {
+      case (?call) {
+        try {
+          let i = await call;
+          menesIcp := if (i.paused or i.icpReserve == 0 or i.menesReserve == 0) null else ?(i.icpReserve, i.menesReserve, now());
+        } catch (_) {};
+      };
+      case null {};
+    };
+    pricesReading := false;
+  };
+
+  /// The deepest of the exchange's own pools between t and a priced token u (price pu) whose u side holds at least
+  /// poolFeeMinDepthUsd and whose observations cover poolFeeWindowSec: t's price through it, and that depth.
+  func priceVia(t : Principal, u : Principal, pu : UsdPrice) : ?(UsdPrice, Nat) {
+    let ps = poolOpenSet;
+    var best : ?(UsdPrice, Nat) = null;
+    for (pid in pairPools(t, u).values()) {
+      switch (Map.get(pools, Nat.compare, pid)) {
+        case (?rec) {
+          let resU = if (rec.token0 == u) rec.pool.reserve0 else rec.pool.reserve1;
+          let depth = resU * pu.num / pu.den;
+          let deeper = switch best {
+            case (?(_, d)) depth > d;
+            case null true;
+          };
+          if (poolStopped(pid) == null and depth >= ps.poolFeeMinDepthUsd and deeper) {
+            switch (avgOver(pid, ps.poolFeeWindowSec)) {
+              case (?tick) {
+                let sp = TM.sqrtAt(tick);
+                let q = sp * sp; // token1 per token0, times 2^192
+                let r = if (t == rec.token0) { { num = q; den = 2 ** 192 } } else { { num = 2 ** 192; den = q } };
+                best := ?({ num = r.num * pu.num; den = r.den * pu.den }, depth);
+              };
+              case null {};
+            };
+          };
+        };
+        case null {};
+      };
+    };
+    best;
+  };
+
+  /// A base token's price: a dollar coin, a feed asset (its last rate read), or the fee token on the MENES/ICP pool
+  /// (ICP per fee token times ICP's rate; counted only when the pool's ICP side holds poolFeeMinDepthUsd).
+  func basePrice(t : Principal) : ?UsdPrice {
+    let ps = poolOpenSet;
+    if (isDollar(t)) {
+      let ?d = decOf(t) else return null;
+      return ?{ num = S.USD; den = 10 ** d };
+    };
+    switch (Map.get(feedRates, Principal.compare, t)) {
+      case (?(p, _)) return ?p;
+      case null {};
+    };
+    if (?t == ps.poolFeeToken) {
+      switch (menesIcp, icpRate()) {
+        case (?(icpRes, mRes, _), ?pIcp) {
+          if (icpRes * pIcp.num / pIcp.den >= ps.poolFeeMinDepthUsd) return ?{ num = icpRes * pIcp.num; den = mRes * pIcp.den };
+        };
+        case _ {};
+      };
+    };
+    null;
+  };
+
+  /// A token's dollar price: its base price, or else its deepest counting pool on the exchange against a token with
+  /// a base price. Null: the token has no price.
+  func usdPrice(t : Principal) : ?UsdPrice {
+    switch (basePrice(t)) {
+      case (?p) return ?p;
+      case null {};
+    };
+    let ps = poolOpenSet;
+    let bases = List.empty<Principal>();
+    for (d in ps.dollarCoins.values()) List.add(bases, d);
+    for (f in ps.feedAssets.values()) List.add(bases, f.token);
+    switch (ps.poolFeeToken) {
+      case (?f) List.add(bases, f);
+      case null {};
+    };
+    var best : ?(UsdPrice, Nat) = null;
+    for (u in List.values(bases)) {
+      if (u != t) {
+        switch (basePrice(u)) {
+          case (?pu) {
+            switch (priceVia(t, u, pu), best) {
+              case (?(p, d), ?(_, bd)) { if (d > bd) best := ?(p, d) };
+              case (?x, null) best := ?x;
+              case _ {};
+            };
+          };
+          case null {};
+        };
+      };
+    };
+    switch best {
+      case (?(p, _)) ?p;
+      case null null;
+    };
+  };
+
+  func usdOf(p : UsdPrice, amount : Nat) : Nat { amount * p.num / p.den };
+
+  public type PoolFeeQuote = { token : Principal; amount : Nat; usd : Nat; source : { #price; #fallback } };
+
+  /// The fee for opening a pool now: #none when there is none (no fee token, or a fee of $0).
+  func poolFeeQuote() : { #none; #fee : PoolFeeQuote; #err : Text } {
+    let ps = poolOpenSet;
+    let ?f = ps.poolFeeToken else return #none;
+    if (ps.poolOpenFeeUsd == 0) return #none;
+    if (not Map.containsKey(tokens, Principal.compare, f)) return #err("the pool fee token is not listed");
+    func clamp(x : Nat) : Nat { Nat.min(ps.poolFeeMenesMax, Nat.max(ps.poolFeeMenesMin, x)) };
+    switch (usdPrice(f)) {
+      case (?p) {
+        if (p.num == 0) return #fee({ token = f; amount = clamp(ps.poolFeeMenesFallback); usd = ps.poolOpenFeeUsd; source = #fallback });
+        // rounded up: the fee is never worth less than poolOpenFeeUsd at the price, within the bounds
+        #fee({ token = f; amount = clamp((ps.poolOpenFeeUsd * p.den + p.num - 1) / p.num); usd = ps.poolOpenFeeUsd; source = #price });
+      };
+      case null #fee({ token = f; amount = clamp(ps.poolFeeMenesFallback); usd = ps.poolOpenFeeUsd; source = #fallback });
+    };
+  };
+
+  /// What a new pool's first deposit (n0, n1 at its opening price sqrtP) is worth, in millionths of a dollar: both sides
+  /// at their prices when both are priced; when one is, the priced side plus the other side at the opening price, but
+  /// never more than the priced side again (the opening price is the opener's own, so it can never make the deposit
+  /// worth more than twice its priced side). Null when neither side is priced.
+  func openValue(t0 : Principal, t1 : Principal, sqrtP : Nat, n0 : Nat, n1 : Nat) : ?Nat {
+    let q = sqrtP * sqrtP;
+    switch (usdPrice(t0), usdPrice(t1)) {
+      case (?a, ?b) ?(usdOf(a, n0) + usdOf(b, n1));
+      case (?a, null) {
+        let v0 = usdOf(a, n0);
+        let v1 = if (q == 0) 0 else usdOf(a, n1 * 2 ** 192 / q);
+        ?(v0 + Nat.min(v0, v1));
+      };
+      case (null, ?b) {
+        let v1 = usdOf(b, n1);
+        let v0 = usdOf(b, n0 * q / 2 ** 192);
+        ?(v1 + Nat.min(v1, v0));
+      };
+      case (null, null) null;
+    };
+  };
+
+  func dollarsText(v : Nat) : Text {
+    let c = (v + 5_000) / 10_000; // cents, rounded
+    Nat.toText(c / 100) # "." # (if (c % 100 < 10) "0" else "") # Nat.toText(c % 100);
+  };
+
+  /// The least-value check of a new pool's first position (liquidity liq on [lower, upper] of pool p): null when it
+  /// holds poolOpenMinUsd, when there is no minimum, or when neither coin has a price (a pool of two unpriced coins
+  /// opens without it).
+  func openMinRefusal(p : P.Pool, t0 : Principal, t1 : Principal, lower : Int, upper : Int, liq : Nat) : ?Text {
+    let min = poolOpenSet.poolOpenMinUsd;
+    if (min == 0) return null;
+    let ?sl = TM.getSqrtRatioAtTick(lower) else return ?"bad lower tick";
+    let ?su = TM.getSqrtRatioAtTick(upper) else return ?"bad upper tick";
+    let (n0, n1) = amountsFor(p, lower, upper, sl, su, liq);
+    switch (openValue(t0, t1, p.sqrtPriceX96, n0, n1)) {
+      case (?v) { if (v < min) ?("a new pool needs at least $" # dollarsText(min) # " in it; this deposit counts $" # dollarsText(v)) else null };
+      case null null;
+    };
+  };
+
+  /// A pool too thin for routes through other pools: its priced sides hold less than routeMinUsd (one priced side
+  /// counts twice). A pool with no priced side is never judged thin. `memo` keeps each token's price for one search.
+  func thinPool(id : Nat, memo : Map.Map<Principal, ?UsdPrice>) : Bool {
+    let min = poolOpenSet.routeMinUsd;
+    if (min == 0) return false;
+    let ?rec = Map.get(pools, Nat.compare, id) else return false;
+    func price(t : Principal) : ?UsdPrice {
+      switch (Map.get(memo, Principal.compare, t)) {
+        case (?v) v;
+        case null { let v = usdPrice(t); Map.add(memo, Principal.compare, t, v); v };
+      };
+    };
+    let v = switch (price(rec.token0), price(rec.token1)) {
+      case (?a, ?b) usdOf(a, rec.pool.reserve0) + usdOf(b, rec.pool.reserve1);
+      case (?a, null) 2 * usdOf(a, rec.pool.reserve0);
+      case (null, ?b) 2 * usdOf(b, rec.pool.reserve1);
+      case (null, null) return false;
+    };
+    v < min;
+  };
+
   func psOf(pid : Nat) : PoolStanding {
     switch (Map.get(poolStanding, Nat.compare, pid)) {
       case (?ps) ps;
@@ -9734,6 +10168,54 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
+  /// What opening a pool of this pair and fee costs now, and the least value its first deposit must hold.
+  /// `exists`: the pool is open already, and adding to it pays no fee. `fee`: null when opening has none. `minUsd`:
+  /// in millionths of a dollar, 0 when there is none; it applies only when a coin of the pair has a price (`priced0`,
+  /// `priced1`). Prices are those last read (`pricesAt`, nanoseconds; 0: none read since the last upgrade): the
+  /// opening itself reads them again when they are older than priceMaxAgeSec, so send the fee you accept as
+  /// maxPoolFee.
+  public query func poolOpenTerms(tokenA : Principal, tokenB : Principal, fee : Nat) : async {
+    exists : Bool;
+    fee : ?PoolFeeQuote;
+    feeError : ?Text;
+    minUsd : Nat;
+    priced0 : Bool;
+    priced1 : Bool;
+    pricesAt : Nat64;
+  } {
+    let (x, y) = if (Principal.compare(tokenA, tokenB) == #less) (tokenA, tokenB) else (tokenB, tokenA);
+    // a fee past the amount bound names no pool (as poolFor), and is not turned into a key
+    let exists = B.amount(fee) and Map.get(pairs, Text.compare, pairKey(x, y, fee)) != null;
+    let (f, e) = if (exists) (null, null) else switch (poolFeeQuote()) {
+      case (#none) (null, null);
+      case (#fee q) (?q, null);
+      case (#err t) (null, ?t);
+    };
+    {
+      exists;
+      fee = f;
+      feeError = e;
+      minUsd = poolOpenSet.poolOpenMinUsd;
+      priced0 = usdPrice(x) != null;
+      priced1 = usdPrice(y) != null;
+      pricesAt = pricesReadAt;
+    };
+  };
+
+  /// What an amount of a token is worth now, in millionths of a dollar, on the prices last read (poolOpenTerms);
+  /// null when the token has no price.
+  public query func usdValue(token : Principal, amount : Nat) : async ?Nat {
+    switch (usdPrice(token)) {
+      case (?p) ?usdOf(p, amount);
+      case null null;
+    };
+  };
+
+  /// The pool-opening settings, and those waiting for their delay.
+  public query func getPoolOpenSettings() : async { current : S.PoolOpen; pending : ?S.PoolOpen } {
+    { current = poolOpenSet; pending = pendingPoolOpen };
+  };
+
   /// A pool's last check, and the sizes of its indexes.
   public query func standingCheck(pool : Nat) : async ?{
     at : Nat64;
@@ -10427,6 +10909,9 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #getStanding : () -> Nat;
       #listMyStanding : () -> (Principal, Nat, Nat);
       #getAverage : () -> (Nat, ?Nat);
+      #poolOpenTerms : () -> (Principal, Principal, Nat);
+      #usdValue : () -> (Principal, Nat);
+      #getPoolOpenSettings : () -> ();
       #standingCheck : () -> Nat;
       #standingRing : () -> (Nat, Nat, Nat);
       #standingTrail : () -> (Nat, Bool, Nat);
@@ -10451,7 +10936,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   }) : Bool {
     switch msg {
-      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #costMeter _ or #getLaunchControl _) false;
+      case (#clearOne _ or #settleOne _ or #stopped _ or #getJournal _ or #getPendingSettings _ or #bestRoute _ or #routeCandidates _ or #getRouteSettings _ or #getNextRound _ or #getRound _ or #getLaunch _ or #listLaunches _ or #launchQuoteBuy _ or #launchQuoteSell _ or #launchQuoteOpening _ or #daoBookView _ or #getByOp _ or #swapsPage _ or #candlesPage _ or #getHistoryInfo _ or #getReconciliations _ or #getLaunchers _ or #myShares _ or #getLaunchWasmHash _ or #launchWasmUpload _ or #daoFees _ or #listTokens _ or #getPulls _ or #rowCount _ or #getRow _ or #positionOffer _ or #positionCap _ or #getUpgradeNotice _ or #getCarry _ or #myClaims _ or #getPool _ or #listPools _ or #poolFor _ or #getPosition _ or #myPositions _ or #poolActivity _ or #quote _ or #books _ or #audits _ or #stateTextPage _ or #meters _ or #poolTicks _ or #openWork _ or #getSettings _ or #isPaused _ or #tokenState _ or #listPoolsPage _ or #listLaunchesPage _ or #listTokensPage _ or #booksPage _ or #myClaimsPage _ or #poolTicksPage _ or #execStanding _ or #getStanding _ or #listMyStanding _ or #getAverage _ or #poolOpenTerms _ or #usdValue _ or #getPoolOpenSettings _ or #standingCheck _ or #standingRing _ or #standingTrail _ or #standingQueue _ or #standingMeters _ or #getStandingSettings _ or #standingFireLog _ or #standingExec _ or #standingRuns _ or #standingPoolChecks _ or #transfersSending _ or #getLedgerModules _ or #duplicates _ or #ledgerAudits _ or #ledgerSendRefusals _ or #sweepMeter _ or #costMeter _ or #getLaunchControl _) false;
       case (#uploadLaunchWasm _) uploadAdmits(arg.size());
       // user methods: any caller but the anonymous one, at most 4 KB
       case (#swap _ or #cancelOrder _ or #addLiquidity _ or #increaseLiquidity _ or #launcherListToken _ or #releaseReservation _ or #removeLiquidity _ or #collectFees _ or #takeClaim _ or #lockPosition _ or #offerPosition _ or #acceptPosition _ or #collectShare _ or #setShareAccount _ or #mergeClaims _ or #launch _ or #launchBuy _ or #launchSell _ or #collectLaunchFees _ or #placeStanding _ or #cancelStanding _) {

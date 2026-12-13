@@ -130,3 +130,6 @@ validate_dao_open_upgrade_now
 getUpgradeNotice
 sweepMeter
 costMeter
+poolOpenTerms
+usdValue
+getPoolOpenSettings

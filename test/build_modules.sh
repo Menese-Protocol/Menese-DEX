@@ -16,6 +16,8 @@ b test/harness/IcpIdHarness.mo icp_id_harness
 b test/canisters/Caller.mo caller
 b test/canisters/SplitterBad.mo splitter-bad
 b test/canisters/SplitterGood.mo splitter-good
+b test/canisters/MockXrc.mo mock_xrc
+b test/canisters/MockMenesPool.mo mock_menes_pool
 # Test ledger variants, each the test ledger with one plant applied (test/plants/<plant>.py), built from a copy:
 # ledger-applies-repeat (deduplication compiled off: test/py/a58_modules.py, test/py/ledger_release_check.py) and
 # ledger-loses-funds (loseFunds: test/py/a43_settle.py line 5). Neither is ever on ledgerModules.
