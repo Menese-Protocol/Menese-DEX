@@ -1148,70 +1148,183 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
   let SEARCH_CHUNK = 100; // blocks a call
   let SEARCH_SWEEP = 20_000; // blocks for one item in one sweep
 
-  /// One chunk [lo, hi) of the ledger's blocks: the matching block if it holds one, else, when every block of the
-  /// chunk came back (archived blocks included), the oldest timestamp in it; else #unknown.
-  func searchChunk(token : Principal, e : L.Expect, lo : Nat, hi : Nat) : async* {
-    #found : Nat;
-    #clear : Nat;
-    #unknown;
-  } {
+  // ── One shared block reader per token ──
+  // Every search of a token's pulls and payouts reads that token's scan, not the ledger: the range [low, top) of the
+  // ledger's log read in whole ranges (archived blocks included), and an index, by memo, of every block in that range
+  // that carries the memo of one of the exchange's own pulls or payouts. Each block of the log is read once per
+  // backlog, whatever the number of items waiting: the cost of a backlog is the log's length, not the log's length
+  // times the backlog. `entries` keeps, per item id, the arguments' `created` (the meter and the prune read it).
+
+  /// A token's scan. `oldest` is the oldest timestamp among the blocks read below the range's first top (2^64 until
+  /// one is read): every block below a block older than an item's `created` less 120 s is older still, so once such a
+  /// block is in the range, the blocks below it cannot hold the item's transfer.
+  type Scan = {
+    var low : Nat;
+    var top : Nat;
+    var oldest : Nat;
+    idx : Map.Map<Blob, List.List<(Nat, Blk)>>;
+  };
+  let scans = Map.empty<Principal, Scan>();
+  /// The token whose scan an attempt is extending downward now, to when that lease ends. One at a time per token, so a
+  /// backlog reads the older blocks once; the others wait for it (#wait), which is not a failure. Transient: no
+  /// attempt outlives an upgrade.
+  transient let scanDown = Map.empty<Principal, Nat64>();
+  transient let SCAN_DOWN_LEASE : Nat64 = 900_000_000_000;
+  transient let MEMO_MARGIN_NS : Nat = 120_000_000_000;
+
+  func blkMemo(b : Blk) : ?Blob {
+    switch b {
+      case (#icrc v) L.blockMemo(v);
+      case (#icp x) x.transaction.icrc1_memo;
+    };
+  };
+
+  /// True for the memo of a pull or payout the exchange holds ("MX", kind P or L, 8-byte id): only those blocks are
+  /// indexed, so a ledger full of other transfers, or of made-up exchange memos, adds nothing to the index. An item
+  /// that does not exist yet has never been sent, so no block of its own can be skipped by this.
+  func ourMemo(m : Blob) : Bool {
+    if (m.size() != 11) return false;
+    let a = Blob.toArray(m);
+    if (a[0] != 0x4D or a[1] != 0x58) return false;
+    var id = 0;
+    for (k in Nat.range(3, 11)) id := id * 256 + Nat8.toNat(a[k]);
+    if (a[2] == 0x50) Map.containsKey(pulls, Nat.compare, id) else if (a[2] == 0x4C) Map.containsKey(legs, Nat.compare, id) else false;
+  };
+
+  /// Reads the blocks [lo, hi) of `token` and adds them to its scan, as a whole range or not at all: above the range
+  /// (`up`, lo at most top) or below it (hi at least low). Blocks already in the range (another attempt read them while
+  /// this one waited for its reply) are not indexed twice. False when the ledger did not return every block.
+  func scanRead(token : Principal, sc : Scan, lo : Nat, hi : Nat, up : Bool) : async* Bool {
     let g = await* getBlocks(token, lo, hi - lo : Nat);
     var oldest : Nat = 2 ** 64;
     let seen = Map.empty<Nat, ()>();
+    let ours = List.empty<(Nat, Blk)>();
     for ((i, b) in g.blocks.values()) {
-      if (blkMatches(b, e)) return #found(i);
-      switch (blkTs(b)) {
-        case (?t) { if (t < oldest) oldest := t };
-        case null {}
+      if (i >= lo and i < hi and not Map.containsKey(seen, Nat.compare, i)) {
+        Map.add(seen, Nat.compare, i, ());
+        switch (blkTs(b)) {
+          case (?t) { if (t < oldest) oldest := t };
+          case null {};
+        };
+        switch (blkMemo(b)) {
+          case (?m) { if (ourMemo(m)) List.add(ours, (i, b)) };
+          case null {};
+        };
       };
-      if (i >= lo and i < hi) Map.add(seen, Nat.compare, i, ());
     };
     // Absence is proven only over a range the ledger returned in full (archived blocks included).
-    if (Map.size(seen) < (hi - lo : Nat)) #unknown else #clear(oldest);
+    if (Map.size(seen) < (hi - lo : Nat)) return false;
+    if (up) {
+      if (lo > sc.top or hi <= sc.top) return true; // another attempt already read past it
+      for ((i, b) in List.values(ours)) { if (i >= sc.top) scanIndex(sc, i, b) };
+      sc.top := hi;
+    } else {
+      if (hi < sc.low or lo >= sc.low) return true;
+      for ((i, b) in List.values(ours)) { if (i < sc.low) scanIndex(sc, i, b) };
+      sc.low := lo;
+      if (oldest < sc.oldest) sc.oldest := oldest;
+    };
+    true;
   };
 
-  /// Looks for the exchange's transfer for item `id` by memo, back to `since` (ns), resuming where the last sweep
-  /// left off. Used once a transfer's dedupe window has passed, when the ledger no longer reports a repeat as a
-  /// duplicate. #absent only when the proven range spans `since` less 120 s up to the current tip.
-  func findByMemo(id : Nat, token : Principal, e : L.Expect, since : Nat64) : async* { #found : Nat; #absent; #unknown } {
+  func scanIndex(sc : Scan, i : Nat, b : Blk) {
+    let ?m = blkMemo(b) else return;
+    switch (Map.get(sc.idx, Blob.compare, m)) {
+      case (?l) List.add(l, (i, b));
+      case null { let l = List.empty<(Nat, Blk)>(); List.add(l, (i, b)); Map.add(sc.idx, Blob.compare, m, l) };
+    };
+  };
+
+  /// The block in the scan's range that is exactly the expected transfer, if there is one.
+  func scanFound(sc : Scan, e : L.Expect) : ?Nat {
+    let ?l = Map.get(sc.idx, Blob.compare, e.memo) else return null;
+    for ((i, b) in List.values(l)) { if (blkMatches(b, e)) return ?i };
+    null;
+  };
+
+  /// The range reaches back past `since` less 120 s: the whole log, or a block read below the first top that is older.
+  func scanReaches(sc : Scan, since : Nat64) : Bool {
+    sc.low == 0 or sc.oldest + MEMO_MARGIN_NS < Nat64.toNat(since);
+  };
+
+  /// Looks for the exchange's transfer for item `id` by memo, back to `since` (ns), in its token's scan, extending the
+  /// scan as the item needs: the blocks above it first (oldest first, so the range stays whole), then down, by at most
+  /// SEARCH_SWEEP blocks in one attempt. Used once a transfer's dedupe window has passed, when the ledger no longer
+  /// reports a repeat as a duplicate, and whenever an earlier attempt's outcome is not proven. #absent only when the
+  /// range spans `since` less 120 s up to the tip read at the start of this attempt. #wait: the scan is being read
+  /// for this item (another attempt holds the downward read, or this attempt's budget ran out with every read whole):
+  /// nothing failed, and the caller keeps the item's place in the back-off. #unknown: a read was not whole, the log
+  /// was shorter than the range, or a call failed.
+  func findByMemo(id : Nat, token : Principal, e : L.Expect, since : Nat64) : async* { #found : Nat; #absent; #unknown; #wait } {
+    var holdsDown = false;
     try {
       let tip = (await* getBlocks(token, 0, 0)).tip;
-      let s = switch (Map.get(searches, Nat.compare, id)) {
-        case (?s) { if (s.created == since) s else newSearch(id, since, tip) };
-        case null newSearch(id, since, tip);
+      switch (Map.get(searches, Nat.compare, id)) {
+        case (?s) { if (s.created != since) ignore newSearch(id, since, tip) };
+        case null ignore newSearch(id, since, tip);
       };
-      // a log shorter than the range already proven: nothing is proven from this answer.
-      if (tip < s.top) return #unknown;
+      let sc = switch (Map.get(scans, Principal.compare, token)) {
+        case (?x) x;
+        case null {
+          let x : Scan = { var low = tip; var top = tip; var oldest = 2 ** 64; idx = Map.empty<Blob, List.List<(Nat, Blk)>>() };
+          Map.add(scans, Principal.compare, token, x);
+          x;
+        };
+      };
+      // a log shorter than the range already read: nothing is proven from this answer.
+      if (tip < sc.top) return #unknown;
+      switch (scanFound(sc, e)) { case (?b) { Map.remove(searches, Nat.compare, id); return #found(b) }; case null {} };
       var budget = SEARCH_SWEEP;
-      // The blocks that arrived above the range since the last sweep, oldest first, so the range stays whole.
-      while (s.top < tip and budget > 0) {
-        let lo = s.top;
+      while (sc.top < tip and budget > 0) {
+        let lo = sc.top;
         let hi = Nat.min(tip, lo + Nat.min(SEARCH_CHUNK, budget));
-        switch (await* searchChunk(token, e, lo, hi)) {
-          case (#found b) { Map.remove(searches, Nat.compare, id); return #found(b) };
-          case (#unknown) return #unknown;
-          case (#clear _) { if (lo <= s.top and hi > s.top) s.top := hi };
-        };
+        if (not (await* scanRead(token, sc, lo, hi, true))) return #unknown;
         budget -= (hi - lo : Nat);
+        switch (scanFound(sc, e)) { case (?b) { Map.remove(searches, Nat.compare, id); return #found(b) }; case null {} };
       };
-      // Then on down from the bottom of the range, newest first.
-      while (not s.bottom and s.low > 0 and budget > 0) {
-        let hi = s.low;
-        let lo = if (hi > Nat.min(SEARCH_CHUNK, budget)) hi - Nat.min(SEARCH_CHUNK, budget) : Nat else 0;
-        switch (await* searchChunk(token, e, lo, hi)) {
-          case (#found b) { Map.remove(searches, Nat.compare, id); return #found(b) };
-          case (#unknown) return #unknown;
-          case (#clear oldest) {
-            if (hi >= s.low and lo < s.low) s.low := lo;
-            if (oldest + 120_000_000_000 < Nat64.toNat(since)) s.bottom := true;
-          };
+      if (sc.top < tip) return #wait;
+      if (not scanReaches(sc, since)) {
+        switch (Map.get(scanDown, Principal.compare, token)) {
+          case (?until) { if (until > now()) return #wait };
+          case null {};
         };
-        budget -= (hi - lo : Nat);
+        Map.add(scanDown, Principal.compare, token, now() + SCAN_DOWN_LEASE);
+        holdsDown := true;
+        while (not scanReaches(sc, since) and budget > 0) {
+          let hi = sc.low;
+          let lo = if (hi > Nat.min(SEARCH_CHUNK, budget)) hi - Nat.min(SEARCH_CHUNK, budget) : Nat else 0;
+          if (not (await* scanRead(token, sc, lo, hi, false))) return #unknown;
+          budget -= (hi - lo : Nat);
+          switch (scanFound(sc, e)) { case (?b) { Map.remove(searches, Nat.compare, id); return #found(b) }; case null {} };
+        };
+        if (not scanReaches(sc, since)) return #wait;
       };
-      if (s.low == 0) s.bottom := true;
-      // The proven range is kept: the next search for the same arguments reads only the blocks that arrive above it.
-      if (s.bottom and s.top == tip) #absent else #unknown;
-    } catch (_) { #unknown };
+      #absent;
+    } catch (_) { #unknown } finally {
+      if (holdsDown) Map.remove(scanDown, Principal.compare, token);
+    };
+  };
+
+  /// An attempt whose search waited on the scan: the item keeps the back-off step it had before this attempt (the
+  /// sweep moved it one step on when it took it) and is due again at the next pass.
+  func scanWaited(id : Nat) {
+    let f = tryFails(id);
+    tryAt(id, now() + SWEEP_NS, if (f > 0) f - 1 else 0);
+  };
+
+  /// The scans no item needs any more (every open item of the token has its search settled, or none has one): the
+  /// next backlog starts from the tip again.
+  func pruneScans() {
+    let need = Set.empty<Principal>();
+    for ((id, _) in Map.entries(searches)) {
+      switch (Map.get(pulls, Nat.compare, id)) {
+        case (?p) Set.add(need, Principal.compare, p.token);
+        case null { switch (Map.get(legs, Nat.compare, id)) { case (?g) Set.add(need, Principal.compare, g.token); case null {} } };
+      };
+    };
+    let gone = List.empty<Principal>();
+    for (tok in Map.keys(scans)) { if (not Set.contains(need, Principal.compare, tok)) List.add(gone, tok) };
+    for (tok in List.values(gone)) Map.remove(scans, Principal.compare, tok);
   };
 
   func newSearch(id : Nat, created : Nat64, tip : Nat) : Search {
@@ -1616,6 +1729,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     let gone = List.empty<Nat>();
     for ((id, s) in Map.entries(searches)) { if (not searchLive(id, s)) List.add(gone, id) };
     for (id in List.values(gone)) Map.remove(searches, Nat.compare, id);
+    pruneScans();
   };
 
   let WINDOW : Nat64 = 86_400_000_000_000; // ICRC-1 dedupe window
@@ -1661,6 +1775,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
         case (#found b) creditPull(p, b);
         case (#absent) failPull(p, "not applied within the dedupe window");
         case (#unknown) {};
+        case (#wait) scanWaited(p.id);
       };
       return;
     };
@@ -1676,6 +1791,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case _ {}
         }; return };
         case (#unknown) return;
+        case (#wait) { scanWaited(p.id); return };
         case (#absent) {};
       };
       if (p.doubt) {
@@ -1750,6 +1866,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
                   case (#found b) creditPull(p, b);
                   case (#absent) failPull(p, why);
                   case (#unknown) { p.state := #unknown };
+                  case (#wait) { p.state := #unknown; scanWaited(p.id) };
                 };
               };
             };
@@ -1854,6 +1971,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           g.state := #queued;
         };
         case (#unknown) {};
+        case (#wait) scanWaited(g.id);
       };
       return;
     };
@@ -1866,6 +1984,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
           case _ {}
         }; return };
         case (#unknown) return;
+        case (#wait) { scanWaited(g.id); return };
         case (#absent) {};
       };
       if (g.doubt) {
@@ -1936,6 +2055,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
                 switch (await* findByMemo(g.id, g.token, legExpect(g), g.created)) {
                   case (#found b) paidLeg(g, b);
                   case (#unknown) { g.state := #unknown };
+                  case (#wait) { g.state := #unknown; scanWaited(g.id) };
                   case (#absent) {
                     // Proven: these exact arguments were not applied, and no attempt can still apply them.
                     switch e {
