@@ -5971,6 +5971,42 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
     };
   };
 
+  /// Function 1212: lower the pool-opening fee, its MENES bounds, the least value of a new priced pool, or the least
+  /// value of a priced pool that routes pass through, IN FORCE WHEN THE PROPOSAL EXECUTES. A lower value only makes
+  /// opening a pool cheaper or easier (S.poolOpenEaseRefusal), so it needs no warning: the settings delay protects
+  /// people from a change against them, and this door can make none. Every raise, and every other setting, keeps the
+  /// delay (dao_fee_settings, dao_settings). The settings waiting for their delay are left as they are; while a
+  /// pool-opening change waits, this door refuses, so the waiting change cannot later undo the lower values.
+  func easePlan(c : S.Change) : { #ok : (S.PoolOpen, Text); #err : Text } {
+    switch (pendingPoolOpen) {
+      case (?_) return #err("a pool-opening change is waiting for the settings delay: this door changes the settings in force only while none waits");
+      case null {};
+    };
+    switch (S.poolOpenEaseRefusal(poolOpenSet, c)) {
+      case (?e) return #err(e);
+      case null {};
+    };
+    let v = S.poolOpenMerge(poolOpenSet, c);
+    switch (S.poolOpenCheck(v)) {
+      case (?e) return #err(e);
+      case null {};
+    };
+    #ok((v, S.poolOpenDescribe(poolOpenSet, c) # "; in force when this proposal executes (every value only lowers); settings waiting for their delay are unchanged"));
+  };
+  public shared func validate_dao_ease_pool_open(c : S.Change) : async Validation {
+    val(switch (easePlan(c)) {
+      case (#ok((_, t))) #ok("Exchange pool opening made easier: " # t);
+      case (#err e) #err(RC.coded(e));
+    });
+  };
+  public shared ({ caller }) func dao_ease_pool_open(c : S.Change) : async () {
+    requireGov(caller);
+    switch (easePlan(c)) {
+      case (#ok((v, _))) poolOpenSet := v;
+      case (#err e) Runtime.trap(e);
+    };
+  };
+
   // Listing.
 
   /// reserveFor: a reservation of the token's first pools for a holder, for a number of seconds from the execution (at
@@ -11067,6 +11103,8 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       #validate_dao_announce_upgrade : () -> UpgradeArg;
       #dao_open_upgrade_now : () -> UpgradeArg;
       #validate_dao_open_upgrade_now : () -> UpgradeArg;
+      #dao_ease_pool_open : () -> S.Change;
+      #validate_dao_ease_pool_open : () -> S.Change;
       #getUpgradeNotice : () -> ();
       #positionCap : () -> Principal;
       #lockPosition : () -> (Nat, ?Nat64, ?Blob);
@@ -11150,7 +11188,7 @@ persistent actor class Exchange(init : { governance : Principal; paused : ?Bool;
       // fee forwarding: also anyone while a forward is due (forwardSec), which one call ends
       case (#forwardDaoFees _) arg.size() <= 64 and (isGov(caller) or forwardDue() or behind());
       // governance's doors and the validators of its proposals
-      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_set_position_cap _ or #dao_announce_upgrade _ or #dao_open_upgrade_now _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_set_position_cap _ or #validate_dao_announce_upgrade _ or #validate_dao_open_upgrade_now _ or #validate_dao_settings _) isGov(caller);
+      case (#dao_breaker _ or #dao_fee_settings _ or #dao_launch_wasm _ or #dao_list_token _ or #dao_pause _ or #dao_pay _ or #dao_register_launcher _ or #dao_remove_launcher _ or #dao_set_position_cap _ or #dao_announce_upgrade _ or #dao_open_upgrade_now _ or #dao_ease_pool_open _ or #dao_settings _ or #validate_dao_breaker _ or #validate_dao_fee_settings _ or #validate_dao_launch_wasm _ or #validate_dao_list_token _ or #validate_dao_pause _ or #validate_dao_pay _ or #validate_dao_register_launcher _ or #validate_dao_remove_launcher _ or #validate_dao_set_position_cap _ or #validate_dao_announce_upgrade _ or #validate_dao_open_upgrade_now _ or #validate_dao_ease_pool_open _ or #validate_dao_settings _) isGov(caller);
       // paidRead is for canisters only: users read the queries, which are free
       case (#paidRead _ or #paidHistoryRead _) false;
       // a method without an arm of its own is refused at ingress until it has one (test/py/inspect_lint.py)

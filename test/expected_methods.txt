@@ -134,3 +134,5 @@ costMeter
 poolOpenTerms
 usdValue
 getPoolOpenSettings
+dao_ease_pool_open
+validate_dao_ease_pool_open

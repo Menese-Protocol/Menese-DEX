@@ -219,6 +219,11 @@ type Sell =
    gross: nat;
    out: nat;
  };
+type Rounds = 
+ record {
+   maxRounds: nat;
+   roundEntryBps: nat;
+ };
 type RoundView = 
  record {
    dueAt: nat64;
@@ -340,6 +345,33 @@ type PoolView =
    ticks: nat;
    token0: principal;
    token1: principal;
+ };
+type PoolOpen = 
+ record {
+   dollarCoins: vec principal;
+   feedAssets: vec FeedAsset;
+   menesIcpPool: opt principal;
+   poolFeeMenesFallback: nat;
+   poolFeeMenesMax: nat;
+   poolFeeMenesMin: nat;
+   poolFeeMinDepthUsd: nat;
+   poolFeeToken: opt principal;
+   poolFeeWindowSec: nat;
+   poolOpenFeeUsd: nat;
+   poolOpenMinUsd: nat;
+   priceMaxAgeSec: nat;
+   routeMinUsd: nat;
+   xrc: opt principal;
+ };
+type PoolFeeQuote = 
+ record {
+   amount: nat;
+   source: variant {
+             fallback;
+             price;
+           };
+   token: principal;
+   usd: nat;
  };
 type PlaceArgs = 
  record {
@@ -736,6 +768,11 @@ type Fire =
    check: nat;
    triggerTick: int;
  };
+type FeedAsset = 
+ record {
+   symbol: text;
+   token: principal;
+ };
 type DupRecord = 
  record {
    amount: nat;
@@ -759,8 +796,10 @@ type Change =
    cyclesReserve: opt nat;
    daoFeeDen: opt nat;
    defaultDeadlineSec: opt nat;
+   dollarCoins: opt vec principal;
    feeSplitter: opt opt principal;
    feeTiers: opt vec nat;
+   feedAssets: opt vec FeedAsset;
    forwardMinFees: opt nat;
    forwardSec: opt nat;
    graduationTarget: opt nat;
@@ -781,12 +820,25 @@ type Change =
    maxOrdersPerRound: opt nat;
    maxPositionsPerOwner: opt nat;
    maxReserveSec: opt nat;
+   maxRounds: opt nat;
    maxStandingPerOwner: opt nat;
    maxStandingPerPool: opt nat;
+   menesIcpPool: opt opt principal;
    openingMaxBps: opt nat;
    openingSec: opt nat;
+   poolFeeMenesFallback: opt nat;
+   poolFeeMenesMax: opt nat;
+   poolFeeMenesMin: opt nat;
+   poolFeeMinDepthUsd: opt nat;
+   poolFeeToken: opt opt principal;
+   poolFeeWindowSec: opt nat;
+   poolOpenFeeUsd: opt nat;
+   poolOpenMinUsd: opt nat;
+   priceMaxAgeSec: opt nat;
    retentionSec: opt nat;
+   roundEntryBps: opt nat;
    roundSec: opt nat;
+   routeMinUsd: opt nat;
    routePlans: opt nat;
    settingsDelaySec: opt nat;
    snsRoot: opt opt principal;
@@ -798,6 +850,7 @@ type Change =
    standingMinIntervalSec: opt nat;
    tickCap: opt nat;
    upgradeNoticeSec: opt nat;
+   xrc: opt opt principal;
  };
 type CarryView = 
  record {
@@ -865,6 +918,7 @@ type AddArgs =
    deadlineSec: opt nat;
    fromSubaccount: opt blob;
    lower: int;
+   maxPoolFee: opt nat;
    minLiquidity: nat;
    opId: opt blob;
    open:
@@ -943,6 +997,24 @@ service : {
       err: text;
       ok: Receipt;
     });
+  costMeter: () ->
+   (record {
+      duties: nat;
+      housekeeping: nat;
+      laneTraps: nat;
+      lanes: nat;
+      legs: nat;
+      nextTry: opt nat64;
+      passes: nat;
+      roundPasses: nat;
+      rows: nat;
+      scheduled: nat;
+      sendRefusals: nat;
+      standingPasses: nat;
+      suspects: nat;
+      waiting: nat;
+      wakes: nat;
+    }) query;
   daoBookView: () -> (vec record {
                             principal;
                             nat;
@@ -962,6 +1034,7 @@ service : {
     }) query;
   dao_announce_upgrade: (a: UpgradeArg) -> ();
   dao_breaker: (a: BreakerArg) -> ();
+  dao_ease_pool_open: (c: Change) -> ();
   dao_fee_settings: (c: Change) -> ();
   dao_launch_wasm: (a: WasmArg) -> ();
   dao_list_token: (a: ListArg) -> ();
@@ -1050,6 +1123,11 @@ service : {
           settings: Settings;
         }) query;
   getPool: (id: nat) -> (opt PoolView) query;
+  getPoolOpenSettings: () ->
+   (record {
+      current: PoolOpen;
+      pending: opt PoolOpen;
+    }) query;
   getPosition: (id: nat) -> (opt PositionView) query;
   getPulls: (row: nat) -> (vec PullView) query;
   getReconciliations: () -> (vec record {
@@ -1057,6 +1135,11 @@ service : {
                                    Reconciliation;
                                  }) query;
   getRound: (pid: nat) -> (opt RoundView) query;
+  getRoundSettings: () ->
+   (record {
+      current: Rounds;
+      pending: opt Rounds;
+    }) query;
   getRouteSettings: () ->
    (record {
       budget: nat64;
@@ -1156,6 +1239,7 @@ service : {
        record {
          balance: nat;
          lowSince: opt nat64;
+         refusing: bool;
          reserve: nat;
          spentByLaunches: nat;
        };
@@ -1163,6 +1247,16 @@ service : {
       entryMax: nat64;
       lastClear: nat64;
       passesMax: nat;
+      timers:
+       record {
+         housekeeping: nat;
+         rounds: nat;
+         roundsAt: opt nat64;
+         standing: nat;
+         standingAt: opt nat64;
+         sweep: nat;
+         sweepAt: opt nat64;
+       };
     }) query;
   myClaims: (owner: principal) -> (vec LegView) query;
   myClaimsPage: (owner: principal, start: nat, limit: nat) -> (Page_4) query;
@@ -1188,6 +1282,16 @@ service : {
   poolActivity: (pid: nat) -> (opt ActivityView) query;
   poolFor: (tokenA: principal, tokenB: principal, fee: nat) ->
    (opt nat) query;
+  poolOpenTerms: (tokenA: principal, tokenB: principal, fee: nat) ->
+   (record {
+      exists: bool;
+      fee: opt PoolFeeQuote;
+      feeError: opt text;
+      minUsd: nat;
+      priced0: bool;
+      priced1: bool;
+      pricesAt: nat64;
+    }) query;
   poolTicks: (pid: nat) -> (vec record {
                                   int;
                                   int;
@@ -1328,6 +1432,24 @@ service : {
                             ok: Receipt;
                           });
   swapsPage: (pool: nat, afterSeq: opt nat, take: nat) -> (SwapsPage) query;
+  sweepMeter: () ->
+   (record {
+      cyclesShort: bool;
+      finished: nat;
+      finishedAt: nat64;
+      lastRefusal: opt record {
+                         nat64;
+                         text;
+                       };
+      lastRoom: nat;
+      lastStarts: nat;
+      maxStarts: nat;
+      passes: nat;
+      refusals: nat;
+      stalled: bool;
+      wakeAt: nat64;
+      wakeRefusals: nat;
+    }) query;
   takeClaim: (leg: nat, to: opt Account, opId: opt blob) ->
    (variant {
       err: text;
@@ -1355,8 +1477,10 @@ service : {
                                         err: text;
                                         ok: text;
                                       });
+  usdValue: (token: principal, amount: nat) -> (opt nat) query;
   validate_dao_announce_upgrade: (a: UpgradeArg) -> (Validation);
   validate_dao_breaker: (a: BreakerArg) -> (Validation);
+  validate_dao_ease_pool_open: (c: Change) -> (Validation);
   validate_dao_fee_settings: (c: Change) -> (Validation);
   validate_dao_launch_wasm: (a: WasmArg) -> (Validation);
   validate_dao_list_token: (a: ListArg) -> (Validation);
@@ -1368,4 +1492,3 @@ service : {
   validate_dao_set_position_cap: (a: PositionCapArg) -> (Validation);
   validate_dao_settings: (c: Change) -> (Validation);
 }
-

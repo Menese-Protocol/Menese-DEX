@@ -69,13 +69,16 @@ FUNCS = [  # id, method, name, description, topic of its calls, critical
     (1211, 'dao_open_upgrade_now', 'Exchange: open the upgrade window now (emergency)',
      'Opens the upgrade window at once for a module, by its SHA-256, without the notice of upgradeNoticeSec, with a reason. For an emergency only: anything less pauses the exchange (function 1203, which keeps every exit open) and announces the upgrade (function 1210). Each upgrade clears the window. The validator refuses a hash that is not 32 bytes and a reason outside 1 to 2,000 characters, and states the hash and the reason.',
      'CriticalDappOperations', True),
+    (1212, 'dao_ease_pool_open', 'Exchange: make opening a pool easier, at once',
+     'Lowers, in force when the proposal executes, any of: the pool opening fee in dollars (poolOpenFeeUsd), its MENES fallback, floor and ceiling (poolFeeMenesFallback, poolFeeMenesMin, poolFeeMenesMax), the least value of a new pool with a priced coin (poolOpenMinUsd), and the least value of a priced pool that routes through other pools pass through (routeMinUsd). A lower value only makes opening a pool cheaper or easier, or lets a smaller pool take routed swaps; it raises nothing anyone pays and holds back no one\'s funds, so it needs no settings delay. Every raise, and every other setting, goes through functions 1200 and 1201 with the settings delay. The validator refuses a raise, a value equal to the one in force, any other setting, values outside the hard limits (poolFeeMenesMin <= fallback <= poolFeeMenesMax), and any call while a pool-opening change waits for its delay; it states each change, old value to new. Settings waiting for their delay are left as they are.',
+     'ApplicationBusinessLogic', False),
 ]
-REG_FILE = {1207: 20, 1208: 21, 1209: 22, 1210: 23, 1211: 24}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
+REG_FILE = {1207: 20, 1208: 21, 1209: 22, 1210: 23, 1211: 24, 1212: 25}  # registered after 02 like 1200-1206; numbered after the templates so no file moves
 LAST_ID = FUNCS[-1][0]
 ARG_T = {'dao_settings': 'Change', 'dao_fee_settings': 'Change', 'dao_list_token': 'ListArg', 'dao_pause': 'bool',
          'dao_breaker': 'BreakerArg', 'dao_launch_wasm': 'WasmArg', 'dao_pay': 'PayArg',
          'dao_register_launcher': 'LauncherArg', 'dao_remove_launcher': 'principal', 'dao_set_position_cap': 'PositionCapArg',
-         'dao_announce_upgrade': 'UpgradeArg', 'dao_open_upgrade_now': 'UpgradeArg'}
+         'dao_announce_upgrade': 'UpgradeArg', 'dao_open_upgrade_now': 'UpgradeArg', 'dao_ease_pool_open': 'Change'}
 
 
 def head(n, title, ptype, topic, critical, after, alongside):

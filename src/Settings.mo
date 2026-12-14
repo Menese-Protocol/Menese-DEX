@@ -768,6 +768,51 @@ module {
     null;
   };
 
+  /// The pool-opening settings that a change may only LOWER at once (Exchange.mo dao_ease_pool_open, function 1212):
+  /// the opening fee in dollars, its MENES fallback, floor and ceiling, the least value of a new priced pool, and the
+  /// least value of a priced pool that routes pass through. Each lower value makes opening a pool cheaper or easier,
+  /// or lets a smaller pool take routed swaps. None raises what anyone pays, holds anyone's funds back, or changes a
+  /// pool that exists. Every other change, and any raise of these, keeps the settings delay.
+  public func poolOpenEaseRefusal(cur : PoolOpen, c : Change) : ?Text {
+    let rest : Change = {
+      c with poolOpenFeeUsd = null;
+      poolFeeMenesFallback = null;
+      poolFeeMenesMin = null;
+      poolFeeMenesMax = null;
+      poolOpenMinUsd = null;
+      routeMinUsd = null;
+    };
+    if (not isEmpty(rest)) return ?"this door only lowers poolOpenFeeUsd, poolFeeMenesFallback, poolFeeMenesMin, poolFeeMenesMax, poolOpenMinUsd and routeMinUsd: any other setting goes through dao_settings or dao_fee_settings, with the settings delay";
+    var lower = false;
+    func down(name : Text, old : Nat, v : ?Nat) : ?Text {
+      switch v {
+        case (?x) {
+          if (x > old) return ?(name # " " # Nat.toText(old) # " -> " # Nat.toText(x) # " is a raise: a raise goes through dao_fee_settings, with the settings delay");
+          if (x < old) lower := true;
+          null;
+        };
+        case null null;
+      };
+    };
+    for (
+      r in [
+        down("poolOpenFeeUsd", cur.poolOpenFeeUsd, c.poolOpenFeeUsd),
+        down("poolFeeMenesFallback", cur.poolFeeMenesFallback, c.poolFeeMenesFallback),
+        down("poolFeeMenesMin", cur.poolFeeMenesMin, c.poolFeeMenesMin),
+        down("poolFeeMenesMax", cur.poolFeeMenesMax, c.poolFeeMenesMax),
+        down("poolOpenMinUsd", cur.poolOpenMinUsd, c.poolOpenMinUsd),
+        down("routeMinUsd", cur.routeMinUsd, c.routeMinUsd),
+      ].values()
+    ) {
+      switch r {
+        case (?e) return ?e;
+        case null {};
+      };
+    };
+    if (not lower) return ?"nothing to change: no value is lower than the one in force";
+    null;
+  };
+
   public func poolOpenChanged(c : Change) : Bool {
     c.poolFeeToken != null or c.poolOpenFeeUsd != null or c.poolFeeWindowSec != null or c.poolFeeMinDepthUsd != null or c.poolFeeMenesFallback != null or c.poolFeeMenesMin != null or c.poolFeeMenesMax != null or c.dollarCoins != null or c.feedAssets != null or c.xrc != null or c.menesIcpPool != null or c.priceMaxAgeSec != null or c.poolOpenMinUsd != null or c.routeMinUsd != null;
   };
