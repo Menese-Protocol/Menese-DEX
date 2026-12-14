@@ -1,7 +1,8 @@
 # Verification
 
 Sections 1 to 3 record commit 3643e4e (module b69f5ade); the section "Release c2bd652d" records commit d8ac67c; the
-section "Release cd5cbbf9" records commit 264743c; the section "Release e7d007dd" records the current head.
+section "Release cd5cbbf9" records commit 264743c; the section "Release e7d007dd" records the module of that name; the
+section "Release f327912a" records the current head.
 
 How anyone can reproduce the build hash and run the checks, and the results on this commit.
 
@@ -375,7 +376,7 @@ the suites of this release, and `dup_no_stop`, `settle_audit_stop` and `settle_i
 
 The section "Release cd5cbbf9" is the record of commit `264743c` and its module `cd5cbbf9…`. This section is the
 record of the module `e7d007dd7c0eda703156e96475b56b70f5b58d78251e62c75d3a785b698317af` and its steady module
-`1331df45ae100c8e7bc4561c07dcf1b4a3673c4e7b1bb78d5b716c8b9480e1fb`, built from the current head. It adds timers set by
+`1331df45ae100c8e7bc4561c07dcf1b4a3673c4e7b1bb78d5b716c8b9480e1fb`, built from the commit that adds this section. It adds timers set by
 work (one housekeeping timer every 10 minutes; the sweep, the round clears and the standing-order check set by the
 work that needs them), the refusal of entries under the cycles reserve (`E_LOW_CYCLES`), and the built-in defaults
 `largeOrderBps` 500 and `daoFeeDen` 5 (`README.md`, `docs/TESTS.md`). The tools and the continuous checks are those of
@@ -428,3 +429,54 @@ python3 test/py/timers.py .runs/timers
 | Upgrades from the previous release | `test/py/upgrade.py` and `test/py/standing_upgrade.py`, from `cd5cbbf9` into the steady module | pass: 13 of 13 stages each |
 | Gate 3: rounding, with `daoFeeDen` 5 | `test/py/gate3.py`, 1,000 pairs and 1,000 splits, seed 20261211 | pass: 8,977 operations compared with v3-core, 5,914 log rows; 0 findings on both checks |
 | Gate 1 | `test/py/gate1.py` | not run on this module |
+
+## Release f327912a
+
+The section "Release e7d007dd" is the record of the module `e7d007dd…` and its steady module `1331df45…`. This section
+is the record of the module `b7705d01a90c636ea7431bc277a3b8839a8a97d6d9eb2672790a501771a37128` and its steady module
+`f327912a1f5298396b637590d293ed9eab78020ddce8d04db7de9c10944fd057`, built from the current head. It adds: housekeeping
+that starts each task in its own message within the cycles balance, one wake-up owned by the exchange, a back-off per
+item and one shared block reader per token (`sweepMeter`, `costMeter`); a cycles floor of 1 TC; the pool-opening fee
+of $20 in MENES and the least value of a new pool with a priced coin (`poolOpenTerms`, `usdValue`,
+`getPoolOpenSettings`); large orders set by a share of the first pool's side and ended within two rounds
+(`getRoundSettings`); a new pool of two market-priced coins opened at the market price; and the governance door that
+lowers the pool-opening settings at once (`dao_ease_pool_open`, function 1212, `dao/25-register-function-1212.md`).
+The tools and the continuous checks are those of the sections above.
+
+### 1. Reproduce the build
+
+As in the sections above; `BUILD.md` gives both hashes and the hashes with the other compilers. An upgrade from
+`e7d007dd` or `cd5cbbf9` installs `exchange-steady.wasm`.
+
+### 2. Run the checks
+
+The commands of the sections above, then the suites of this release:
+
+```sh
+tools/setup.sh && source tools/env.sh && ./test/build_modules.sh
+./build.sh --steady src/Exchange.mo .build/exchange-steady.wasm
+export XC_WASM=$PWD/.build/exchange.wasm XC_UPGRADE_WASM=$PWD/.build/exchange-steady.wasm
+XC_FROM=<steady module of commit "a new pool of two market-priced coins opens at the market price"> \
+  python3 test/py/pool_open_fee.py .runs/pool_open_fee
+python3 test/py/pool_open_market.py .runs/pool_open_market
+python3 test/py/pool_open_ease.py .runs/pool_open_ease
+XC_OLD_WASM=<module of commit "opening a pool costs $20 in MENES"> python3 test/py/rounds_cap.py .runs/rounds_cap
+```
+
+The two earlier modules are built from their commits with the release compiler: the steady module
+`f6bca36b019de1b9dca997857bfa6d725df1e6c77b20ab66c3893c9e8f52f9d4` and the module
+`c62d77987ddea9c99a35feadf6768b75f48e9090758e59e3d15e4a54c11af5e8`.
+
+### 3. Results on this module
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `build.sh src/Exchange.mo`, twice, and `build.sh --steady`, with the release compiler, from a fresh clone | pass: `b7705d01a90c636ea7431bc277a3b8839a8a97d6d9eb2672790a501771a37128` twice; steady module `f327912a1f5298396b637590d293ed9eab78020ddce8d04db7de9c10944fd057` |
+| Other compilers | `build.sh` and `build.sh --steady` with each other compiler of `BUILD.md` | the hashes in `BUILD.md`; the stock release binary and the build of the same version from source give the same modules |
+| Earlier commits of this release | `build.sh --steady` at three of them | "fewer messages": `a9cf53ec…`, the hash its commit message gives; "a large order is half of a pool's side": `1b40929f…`; "market-priced coins": `f6bca36b…` |
+| Stored types | `moc --stable-compatible`, the steady sources of `cd5cbbf9` and of `e7d007dd` against this one | pass, both |
+| The interface only grows | `didc check .build/exchange.did` against the interfaces of `e7d007dd` and `cd5cbbf9` | pass, exit 0, both; added: `costMeter`, `sweepMeter`, `poolOpenTerms`, `usdValue`, `getPoolOpenSettings`, `getRoundSettings`, `dao_ease_pool_open`, `validate_dao_ease_pool_open`; none removed |
+| Opening a pool: fee and least value | `test/py/pool_open_fee.py`, `XC_FROM` `f6bca36b` | pass: 15 of 15 lines |
+| Opening at the market price | `test/py/pool_open_market.py` | pass: 8 of 8 lines |
+| Lowering the pool-opening settings at once | `test/py/pool_open_ease.py` | pass: 9 of 9 lines |
+| Large orders and the two-round rule | `test/py/rounds_cap.py`, `XC_OLD_WASM` `c62d7798` | pass: 7 of 7 lines |
